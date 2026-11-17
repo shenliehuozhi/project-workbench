@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>项目工作台 · Project Workbench</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">PW</div>
+      <div class="brand-text">
+        <div class="brand-name">项目工作台</div>
+        <div class="brand-sub">Project Workbench</div>
+      </div>
+    </div>
+
+    <nav class="nav" id="nav">
+      <button class="nav-item active" data-view="dashboard"><span class="nav-ico" data-icon="grid"></span><span>工作概览</span></button>
+      <button class="nav-item" data-view="calendar"><span class="nav-ico" data-icon="calendar"></span><span>工作安排</span></button>
+      <button class="nav-item" data-view="projects"><span class="nav-ico" data-icon="folder"></span><span>项目档案</span></button>
+      <button class="nav-item" data-view="people"><span class="nav-ico" data-icon="users"></span><span>人员档案</span></button>
+      <button class="nav-item" data-view="assets"><span class="nav-ico" data-icon="box"></span><span>资产台账</span><span class="nav-badge" id="navAssetDot" hidden></span></button>
+      <button class="nav-item" data-view="issues"><span class="nav-ico" data-icon="check"></span><span>待办备忘</span></button>
+      <button class="nav-item" data-view="ops"><span class="nav-ico" data-icon="alert"></span><span>问题跟进</span><span class="nav-badge" id="navOpsDot" hidden></span></button>
+      <button class="nav-item" data-view="knowledge"><span class="nav-ico" data-icon="book"></span><span>知识库</span></button>
+      <button class="nav-item" data-view="data"><span class="nav-ico" data-icon="database"></span><span>数据管理</span></button>
+    </nav>
+
+    <div class="sidebar-foot">
+      <div class="side-card">
+        <div class="side-card-title">本周节奏</div>
+        <div id="sideWeekSummary"></div>
+      </div>
+      <div class="storage-hint" id="storageHint">本机数据库连接中…</div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="topbar-left">
+        <h1 id="pageTitle">工作概览</h1>
+        <p id="pageSub">项目 · 计划 · 问题，一屏掌握</p>
+      </div>
+      <div class="top-actions" id="topActions"></div>
+    </header>
+    <section class="content" id="content"></section>
+  </main>
+</div>
+
+<div class="modal-layer" id="modalLayer" hidden>
+  <div class="modal-backdrop" data-action="close-modal"></div>
+  <div class="modal" id="modal" role="dialog" aria-modal="true"></div>
+</div>
+
+<!-- 应用内确认框：替代浏览器原生 confirm，避免「此网页显示」的白框和整页压暗 -->
+<div class="confirm-layer" id="confirmLayer" hidden>
+  <div class="confirm-backdrop" data-action="confirm-cancel"></div>
+  <div class="confirm-card" id="confirmCard" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle">
+    <div class="confirm-top">
+      <span class="confirm-ico" id="confirmIco"></span>
+      <div class="confirm-text">
+        <div class="confirm-title" id="confirmTitle">请确认</div>
+        <div class="confirm-body" id="confirmBody"></div>
+      </div>
+    </div>
+    <div class="confirm-actions">
+      <button type="button" class="btn" data-action="confirm-cancel" id="confirmCancel">取消</button>
+      <button type="button" class="btn btn-primary" data-action="confirm-ok" id="confirmOk">确定</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+<input type="file" id="importFile" accept="application/json,.json" hidden>
+<input type="file" id="importSqlite" accept=".sqlite,.db,application/vnd.sqlite3,application/x-sqlite3" hidden>
+<input type="file" id="importFullBackup" accept=".zip,application/zip" hidden>
+<div class="confirm-layer" id="backupProgress" role="status" aria-live="polite" hidden>
+  <div class="confirm-backdrop"></div>
+  <div class="confirm-card"><div class="confirm-title" id="backupProgressText">正在处理完整备份，请勿关闭页面…</div></div>
+</div>
+<input type="file" id="projectXlsxFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+<input type="file" id="planXlsxFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+<input type="file" id="assetXlsxFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+<input type="file" id="accountXlsxFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+
+<script src="vendor/sql-asm.js"></script>
+<script src="db.js"></script>
+<script src="licparse.js"></script>
+<script src="credvault.js"></script>
+<script src="backupcenter.js"></script>
+<script src="settlelogic.js"></script>
+<script src="xlsx.full.min.js"></script>
+<script src="xlsx.js"></script>
+<script src="projectimport.js"></script>
+<script src="planimport.js"></script>
+<script src="assetimport.js"></script>
+<script src="reportgen.js"></script>
+<script src="hublogic.js"></script>
+<script src="templatelogic.js"></script>
+<script src="opslogic.js"></script>
+<script src="md.js"></script>
+<script src="docexport.js"></script>
+<script src="fullbackup.js"></script>
+<script src="filetransfer.js"></script>
+<script src="holidays.js"></script>
+<script src="tip.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
