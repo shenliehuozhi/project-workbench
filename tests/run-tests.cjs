@@ -10,6 +10,8 @@
  *   7. opslogic.js   —— 外部支持单统计与支持月报
  *   8. docexport.js  —— 报告落地：Markdown 解析 / A4 预览 HTML / .docx 打包
  *   9. holidays.js   —— 法定节假日 / 调休判断（数据取自 holiday-cn）
+ *  10. searchlogic.js —— 全局搜索匹配与实体分桶（纯逻辑）
+ *  11. timelinelogic.js —— 项目时间线聚合（纯逻辑）
  *
  * 说明：
  *   - NSFL 容器按文件格式规范现场构造（校验和折叠顺序、key/iv 派生都与
@@ -32,6 +34,8 @@ const { LicParse } = require(path.join(ROOT, 'licparse.js'));
 const CredVault = require(path.join(ROOT, 'credvault.js'));
 const BackupCenter = require(path.join(ROOT, 'backupcenter.js'));
 const HubLogic = require(path.join(ROOT, 'hublogic.js'));
+const SearchLogic = require(path.join(ROOT, 'searchlogic.js'));
+const TimelineLogic = require(path.join(ROOT, 'timelinelogic.js'));
 const TemplateLogic = require(path.join(ROOT, 'templatelogic.js'));
 const OpsLogic = require(path.join(ROOT, 'opslogic.js'));
 const MD = require(path.join(ROOT, 'md.js'));
@@ -2860,6 +2864,206 @@ t('导出用的 ****** 掩码不会覆盖已有密码', () => {
   assert.strictEqual(r.updates[0].patch.credential, undefined, '掩码不该被当成新密码');
   assert.ok(AssetImport.isMasked('******'));
   assert.ok(!AssetImport.isMasked('Pwd@2026'));
+});
+
+/* ================= SearchLogic ================= */
+group('SearchLogic · 全局搜索分桶');
+const SL_LABELS = {
+  planPeriod: { morning: { label: '上午' }, allday: { label: '全天' } },
+  logKind: { issue: { label: '问题' }, todo: { label: '待办' }, note: { label: '备忘' } },
+  logStatus: { open: { label: '待处理' }, resolved: { label: '已解决' } },
+  batchStatus: { sent: { label: '已发出' } },
+  knowledgeCat: { case: { label: '故障案例' } },
+  attachKind: { pdf: { label: 'PDF' }, other: { label: '文件' } },
+  ticketStatus: { open: { label: '已报单' }, waiting: { label: '待厂商回复' } }
+};
+function searchData() {
+  return {
+    projects: [{ id: 'p1', name: '防火墙割接', code: 'FW-01', client: { company: '奇安集团', contact: '王总' }, manager: '陈磊' }],
+    plans: [{ id: 'pl1', projectId: 'p1', date: '2026-11-10', period: 'morning', title: '割接前检查', staff: '刘洋', note: '含策略备份', caseNote: '注意窗口期' }],
+    logs: [
+      { id: 'l1', projectId: 'p1', kind: 'issue', status: 'open', date: '2026-11-09', title: '策略未生效', detail: 'NAT 不通', solution: '', owner: '孙浩' },
+      { id: 'l2', projectId: 'p1', kind: 'todo', status: 'open', date: '2026-11-09', title: '补齐验收单', detail: '', owner: '' },
+      { id: 'l3', projectId: 'p1', kind: 'note', status: 'open', date: '2026-11-09', title: '机房准入备忘', detail: '', owner: '' }
+    ],
+    people: [{ id: 'pe1', name: '刘洋', code: 'ENG-01', department: '安全交付部', role: '实施工程师', phone: '13800001111' }],
+    assets: [{ id: 'a1', projectId: 'p1', model: 'F5000-AI', sn: 'XH-HW-001', hash: 'H1', assetNo: 'ZC-9', location: 'A机房', ip: '10.0.0.1', brand: 'H3C', swVersion: 'R9660', sigVersion: 'S1', licType: '永久授权', svcLevel: '金牌' }],
+    accounts: [{ id: 'c1', platform: 'WAF 控制台', username: 'admin', role: '系统管理员', url: 'https://waf', accountType: '系统管理员' }],
+    batches: [{ id: 'b1', month: '2026-11', managerName: '王经理', status: 'sent', planIds: ['pl1'] }],
+    knowledge: [{ id: 'k1', projectId: 'p1', category: 'case', title: '防火墙 NAT 排障', summary: '摘要', body: '正文', tags: ['NAT', '排障'], updatedAt: 1700000000000 }],
+    attachments: [{ id: 'at1', name: '拓扑图.pdf', size: 1024, kind: 'pdf', note: '最终版', links: [{ type: 'project', id: 'p1' }] }],
+    tickets: [{ id: 't1', projectId: 'p1', assetId: 'a1', no: 'CASE-H3C-001', vendor: 'H3C', contact: '李工', type: 'fault', status: 'open', title: '板卡告警', detail: '槽位2 异常', resolution: '', updates: [{ text: '已远程收集诊断', status: 'open' }] }]
+  };
+}
+function searchEnv(d) {
+  return {
+    find: {
+      projectById: id => d.projects.find(p => p.id === id),
+      assetById: id => d.assets.find(a => a.id === id)
+    },
+    text: { lic: () => '证书号 CERT-42', linkLabels: (t, id) => ((d.projects.find(p => p.id === id) || {}).name || '') },
+    fmt: { cn: k => 'CN(' + k + ')', time: ts => 'T(' + ts + ') 00:00', bytes: n => n + 'B' },
+    labels: SL_LABELS,
+    periodOf: p => (SL_LABELS.planPeriod[p.period] ? p.period : 'allday')
+  };
+}
+
+t('空关键词返回全空分组', () => {
+  const r = SearchLogic.hits(searchData(), '   ', searchEnv(searchData()));
+  assert.ok(Object.keys(r).every(k => Array.isArray(r[k]) && r[k].length === 0));
+});
+
+t('项目按名称 / 代号 / 客户 / 联系人 / 经理命中', () => {
+  const d = searchData();
+  assert.equal(SearchLogic.hits(d, '割接', searchEnv(d)).project.length, 1);
+  assert.equal(SearchLogic.hits(d, 'fw-01', searchEnv(d)).project.length, 1, '代号大小写不敏感');
+  assert.equal(SearchLogic.hits(d, '奇安', searchEnv(d)).project.length, 1);
+  assert.equal(SearchLogic.hits(d, '王总', searchEnv(d)).project.length, 1);
+  assert.equal(SearchLogic.hits(d, '陈磊', searchEnv(d)).project.length, 1);
+});
+
+t('安排按标题 / 人员 / 备注 / caseNote 命中，sub 带期间与项目名', () => {
+  const d = searchData();
+  const e = searchEnv(d);
+  assert.equal(SearchLogic.hits(d, '窗口期', e).plan.length, 1);
+  assert.equal(SearchLogic.hits(d, '刘洋', e).plan.length, 1);
+  const r = SearchLogic.hits(d, '检查', e);
+  assert.equal(r.plan.length, 1);
+  assert.ok(r.plan[0].sub.indexOf('CN(2026-11-10) 上午 · 防火墙割接') === 0);
+});
+
+t('问题 / 待办 / 备忘按 kind 分桶', () => {
+  const d = searchData();
+  const e = searchEnv(d);
+  assert.equal(SearchLogic.hits(d, 'NAT', e).issue.length, 1);
+  assert.equal(SearchLogic.hits(d, '验收单', e).todo.length, 1);
+  assert.equal(SearchLogic.hits(d, '准入', e).memo.length, 1);
+  assert.equal(SearchLogic.hits(d, '孙浩', e).issue.length, 1, '按跟进人命中问题');
+});
+
+t('人员按工号 / 部门 / 电话命中', () => {
+  const d = searchData();
+  const e = searchEnv(d);
+  assert.equal(SearchLogic.hits(d, 'eng-01', e).person.length, 1);
+  assert.equal(SearchLogic.hits(d, '安全交付部', e).person.length, 1);
+  assert.equal(SearchLogic.hits(d, '13800001111', e).person.length, 1);
+});
+
+t('设备按 SN / IP / 授权文本命中', () => {
+  const d = searchData();
+  const e = searchEnv(d);
+  assert.equal(SearchLogic.hits(d, 'xh-hw-001', e).asset.length, 1);
+  assert.equal(SearchLogic.hits(d, '10.0.0.1', e).asset.length, 1);
+  assert.equal(SearchLogic.hits(d, 'CERT-42', e).asset.length, 1, '注入的 License 搜索文本参与命中');
+});
+
+t('账号 / 批次 / 知识（含标签）/ 交付物（含关联名）命中', () => {
+  const d = searchData();
+  const e = searchEnv(d);
+  assert.equal(SearchLogic.hits(d, 'waf', e).account.length, 1);
+  assert.equal(SearchLogic.hits(d, '王经理', e).batch.length, 1);
+  assert.equal(SearchLogic.hits(d, '排障', e).knowledge.length, 1);
+  assert.equal(SearchLogic.hits(d, '最终版', e).attach.length, 1);
+  assert.equal(SearchLogic.hits(d, '防火墙割接', e).attach.length, 1, '交付物按关联实体名命中');
+});
+
+t('支持单按工单号 / 厂商 / 对接人 / 跟进文本 / 关联项目与设备命中', () => {
+  const d = searchData();
+  const e = searchEnv(d);
+  assert.equal(SearchLogic.hits(d, 'case-h3c-001', e).ticket.length, 1);
+  assert.equal(SearchLogic.hits(d, 'h3c', e).ticket.length, 1);
+  assert.equal(SearchLogic.hits(d, '李工', e).ticket.length, 1);
+  assert.equal(SearchLogic.hits(d, '收集诊断', e).ticket.length, 1);
+  assert.equal(SearchLogic.hits(d, '防火墙割接', e).ticket.length, 1);
+  assert.equal(SearchLogic.hits(d, 'XH-HW-001', e).ticket.length, 1, '按关联设备 SN 命中支持单');
+});
+
+t('无命中返回全空分组', () => {
+  const r = SearchLogic.hits(searchData(), '不存在的关键词xyz', searchEnv(searchData()));
+  assert.ok(Object.keys(r).every(k => r[k].length === 0));
+});
+
+/* ================= TimelineLogic ================= */
+group('TimelineLogic · 项目时间线聚合');
+const TL_LABELS = {
+  planPeriod: { morning: { label: '上午' }, allday: { label: '全天' } },
+  planStatus: { todo: { label: '待执行' }, done: { label: '已完成' } },
+  logKind: { issue: { label: '问题' } },
+  logStatus: { open: { label: '待处理' }, resolved: { label: '已解决' } },
+  assetStage: { toMount: { label: '待上架' }, installing: { label: '实施中' } },
+  attachKind: { pdf: { label: 'PDF' }, other: { label: '文件' } },
+  knowledgeCat: { case: { label: '故障案例' } },
+  ticketType: { fault: { label: '故障报修' } },
+  ticketStatus: { open: { label: '已报单' } }
+};
+function tlData() {
+  return {
+    projects: [{ id: 'p1', name: '割接' }],
+    plans: [{ id: 'pl1', projectId: 'p1', date: '2026-11-10', period: 'morning', status: 'done', title: '割接前检查', createdAt: 100, completedAt: 200 }],
+    logs: [{ id: 'l1', projectId: 'p1', date: '2026-11-09', kind: 'issue', status: 'resolved', title: '策略未生效', updates: [{ at: 300, text: '已修复'.repeat(20), status: 'resolved' }] }],
+    assets: [{ id: 'a1', projectId: 'p1', sn: 'XH-1', model: 'F5000', stageLog: [{ date: '2026-11-05', from: 'toMount', to: 'installing' }], licenses: [{ name: 'lic-1.lic', uploadedAt: 400, expireAt: '2027-01-01' }] }],
+    attachments: [{ id: 'at1', name: '拓扑.pdf', kind: 'pdf', size: 999, uploadedAt: 500, links: [{ type: 'project', id: 'p1' }] }],
+    knowledge: [{ id: 'k1', projectId: 'p1', category: 'case', title: '排障笔记', updatedAt: 600 }],
+    tickets: [{ id: 't1', projectId: 'p1', type: 'fault', status: 'open', title: '板卡告警', no: '', vendor: 'H3C', openedAt: 700, updates: [{ at: 800, text: '跟进', status: 'open' }] }],
+    events: [{ at: 900, subjectType: 'project', subjectId: 'p1', text: '项目已创建', links: [] }]
+  };
+}
+function tlEnv() {
+  return { labels: TL_LABELS, fmt: { cn: k => 'CN(' + k + ')', time: ts => 'T(' + ts + ')', bytes: n => n + 'B' } };
+}
+
+t('各实体聚合为时间线条目，种类齐全', () => {
+  const items = TimelineLogic.build(tlData(), 'p1', tlEnv());
+  const kinds = items.map(x => x.kind);
+  ['plan', 'log', 'asset', 'license', 'attach', 'knowledge', 'ticket', 'event'].forEach(k =>
+    assert.ok(kinds.indexOf(k) >= 0, '缺少条目种类 ' + k));
+  assert.equal(items.filter(x => x.kind === 'log').length, 2, '登记 + 跟进各一条');
+  assert.equal(items.filter(x => x.kind === 'ticket').length, 2, '登记 + 支持单跟进各一条');
+});
+
+t('按时间倒序合并', () => {
+  const items = TimelineLogic.build(tlData(), 'p1', tlEnv());
+  for (let i = 1; i < items.length; i++) assert.ok(items[i - 1].at >= items[i].at, '第 ' + i + ' 条时间倒序被破坏');
+  assert.equal(items[0].kind, 'plan', '日期级安排时间戳最大，排最前');
+  const last = items[items.length - 1];
+  assert.equal(last.kind, 'log');
+  assert.ok(last.title.indexOf('跟进：') === 0, '毫秒级跟进记录排最后');
+});
+
+t('完成安排带上完成时间，未知时段回退全天', () => {
+  const d = tlData();
+  d.plans.push({ id: 'pl2', projectId: 'p1', date: '2026-11-11', period: 'xx', status: 'todo', title: '回退验证', createdAt: 0, completedAt: null });
+  const items = TimelineLogic.build(d, 'p1', tlEnv());
+  const done = items.find(x => x.refId === 'pl1');
+  assert.ok(done.sub.indexOf('已完成 · 完成于 T(200)') >= 0);
+  const fb = items.find(x => x.refId === 'pl2');
+  assert.ok(fb.sub.indexOf('全天') >= 0, '未知时段回退全天标签');
+});
+
+t('支持单无工单号显示未编号', () => {
+  const items = TimelineLogic.build(tlData(), 'p1', tlEnv());
+  const t = items.find(x => x.refId === 't1' && x.title.indexOf('登记') === 0);
+  assert.ok(t.sub.indexOf('#未编号') === 0);
+});
+
+t('跟进文本超 42 字截断加省略号', () => {
+  const items = TimelineLogic.build(tlData(), 'p1', tlEnv());
+  const u = items.find(x => x.title.indexOf('跟进：') === 0 && x.kind === 'log');
+  assert.equal(u.title, '跟进：' + '已修复'.repeat(20).slice(0, 42) + '…');
+});
+
+t('空项目 id 返回空列表', () => {
+  assert.deepEqual(TimelineLogic.build(tlData(), '', tlEnv()), []);
+  assert.deepEqual(TimelineLogic.build(tlData(), null, tlEnv()), []);
+});
+
+t('无关实体不进入时间线（links 与 projectId 过滤）', () => {
+  const d = tlData();
+  d.attachments.push({ id: 'at2', name: '别的项目.pdf', kind: 'pdf', size: 1, uploadedAt: 9999, links: [{ type: 'project', id: 'pX' }] });
+  d.tickets.push({ id: 't2', projectId: 'pX', type: 'fault', status: 'open', title: '别的支持单', openedAt: 9999 });
+  const items = TimelineLogic.build(d, 'p1', tlEnv());
+  assert.equal(items.filter(x => x.refId === 'at2').length, 0);
+  assert.equal(items.filter(x => x.refId === 't2').length, 0);
 });
 
 /* ================= 汇总 ================= */

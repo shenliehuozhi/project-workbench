@@ -1,0 +1,193 @@
+/* 全局搜索弹窗 + 项目时间线回归
+ * 背景：searchHits / projectTimeline 从 app.js 抽到 searchlogic.js / timelinelogic.js，
+ * 本脚本验证浏览器端模块挂载、搜索分桶渲染与时间线聚合渲染。
+ * 用临时数据目录 + 独立端口 + 无头 Chrome，不碰真实数据。 */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const { spawn } = require('child_process');
+
+const ROOT = path.join(__dirname, '..');
+const PORT = 8804, CDP = 9338;
+const CHROME = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-searchmodal-'));
+const DATA = path.join(TMP, 'data');
+fs.mkdirSync(DATA, { recursive: true });
+fs.writeFileSync(path.join(DATA, 'settings.json'), JSON.stringify({ requireLogin: false }));
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function waitFor(fn, label, ms = 30000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { if (await fn()) return; await sleep(150); }
+  throw new Error('等待超时：' + label);
+}
+let srv, chrome, ws;
+function cleanup() {
+  try { if (ws) ws.close(); } catch (e) {}
+  try { if (chrome) chrome.kill(); } catch (e) {}
+  try { if (srv) srv.kill(); } catch (e) {}
+  try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (e) {}
+}
+
+(async () => {
+  let pass = 0, fail = 0;
+  const check = (ok, msg) => { if (ok) { pass++; console.log('PASS  ' + msg); } else { fail++; console.log('FAIL  ' + msg); } };
+  try {
+    srv = spawn(process.execPath, [path.join(ROOT, 'server', 'server.js')], {
+      cwd: ROOT, env: Object.assign({}, process.env, { PORT: String(PORT), WB_DATA_DIR: DATA }), stdio: 'ignore'
+    });
+    await waitFor(async () => {
+      try { const r = await fetch('http://127.0.0.1:' + PORT + '/'); return r.status < 500; } catch (e) { return false; }
+    }, '测试服务启动');
+    chrome = spawn(CHROME, [
+      '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+      '--remote-debugging-port=' + CDP, '--user-data-dir=' + path.join(TMP, 'chrome'), 'about:blank'
+    ], { stdio: 'ignore' });
+    await waitFor(async () => {
+      try { const r = await fetch('http://127.0.0.1:' + CDP + '/json/version'); return r.ok; } catch (e) { return false; }
+    }, '无头浏览器启动');
+
+    const tab = await (await fetch('http://127.0.0.1:' + CDP + '/json/new?http://127.0.0.1:' + PORT + '/', { method: 'PUT' })).json();
+    ws = new WebSocket(tab.webSocketDebuggerUrl);
+    await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+    let seq = 0; const pending = new Map();
+    ws.onmessage = ev => {
+      const m = JSON.parse(ev.data);
+      if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
+    };
+    const send = (method, params) => new Promise(res => {
+      const id = ++seq; pending.set(id, res); ws.send(JSON.stringify({ id, method, params: params || {} }));
+    });
+    const ev = async expression => {
+      const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+      if (r.result && r.result.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails).slice(0, 600));
+      return r.result && r.result.result && r.result.result.value;
+    };
+    await send('Page.enable'); await send('Runtime.enable');
+    await waitFor(async () => {
+      try { return await ev(`document.readyState === 'complete' && !!(document.body && document.body.dataset.boot && document.body.dataset.db)`); }
+      catch (e) { return false; }
+    }, '页面 boot 完成');
+
+    /* 隔离数据：跨项目 / 人员 / 安排 / 问题 / 支持单 / 设备 / 交付物 / 知识 / 动态 */
+    const seeded = await ev(`(() => {
+      const at = Date.now();
+      DATA = finalizeData(normalize({
+        projects: [{ id: 'p1', name: '防火墙割接', code: 'FW-01', status: 'active', manager: '陈磊',
+          managerId: 'pe1', startDate: '2026-11-01', dueDate: '2026-11-30', note: '' }],
+        people: [{ id: 'pe1', name: '陈磊', department: '安全交付部', role: '项目经理' },
+          { id: 'pe2', name: '刘洋', department: '安全交付部', role: '实施工程师' },
+          { id: 'pe3', name: '孙浩', department: '安全交付部', role: '运维工程师' }],
+        plans: [{ id: 'pl1', projectId: 'p1', date: '2026-11-10', period: 'morning', title: '割接前检查',
+          status: 'done', staff: '刘洋', completedAt: at - 60000 }],
+        logs: [{ id: 'l1', projectId: 'p1', date: '2026-11-09', kind: 'issue', title: '策略未生效',
+          detail: 'NAT 不通', status: 'resolved', owner: '孙浩', updates: [] }],
+        tickets: [{ id: 't1', no: 'CASE-H3C-001', vendor: 'H3C', contact: '李工', projectId: 'p1',
+          type: 'fault', status: 'open', title: '板卡告警', detail: '', resolution: '',
+          openedAt: at - 5000, updates: [] }],
+        assets: [{ id: 'a1', projectId: 'p1', sn: 'XH-1', model: 'F5000',
+          stageLog: [{ date: '2026-11-05', from: 'toMount', to: 'installing' }],
+          licenses: [{ name: 'lic-1.lic', uploadedAt: at - 4000 }] }],
+        attachments: [{ id: 'at1', name: '拓扑图.pdf', size: 1024, type: 'application/pdf',
+          uploadedAt: at - 3000, links: [{ type: 'project', id: 'p1' }] }],
+        knowledge: [{ id: 'k1', title: '防火墙 NAT 排障', category: 'case', summary: '', body: '',
+          tags: ['NAT'], projectId: 'p1', createdAt: at - 2000, updatedAt: at - 2000 }],
+        events: [{ at: at - 1000, kind: 'plan', text: '项目已创建', subjectType: 'project', subjectId: 'p1', links: [] }],
+        accounts: [], batches: [], slots: [], copies: [], templates: [], templatesSeeded: true
+      }));
+      render();
+      return { ticketKept: (DATA.tickets || []).length === 1, planDone: DATA.plans[0].status === 'done' };
+    })()`);
+    check(seeded.ticketKept && seeded.planDone, '隔离数据注入（支持单保留、安排完成）');
+
+    const mods = await ev(`({ s: typeof window.SearchLogic === 'object', t: typeof window.TimelineLogic === 'object' })`);
+    check(mods.s, 'SearchLogic 模块随页面挂载');
+    check(mods.t, 'TimelineLogic 模块随页面挂载');
+
+    /* 1. 全局搜索弹窗：关键词命中分桶 */
+    const sr = await ev(`(() => {
+      openSearchModal();
+      const input = document.getElementById('globalSearchInput');
+      if (!input) return { opened: false };
+      input.value = '割接';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      const text = document.getElementById('searchResults').textContent;
+      return { opened: true, project: /项目档案（1）/.test(text), plan: /工作安排/.test(text) && /割接前检查/.test(text) };
+    })()`);
+    check(sr.opened, '全局搜索弹窗打开');
+    check(sr.project, '关键词「割接」命中项目分组');
+    check(sr.plan, '关键词「割接」命中工作安排分组');
+
+    /* 2. 支持单按工单号 / 厂商命中 */
+    const s2 = await ev(`(() => {
+      const input = document.getElementById('globalSearchInput');
+      input.value = 'h3c';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      const text = document.getElementById('searchResults').textContent;
+      return { group: /外部支持单（1）/.test(text), no: /CASE-H3C-001/.test(text), vendor: /H3C/.test(text) };
+    })()`);
+    check(s2.group && s2.no && s2.vendor, '支持单按厂商与工单号命中');
+
+    /* 3. 空关键词显示最近动态，无匹配显示空提示 */
+    const s3 = await ev(`(() => {
+      const input = document.getElementById('globalSearchInput');
+      input.value = '';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      const recent = document.getElementById('searchResults').textContent;
+      input.value = '不存在的关键词xyz';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      const empty = document.getElementById('searchResults').textContent;
+      return { recent: /最近的关联动态/.test(recent) && /项目已创建/.test(recent), empty: /没有匹配/.test(empty) };
+    })()`);
+    check(s3.recent, '空关键词显示最近的关联动态');
+    check(s3.empty, '无匹配显示空提示');
+    await ev('closeModal();true');
+
+    /* 4. 项目页时间线聚合渲染 */
+    const tl = await ev(`(() => {
+      state.selectedProjectId = 'p1'; state.view = 'projects'; state.projectView = 'detail'; render();
+      const text = (document.querySelector('.tl-list') || {}).textContent || '';
+      return {
+        plan: /工作安排：割接前检查/.test(text),
+        log: /登记问题：策略未生效/.test(text),
+        ticket: /登记故障报修：板卡告警/.test(text),
+        asset: /设备阶段：待上架 → 实施中/.test(text),
+        attach: /上传交付物：拓扑图\.pdf/.test(text),
+        knowledge: /沉淀知识：防火墙 NAT 排障/.test(text),
+        event: /项目已创建/.test(text)
+      };
+    })()`);
+    check(tl.plan, '时间线渲染工作安排');
+    check(tl.log, '时间线渲染问题登记');
+    check(tl.ticket, '时间线渲染外部支持单登记');
+    check(tl.asset, '时间线渲染设备阶段');
+    check(tl.attach, '时间线渲染交付物上传');
+    check(tl.knowledge, '时间线渲染知识沉淀');
+    check(tl.event, '时间线渲染关联动态');
+
+    /* 5. 时间线弹窗：全部条目 + 筛选 */
+    const tm = await ev(`(() => {
+      openProjectTimeline('p1');
+      const modal = document.getElementById('modal');
+      if (!modal) return { opened: false };
+      const text = modal.textContent;
+      const full = !!modal.querySelector('.tl-list-full');
+      const out = { opened: true, full, rows: modal.querySelectorAll('.tl-row').length, event: /关联变更/.test(text) };
+      modal.querySelectorAll('[data-action="timeline-filter"]').forEach(b => { if (b.dataset.value === 'ticket') b.click(); });
+      out.afterFilter = modal.querySelectorAll('.tl-row').length;
+      return out;
+    })()`);
+    check(tm.opened && tm.full, '时间线弹窗打开且显示全部条目');
+    check(tm.rows >= 7, '弹窗内条目不截断（' + tm.rows + ' 条）');
+    check(tm.event, '动态条目归入「关联变更」');
+    check(tm.afterFilter === 1, '按「外部支持单」筛选只剩 1 条');
+    await ev('closeModal();true');
+  } catch (e) {
+    fail++; console.log('FAIL  脚本异常：' + ((e && e.stack) || e));
+  } finally {
+    cleanup();
+    console.log('\n全局搜索弹窗 + 项目时间线回归：通过 ' + pass + ' 项，失败 ' + fail + ' 项');
+    if (fail) process.exitCode = 1;
+  }
+})();

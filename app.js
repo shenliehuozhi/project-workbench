@@ -9155,90 +9155,15 @@ const tlClip = (s, n) => {
   const t = String(s || '').replace(/\s+/g, ' ').trim();
   return t.length > n ? t.slice(0, n) + '…' : t;
 };
-const dayStamp = (key, hour) => key ? fromKey(key).getTime() + (hour || 9) * 3600000 : 0;
 function projectTimeline(pid) {
-  if (!pid) return [];
-  const items = [];
-  plansOf(pid).forEach(p => {
-    items.push({
-      at: dayStamp(p.date, 9) || Number(p.createdAt) || 0, kind: 'plan',
-      title: '工作安排：' + p.title,
-      sub: fmtCN(p.date) + ' ' + PLAN_PERIOD[periodOf(p)].label + ' · ' + (PLAN_STATUS[p.status] || PLAN_STATUS.todo).label +
-        (p.completedAt ? ' · 完成于 ' + fmtTime(p.completedAt) : ''),
-      refType: 'plan', refId: p.id
-    });
+  return TimelineLogic.build(DATA, pid, {
+    labels: {
+      planPeriod: PLAN_PERIOD, planStatus: PLAN_STATUS, logKind: LOG_KIND, logStatus: LOG_STATUS,
+      assetStage: ASSET_STAGE, attachKind: ATTACH_KIND, knowledgeCat: KNOWLEDGE_CAT,
+      ticketType: TICKET_TYPE, ticketStatus: TICKET_STATUS
+    },
+    fmt: { cn: fmtCN, time: fmtTime, bytes: fmtBytes }
   });
-  logsOf(pid).forEach(l => {
-    items.push({
-      at: dayStamp(l.date, 10) || Number(l.createdAt) || 0, kind: 'log',
-      title: '登记' + (LOG_KIND[l.kind] || LOG_KIND.issue).label + '：' + l.title,
-      sub: (LOG_STATUS[l.status] || {}).label || '',
-      refType: 'log', refId: l.id
-    });
-    updatesOf(l).forEach(u => {
-      items.push({
-        at: Number(u.at) || dayStamp(u.date, 10), kind: 'log',
-        title: '跟进：' + (tlClip(u.text, 42) || '追加跟进'),
-        sub: (LOG_STATUS[u.status] || {}).label || '',
-        refType: 'log', refId: l.id
-      });
-    });
-  });
-  assetsOf(pid).forEach(a => {
-    (a.stageLog || []).forEach(x => {
-      items.push({
-        at: dayStamp(x.date, 12) || Number(x.at) || 0, kind: 'asset',
-        title: '设备阶段：' + ((ASSET_STAGE[x.from] || {}).label || x.from || '—') + ' → ' +
-          ((ASSET_STAGE[x.to] || {}).label || x.to),
-        sub: a.sn || a.model || '',
-        refType: 'asset', refId: a.id
-      });
-    });
-    assetLicList(a).forEach(x => {
-      items.push({
-        at: Number(x.uploadedAt) || 0, kind: 'license',
-        title: '上传 License：' + x.name,
-        sub: (a.sn || a.model || '') + (x.expireAt ? ' · 至 ' + x.expireAt : ''),
-        refType: 'asset', refId: a.id
-      });
-    });
-  });
-  attachmentsOf('project', pid).forEach(x => {
-    items.push({
-      at: Number(x.uploadedAt) || 0, kind: 'attach',
-      title: '上传交付物：' + x.name,
-      sub: ((ATTACH_KIND[x.kind] || ATTACH_KIND.other).label) + ' · ' + fmtBytes(x.size),
-      refType: 'attach', refId: x.id
-    });
-  });
-  (DATA.knowledge || []).filter(k => k.projectId === pid).forEach(k => {
-    items.push({
-      at: Number(k.updatedAt) || 0, kind: 'knowledge',
-      title: '沉淀知识：' + k.title,
-      sub: (KNOWLEDGE_CAT[k.category] || {}).label || '',
-      refType: 'knowledge', refId: k.id
-    });
-  });
-  ticketsOf(pid).forEach(t => {
-    items.push({
-      at: Number(t.openedAt) || 0, kind: 'ticket',
-      title: '登记' + ((TICKET_TYPE[t.type] || TICKET_TYPE.fault).label) + '：' + t.title,
-      sub: '#' + (t.no || '未编号') + ' · ' + (t.vendor || ''),
-      refType: 'ticket', refId: t.id
-    });
-    (t.updates || []).forEach(u => {
-      items.push({
-        at: Number(u.at) || 0, kind: 'ticket',
-        title: '支持单跟进：' + (tlClip(u.text, 42) || '追加跟进'),
-        sub: (TICKET_STATUS[u.status] || {}).label || '',
-        refType: 'ticket', refId: t.id
-      });
-    });
-  });
-  eventsOf('project', pid).forEach(e => {
-    items.push({ at: e.at, kind: 'event', title: e.text, sub: '关联变更', refType: '', refId: '' });
-  });
-  return HubLogic.mergeTimeline(items);
 }
 function tlRowHtml(it) {
   const label = (TL_KIND[it.kind] || {}).label || it.kind;
@@ -10069,59 +9994,16 @@ function openBatchDetail(id) {
 
 /* ---- 全局搜索：不用记路，搜一下 ---- */
 function searchHits(kw) {
-  const q = String(kw || '').trim().toLowerCase();
-  const out = { project: [], plan: [], issue: [], todo: [], memo: [], person: [], asset: [], account: [], batch: [], knowledge: [], attach: [], ticket: [] };
-  if (!q) return out;
-  const has = t => String(t == null ? '' : t).toLowerCase().indexOf(q) >= 0;
-  DATA.projects.forEach(p => {
-    if (has(p.name) || has(p.code) || has(p.client.company) || has(p.client.contact) || has(p.manager))
-      out.project.push({ id: p.id, sub: [p.code, p.client.company].filter(Boolean).join(' · ') });
+  return SearchLogic.hits(DATA, kw, {
+    find: { projectById, assetById },
+    text: { lic: licSearchText, linkLabels: (t, i) => entityLabel(t, i) },
+    fmt: { cn: fmtCN, time: fmtTime, bytes: fmtBytes },
+    labels: {
+      planPeriod: PLAN_PERIOD, logKind: LOG_KIND, logStatus: LOG_STATUS, batchStatus: BATCH_STATUS,
+      knowledgeCat: KNOWLEDGE_CAT, attachKind: ATTACH_KIND, ticketStatus: TICKET_STATUS
+    },
+    periodOf
   });
-  DATA.plans.forEach(p => {
-    if (has(p.title) || has(p.staff) || has(p.note) || has(p.caseNote)) {
-      const pr = projectById(p.projectId);
-      out.plan.push({ id: p.id, sub: fmtCN(p.date) + ' ' + PLAN_PERIOD[periodOf(p)].label + ' · ' + (pr ? pr.name : '未关联项目') });
-    }
-  });
-  DATA.logs.forEach(l => {
-    if (!(has(l.title) || has(l.detail) || has(l.solution) || has(l.owner))) return;
-    const key = l.kind === 'todo' ? 'todo' : l.kind === 'note' ? 'memo' : 'issue';
-    out[key].push({ id: l.id, sub: (LOG_KIND[l.kind] || {}).label + ' · ' + (LOG_STATUS[l.status] || {}).label + ' · ' + fmtCN(l.date) });
-  });
-  DATA.people.forEach(x => {
-    if (has(x.name) || has(x.code) || has(x.department) || has(x.role) || has(x.phone))
-      out.person.push({ id: x.id, sub: [x.department, x.role].filter(Boolean).join(' · ') });
-  });
-  DATA.assets.forEach(a => {
-    if (has(a.model) || has(a.sn) || has(a.hash) || has(a.assetNo) || has(a.location) || has(a.ip) || has(a.brand) ||
-        has(a.swVersion) || has(a.sigVersion) || has(a.licType) || has(a.svcLevel) || has(licSearchText(a)))
-      out.asset.push({ id: a.id, sub: [a.sn, a.assetNo].filter(Boolean).join(' · ') });
-  });
-  DATA.accounts.forEach(c => {
-    if (has(c.platform) || has(c.username) || has(c.role) || has(c.url))
-      out.account.push({ id: c.id, sub: [c.accountType, c.username].filter(Boolean).join(' · ') });
-  });
-  (DATA.batches || []).forEach(b => {
-    if (has(b.month) || has(b.managerName))
-      out.batch.push({ id: b.id, sub: (b.planIds || []).length + ' 条 · ' + (BATCH_STATUS[b.status] || {}).label });
-  });
-  (DATA.knowledge || []).forEach(k => {
-    if (has(k.title) || has(k.summary) || has(k.body) || has((k.tags || []).join(' ')))
-      out.knowledge.push({ id: k.id, sub: (KNOWLEDGE_CAT[k.category] || {}).label + ' · ' + fmtTime(k.updatedAt).split(' ')[0] });
-  });
-  (DATA.attachments || []).forEach(x => {
-    if (has(x.name) || has(x.note) || has((x.links || []).map(l => entityLabel(l.type, l.id)).join(' ')))
-      out.attach.push({ id: x.id, sub: (ATTACH_KIND[x.kind] || ATTACH_KIND.other).label + ' · ' + fmtBytes(x.size) });
-  });
-  (DATA.tickets || []).forEach(t => {
-    const p = projectById(t.projectId), a = assetById(t.assetId);
-    const upText = (t.updates || []).map(u => u.text).join(' ');
-    if (has(t.no) || has(t.vendor) || has(t.contact) || has(t.title) || has(t.detail) || has(t.resolution) || has(upText) ||
-        has(p && p.name) || has(p && p.code) || has(a && a.sn) || has(a && a.model))
-      out.ticket.push({ id: t.id, sub: (TICKET_STATUS[t.status] || {}).label + ' · ' +
-        (t.vendor ? t.vendor + ' · ' : '') + (p ? p.name : '未关联项目') });
-  });
-  return out;
 }
 function searchResultsHtml(kw) {
   const q = String(kw || '').trim();
