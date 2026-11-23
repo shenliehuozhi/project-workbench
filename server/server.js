@@ -31,6 +31,10 @@ const { createSettings } = require('./settings.js');
 const { createHolidayJob } = require('./jobs.js');
 const { createBackupJob } = require('./backupjob.js');
 const { createMdImgStore } = require('./mdimg.js');
+const { createWecom } = require('./wecom.js');
+const { createWecomSync } = require('./wecomsync.js');
+const { createProjectSync } = require('./projectsync.js');
+const { createWecomTable } = require('./wecomtable.js');
 
 const ROOT = path.join(__dirname, '..');
 /* 数据目录可被环境变量覆盖，测试用临时目录，避免污染真实数据 */
@@ -76,6 +80,10 @@ const migration = createMigration(DATA_DIR, store, files, mdimg);
 const HolidayCN = require(path.join(ROOT, 'holidays.js'));
 const holidayJob = createHolidayJob(DATA_DIR, HolidayCN, log);
 const backupJob = createBackupJob({ dataDir: DATA_DIR, store, files, mdimg, settings, log });
+const wecom = createWecom(DATA_DIR, log);
+const wecomSync = createWecomSync({ dataDir: DATA_DIR, store, wecom, log });
+const projectSync = createProjectSync({ dataDir: DATA_DIR, store, wecom, log });
+const wecomTable = createWecomTable({ dataDir: DATA_DIR, store, wecom, log });
 
 const boot = auth.ensureAdmin();
 
@@ -415,6 +423,133 @@ async function handleApi(req, res, pathname, query) {
     }
   }
 
+  /* ---- 企业微信智能表格 Webhook ----
+   * Webhook key 是写入密钥，只在服务端保存：GET 回显掩码，POST 存配置，push 才真正外网调用。 */
+  if (pathname === '/api/wecom') {
+    const tbl = (query.get('table') || 'task');
+    if (method === 'GET') { sendJson(res, 200, tbl === 'all' ? { tables: wecom.list() } : wecom.getTable(tbl)); return true; }
+    if (method === 'POST') {
+      const body = await readJson(req);
+      try { sendJson(res, 200, wecom.setTable(tbl, body)); }
+      catch (e) { sendJson(res, 400, { error: e.message }); }
+      return true;
+    }
+    if (method === 'DELETE') { sendJson(res, 200, wecom.clearTable(tbl)); return true; }
+  }
+  if (pathname === '/api/wecom/push' && method === 'POST') {
+    const body = await readJson(req);
+    try { sendJson(res, 200, await wecom.push(body.records, body.table)); }
+    catch (e) { sendJson(res, 400, { error: e.message }); }
+    return true;
+  }
+  if (pathname === '/api/wecom/test' && method === 'POST') {
+    const body = await readJson(req);
+    try { sendJson(res, 200, await wecom.test(body.table)); }
+    catch (e) { sendJson(res, 400, { error: e.message }); }
+    return true;
+  }
+  /* ---- 表格清单：任意多张智能表格 ----
+   * 「+」新建一张、改名/换数据源、删表都走这里；内置 task / project 两张由 setTable 兼容处理。 */
+  if (pathname === '/api/wecom/tables' && method === 'GET') {
+    sendJson(res, 200, { tables: wecom.list(), sources: require('./wecom.js').SOURCES });
+    return true;
+  }
+  if (pathname === '/api/wecom/tables' && method === 'POST') {
+    const body = await readJson(req);
+    try { sendJson(res, 200, wecom.addTable(body)); }
+    catch (e) { sendJson(res, 400, { error: e.message }); }
+    return true;
+  }
+  if (pathname === '/api/wecom/tables/remove' && method === 'POST') {
+    const body = await readJson(req);
+    try {
+      const out = wecom.removeTable(String(body.table || ''));
+      wecomTable.forget(String(body.table || ''));
+      sendJson(res, 200, out);
+    } catch (e) { sendJson(res, 400, { error: e.message }); }
+    return true;
+  }
+  /* ---- 自建表推送：预览 / 推送 / 清标记 / 状态（数据源决定取哪些行） ---- */
+  if (pathname === '/api/wecom/table/status' && method === 'GET') {
+    try { sendJson(res, 200, await wecomTable.status(query.get('table') || '')); }
+    catch (e) { sendJson(res, 400, { error: e.message }); }
+    return true;
+  }
+  if (pathname === '/api/wecom/table/preview' && method === 'POST') {
+    const body = await readJson(req);
+    try { sendJson(res, 200, await wecomTable.preview(String(body.table || ''), { force: !!body.force })); }
+    catch (e) { sendJson(res, 400, { error: e.message }); }
+    return true;
+  }
+  if (pathname === '/api/wecom/table/push' && method === 'POST') {
+    const body = await readJson(req);
+    try { sendJson(res, 200, await wecomTable.push(String(body.table || ''), { force: !!body.force })); }
+    catch (e) { sendJson(res, 400, { error: e.message }); }
+    return true;
+  }
+  if (pathname === '/api/wecom/table/clear' && method === 'POST') {
+    const body = await readJson(req);
+    try { sendJson(res, 200, await wecomTable.clear(String(body.table || ''))); }
+    catch (e) { sendJson(res, 400, { error: e.message }); }
+    return true;
+  }
+  /* 每周日自动同步：配置 / 状态 / 手动预览 / 手动确认 / 立即跑一次 / 清标记 */
+  if (pathname === '/api/wecom/sync' && method === 'GET') {
+    sendJson(res, 200, await wecomSync.status()); return true;
+  }
+  if (pathname === '/api/wecom/sync/settings' && method === 'POST') {
+    const body = await readJson(req);
+    try { sendJson(res, 200, wecomSync.setSettings(body)); }
+    catch (e) { sendJson(res, 400, { error: e.message }); }
+    return true;
+  }
+  if (pathname === '/api/wecom/sync/preview' && method === 'POST') {
+    const body = await readJson(req);
+    try { sendJson(res, 200, await wecomSync.preview(body.week, { force: !!body.force })); }
+    catch (e) { sendJson(res, 400, { error: e.message }); }
+    return true;
+  }
+  if (pathname === '/api/wecom/sync/push' && method === 'POST') {
+    const body = await readJson(req);
+    try { sendJson(res, 200, await wecomSync.pushRecords(body.records, body.planIds)); }
+    catch (e) { sendJson(res, 400, { error: e.message }); }
+    return true;
+  }
+  if (pathname === '/api/wecom/sync/run' && method === 'POST') {
+    try { sendJson(res, 200, await wecomSync.runWeekly()); }
+    catch (e) { sendJson(res, 400, { error: e.message }); }
+    return true;
+  }
+  /* 立即跑一次增量推送（不用等下一次保存）：只写新建/有改动的安排 */
+  if (pathname === '/api/wecom/sync/auto' && method === 'POST') {
+    try { sendJson(res, 200, await wecomSync.runAuto()); }
+    catch (e) { sendJson(res, 400, { error: e.message }); }
+    return true;
+  }
+  if (pathname === '/api/wecom/sync/clear' && method === 'POST') {
+    sendJson(res, 200, await wecomSync.clearPushed()); return true;
+  }
+  /* 项目信息表同步：状态 / 预览 / 确认推送 / 清标记 */
+  if (pathname === '/api/wecom/project' && method === 'GET') {
+    sendJson(res, 200, await projectSync.status()); return true;
+  }
+  if (pathname === '/api/wecom/project/preview' && method === 'POST') {
+    /* force=1 → 忽略内容指纹，全部按更新推送（企微表被手动改脏后强制覆盖用） */
+    const force = query.get('force') === '1';
+    try { sendJson(res, 200, await projectSync.preview({ force })); }
+    catch (e) { sendJson(res, 400, { error: e.message }); }
+    return true;
+  }
+  if (pathname === '/api/wecom/project/push' && method === 'POST') {
+    const body = await readJson(req);
+    try { sendJson(res, 200, await projectSync.pushRecords(body.records, body.projectIds)); }
+    catch (e) { sendJson(res, 400, { error: e.message }); }
+    return true;
+  }
+  if (pathname === '/api/wecom/project/clear' && method === 'POST') {
+    sendJson(res, 200, await projectSync.clear()); return true;
+  }
+
   if (pathname === '/api/password' && method === 'POST') {
     const body = await readJson(req);
     try {
@@ -470,6 +605,8 @@ async function handleApi(req, res, pathname, query) {
     }
     if (!r.ok) { sendJson(res, 400, { error: r.error || '保存失败' }); return true; }
     sendJson(res, 200, { ok: true, version: r.version, size: r.size }, { 'X-DB-Version': String(r.version) });
+    /* 开了「实时推送」就顺手排一次增量同步（节流、不阻塞保存、也不写库，不会引发版本冲突） */
+    try { wecomSync.onDataSaved(); } catch (e) { log('实时推送调度失败：' + e.message); }
     return true;
   }
 
@@ -496,6 +633,33 @@ async function handleApi(req, res, pathname, query) {
     return true;
   }
 
+  /* ---- 清空 / 载入前的安全闸门 ----
+   * 任何登录用户都能问一句「现在有没有可用备份」，但只回结论与时间，不下发文件名。
+   * 完整备份（含附件的 zip）才算数；数据库历史版本只作为提示，不能顶替完整备份。 */
+  if (pathname === '/api/backup/state' && method === 'GET') {
+    const st = backupJob.status();
+    const full = Array.isArray(st.files) ? st.files : [];
+    const versions = me.role === 'admin' ? store.backups() : [];
+    const newest = full.slice().sort((a, b) => b.at - a.at)[0] || null;
+    const info = store.info();
+    sendJson(res, 200, {
+      ok: true,
+      hasBackup: !!newest,
+      fullCount: full.length,
+      lastAt: newest ? newest.at : 0,
+      lastName: newest ? newest.name : '',
+      lastSize: newest ? newest.size : 0,
+      /* 数据库历史版本：不含附件，只用来解释「为什么还不能清空」 */
+      versionCount: versions.length,
+      lastVersionAt: versions.length ? versions[0].at : 0,
+      enabled: !!st.enabled,
+      time: st.time || '',
+      canBackup: me.role === 'admin',
+      savedAt: info.savedAt || 0,
+      rows: info.rows || 0
+    });
+    return true;
+  }
   /* ---- 服务端每日完整备份（管理员）---- */
   if (pathname === '/api/backup/status' && method === 'GET') {
     if (me.role !== 'admin') { sendJson(res, 403, { error: '只有管理员能看备份调度' }); return true; }
@@ -580,6 +744,94 @@ async function handleApi(req, res, pathname, query) {
   if (mdimgDel && method === 'DELETE') {
     const exists = !!mdimg.get(mdimgDel[1]) || !!files.getByFileId(mdimgDel[1]);
     sendJson(res, 200, { ok: true, retained: true, exists, message: '为避免破坏现有引用，原图片保留，不执行物理删除' });
+    return true;
+  }
+
+  /* ---- 浏览本机目录（只列子目录，不读文件内容） ----
+   * 网页拿不到本地绝对路径，所以由本机服务端列目录给前端选择；选中后前端自动回填路径。 */
+  if (pathname === '/api/docpath/list' && method === 'POST') {
+    const body = await readJson(req);
+    const raw = String((body && body.path) || '').trim();
+    if (raw.length > 300) { sendJson(res, 400, { error: '路径过长' }); return true; }
+    if (!raw) {
+      const drives = [];
+      if (process.platform === 'win32') {
+        const sys = String(process.env.SystemDrive || 'C:').slice(0, 2).toUpperCase();
+        const letters = [sys].concat('ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map(c => c + ':').filter(x => x !== sys));
+        letters.forEach(d => {
+          const p = d + '\\';
+          try { if (fs.statSync(p).isDirectory()) drives.push(p); } catch (e) {}
+        });
+      } else {
+        drives.push('/');
+      }
+      sendJson(res, 200, { path: '', parent: '', dirs: drives, truncated: false });
+      return true;
+    }
+    if (!/^[a-zA-Z]:[\\/]/.test(raw) && !/^\\\\/.test(raw) && !raw.startsWith('/')) {
+      sendJson(res, 400, { error: '不是绝对路径' }); return true;
+    }
+    let target;
+    try { target = path.resolve(raw); } catch (e) { sendJson(res, 400, { error: '路径不合法' }); return true; }
+    let st;
+    try { st = fs.statSync(target); } catch (e) { sendJson(res, 404, { error: '这个文件夹不存在，可能被移动或改名了' }); return true; }
+    if (!st.isDirectory()) { sendJson(res, 400, { error: '这个路径是文件，不是文件夹' }); return true; }
+    const dirs = [];
+    let entries = [];
+    try { entries = fs.readdirSync(target, { withFileTypes: true }); }
+    catch (e) { sendJson(res, 403, { error: '没有权限读取这个文件夹' }); return true; }
+    for (const ent of entries) {
+      if (dirs.length >= 500) break;
+      try {
+        const full = path.join(target, ent.name);
+        if (ent.isDirectory() || (ent.isSymbolicLink() && fs.statSync(full).isDirectory())) dirs.push(ent.name);
+      } catch (e) {}
+    }
+    dirs.sort((a, b) => a.localeCompare(b, 'zh', { numeric: true }));
+    const parent = path.parse(target).root === target ? '' : path.dirname(target);
+    sendJson(res, 200, { path: target, parent: parent, dirs: dirs, truncated: dirs.length >= 500 });
+    return true;
+  }
+
+  /* ---- 打开本地资料文件夹 ----
+   * 工作台只存清单与状态，合同原件 / 图纸 / 安装包这些大文件留在本地目录里。
+   * 浏览器不允许网页直跳 file://（Chrome 会报 Not allowed to load local resource），
+   * 所以由本机服务端替用户唤起资源管理器。
+   *
+   * 路径来自项目档案里人工填的那一栏，但接口能被任意请求打到，所以只做最低限度的收口：
+   *   · 必须是绝对路径（盘符或 UNC），且真实存在、确实是目录；
+   *   · 不能是盘符根（避免一下掀开 C:\）；
+   *   · 用 spawn 传参数数组，不经 shell，路径里的 & | ^ 不会被当成命令。
+   * 它只弹一个资源管理器窗口，不读不写文件，风险面就到这里。 */
+  if (pathname === '/api/docpath/open' && method === 'POST') {
+    const body = await readJson(req);
+    const raw = String((body && body.path) || '').trim();
+    if (!raw || raw.length > 300) { sendJson(res, 400, { error: '路径为空或过长' }); return true; }
+    if (!/^[a-zA-Z]:[\\/]/.test(raw) && !/^\\\\/.test(raw) && !raw.startsWith('/')) {
+      sendJson(res, 400, { error: '不是绝对路径' }); return true;
+    }
+    let target;
+    try { target = path.resolve(raw); } catch (e) { sendJson(res, 400, { error: '路径不合法' }); return true; }
+    if (path.parse(target).root === target) { sendJson(res, 400, { error: '不能直接打开盘符根目录' }); return true; }
+    let st;
+    try { st = fs.statSync(target); } catch (e) { sendJson(res, 404, { error: '这个文件夹不存在，可能被移动或改名了' }); return true; }
+    if (!st.isDirectory()) { sendJson(res, 400, { error: '这个路径是文件，不是文件夹' }); return true; }
+    /* 自动化测试里不让它真的弹窗：WB_DOCPATH_DRYRUN=1 时只校验不唤起 */
+    if (process.env.WB_DOCPATH_DRYRUN === '1') {
+      sendJson(res, 200, { ok: true, path: target, dryRun: true }); return true;
+    }
+    try {
+      const cmd = process.platform === 'win32' ? 'explorer.exe'
+        : process.platform === 'darwin' ? 'open' : 'xdg-open';
+      const child = require('child_process').spawn(cmd, [target], { stdio: 'ignore' });
+      /* explorer.exe 打开成功也常返回 1，不能拿退出码判断成败；不监听 exit，也不让子进程拖住服务 */
+      child.on('error', () => {});
+      child.unref();
+      log('打开资料文件夹：' + target + ' by ' + me.u);
+      sendJson(res, 200, { ok: true, path: target });
+    } catch (e) {
+      sendJson(res, 500, { error: '唤起资源管理器失败：' + e.message });
+    }
     return true;
   }
 
@@ -755,6 +1007,7 @@ function listen() {
     lines.forEach(log);
     holidayJob.start();
     backupJob.start();
+    wecomSync.start();
     /* 双击启动时自动开浏览器；用 --open 才会触发，服务被别处拉起时不打扰 */
     if (process.argv.indexOf('--open') >= 0) {
       try {
@@ -771,6 +1024,7 @@ function shutdown(sig) {
   log('收到 ' + sig + '，正在停止…');
   try { holidayJob.stop(); } catch (e) { /* 忽略 */ }
   try { backupJob.stop(); } catch (e) { /* 忽略 */ }
+  try { wecomSync.stop(); } catch (e) { /* 忽略 */ }
   server.close(() => { log('已停止'); process.exit(0); });
   setTimeout(() => process.exit(0), 3000).unref();
 }
