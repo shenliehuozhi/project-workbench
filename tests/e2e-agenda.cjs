@@ -88,12 +88,16 @@ function cleanup() {
       add('a-done', 1, '已经做完的活', { status: 'done' });
       add('a-leave', 2, '明天请假', { kind: 'leave', status: 'done' });
       add('a-cancel', 1, '取消掉的培训', { status: 'cancel' });
+      add('a-part-over', -1, '部分完成但日期过了的活', { status: 'part' });
+      /* 两条未排期待办：一条过了日期（该算逾期），一条没到期 */
+      DATA.logs.push({ id: 'todo-late', kind: 'todo', title: '逾期的割接待办', date: day(-2), status: 'open', planIds: [], createdAt: 2 });
+      DATA.logs.push({ id: 'todo-fresh', kind: 'todo', title: '还没到期的待办', date: day(3), status: 'open', planIds: [], createdAt: 2 });
       window.__d = { t1: day(1), t2: day(2), t3: day(3), t5: day(5), t9: day(9) };
       state.view = 'dashboard';
       render();
       return { n: DATA.plans.length };
     })()`);
-    check(mk.n === 10, '构造 10 条安排用于验证（含超窗/已完成/请假/取消）：' + mk.n);
+    check(mk.n === 11, '构造 11 条安排用于验证（含超窗/已完成/请假/取消/部分）：' + mk.n);
 
     /* ---------------- 纯函数：窗口与排序 ---------------- */
     const ahead = await ev(`(() => {
@@ -141,7 +145,10 @@ function cleanup() {
         t1: pick('广州置业交易所ADS培训'),
         t2: pick('NDR 割接准备'),
         t5: pick('周末值班'),
-        over: pick('逾期的割接收尾'),
+        overPlan: pick('逾期的割接收尾'),
+        partOver: pick('部分完成但日期过了的活'),
+        todoLate: pick('逾期的割接待办'),
+        todoFresh: pick('还没到期的待办'),
         todayRow: pick('今天的巡检'),
         doneShown: /已经做完的活/.test(el.textContent),
         leaveShown: /明天请假/.test(el.textContent),
@@ -154,12 +161,22 @@ function cleanup() {
     check(card.secs.some(s => /接下来 7 天/.test(s)), '卡片里出现「接下来 7 天」小节：' + JSON.stringify(card.secs));
     check(/4 项/.test(card.secs.find(s => /接下来 7 天/.test(s)) || ''), '小节标出未来安排条数 4 项');
     check(/接下来 7 天 4 项/.test(card.summary), '摘要行也带上未来条数：' + card.summary);
-    check(card.t1 && card.t1.tag === '明天' && /tag-gray/.test(card.t1.cls),
-      '未来的行用灰色「明天」标签，与今天/逾期区分：' + (card.t1 && card.t1.tag));
-    check(card.t2 && card.t2.tag === '后天', '第 2 条的标签是「后天」：' + (card.t2 && card.t2.tag));
+    check(card.t1 && card.t1.tag === '明天' && /tag-orange/.test(card.t1.cls),
+      '「明天」用橙色日签，比远处的灰签更醒目：' + (card.t1 && card.t1.tag));
+    check(card.t2 && card.t2.tag === '后天' && /tag-blue/.test(card.t2.cls),
+      '「后天」用主色蓝日签，不再是一排灰 chip 里最淡的那个：' + (card.t2 && card.t2.tag));
+    check(card.t5 && /tag-gray/.test(card.t5.cls), '再远的周几仍是灰签，形成由近到远的层次');
     check(card.t5 && card.t5.meta.indexOf('月') >= 0, '更远的行仍在 meta 里写具体日期：' + (card.t5 && card.t5.meta));
-    check(card.over && /逾期/.test(card.over.tag) && card.todayRow && card.todayRow.tag === '今天',
-      '逾期与今天的行保持原样');
+    check(card.todayRow && card.todayRow.tag === '今天', '今天的行保持原样');
+    check(!card.overPlan && !/逾期的割接收尾/.test(card.text),
+      '工作安排即使日期过了也不判逾期、不进议程');
+    check(!card.partOver && !/部分完成但日期过了的活/.test(card.text),
+      '「部分完成」的安排同样不进议程');
+    check(card.todoLate && /逾期/.test(card.todoLate.tag) && /tag-red/.test(card.todoLate.cls),
+      '过了日期、没排期的待办标红「逾期」：' + (card.todoLate && card.todoLate.tag));
+    check(card.todoFresh && card.todoFresh.tag === '待办',
+      '没到期的待办仍是普通「待办」标签：' + (card.todoFresh && card.todoFresh.tag));
+    check(/逾期待办 1 /.test(card.summary), '摘要里的逾期数来自待办，不是工作安排：' + card.summary);
     check(!card.doneShown, '已完成的安排不进预告');
     check(!card.leaveShown && !card.cancelShown, '请假与取消的安排不进预告');
     check(!card.outShown, '超过 7 天的安排不进预告：下周的培训未出现');
@@ -180,8 +197,8 @@ function cleanup() {
     const capped = await ev(`(() => {
       DATA.plans.length = 0; DATA.logs.length = 0;
       const day = n => toKey(addDays(fromKey(todayKey()), n));
-      for (let i = 0; i < 3; i++) DATA.plans.push({ id: 'o' + i, date: day(-1 - i), projectId: '', title: '逾期的活' + i,
-        status: 'todo', period: 'allday', kind: '', staffIds: [], createdAt: i });
+      for (let i = 0; i < 3; i++) DATA.logs.push({ id: 'o' + i, kind: 'todo', title: '逾期的活' + i,
+        date: day(-1 - i), status: 'open', planIds: [], createdAt: i });
       for (let i = 0; i < 20; i++) DATA.plans.push({ id: 'c' + i, date: day(0), projectId: '', title: '今天的活' + i,
         status: 'todo', period: 'allday', kind: '', staffIds: [], createdAt: i });
       for (let i = 0; i < 8; i++) DATA.plans.push({ id: 'f' + i, date: day(1 + i % 5), projectId: '', title: '后面的活' + i,

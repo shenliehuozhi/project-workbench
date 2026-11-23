@@ -87,8 +87,46 @@ function cleanup() {
           color: getComputedStyle(r).getPropertyValue('--dow-color').trim(),
           bg: getComputedStyle(td).backgroundColor,
           dowColor: getComputedStyle(dowEl).color,
+          grayInk: getComputedStyle(r).getPropertyValue('--muted') ? (() => {
+            const probe = document.createElement('span');
+            probe.style.color = 'var(--muted)'; r.appendChild(probe);
+            const c = getComputedStyle(probe).color; probe.remove(); return c;
+          })() : '',
+          dowWeight: getComputedStyle(dowEl).fontWeight,
           stripe: getComputedStyle(td, '::before').width,
-          stripeColor: getComputedStyle(td, '::before').backgroundColor
+          stripeColor: getComputedStyle(td, '::before').backgroundColor,
+          /* 上半部分 2×2：年份/星期标签在上，月日/星期简称在下，中间竖线 */
+          layout: (() => {
+            const top = td.querySelector('.wk-date-top');
+            const year = td.querySelector('.wk-date-year');
+            const label = td.querySelector('.wk-date-dow-label');
+            const main = td.querySelector('.wk-date-main');
+            const yb = year.getBoundingClientRect(), lb = label.getBoundingClientRect();
+            const mb = main.getBoundingClientRect(), db = dowEl.getBoundingClientRect();
+            return {
+              grid: top ? getComputedStyle(top).gridTemplateColumns : '',
+              rows: top ? getComputedStyle(top).gridTemplateRows : '',
+              lineW: top ? parseFloat(getComputedStyle(top, '::before').width) : 0,
+              topRowAligned: Math.abs(yb.top - lb.top) < 6,
+              bottomRowAligned: Math.abs(mb.top - db.top) < 6,
+              yearAboveMain: yb.bottom < mb.top + 2,
+              yearLeftOfLabel: yb.left < lb.left,
+              mainLeftOfDow: mb.left < db.left,
+              /* 星期简称大字居中在右半栏（红框位置），不是贴在"星期"二字下方的小字 */
+              dowCenteredInRightHalf: (() => {
+                const cellW = td.getBoundingClientRect().width;
+                const half = cellW / 2;
+                const dowMid = (db.left + db.right) / 2 - td.getBoundingClientRect().left;
+                return dowMid > half && Math.abs(dowMid - (half + cellW / 4)) < cellW * 0.18;
+              })(),
+              yearText: year.textContent,
+              labelText: label.textContent,
+              dowText: dowEl.textContent.trim(),
+              mainFont: parseFloat(getComputedStyle(main).fontSize),
+              dowFont: parseFloat(getComputedStyle(dowEl).fontSize),
+              noOverflow: [year, label, main, dowEl].every(x => x.scrollWidth <= x.clientWidth + 1)
+            };
+          })()
         };
       });
     })()`);
@@ -102,7 +140,23 @@ function cleanup() {
     check(s.some(x => /wk-alt/.test(x.cls)) && s.some(x => !/wk-alt/.test(x.cls)), '相邻日期有斑马纹交替');
     check(uniq('bg') >= 2, '不同日期行背景色不再完全相同');
     check(uniq('dowColor') >= 5, '星期文字跟色条同色，放大辨识效果');
+    check(s.every(x => x.dowColor !== x.grayInk), '含空白日在内，每天星期简称都用星期色而非灰色兜底');
     check(s.some(x => /wk-today/.test(x.cls)), '今天那一行有 wk-today 高亮');
+    check(s.every(x => x.layout.topRowAligned && x.layout.bottomRowAligned), '年份/星期标签同一行、月日/星期简称同一行');
+    check(s.every(x => x.layout.yearAboveMain), '年份在上、月日在下');
+    check(s.every(x => x.layout.yearLeftOfLabel && x.layout.mainLeftOfDow), '日期在左半、星期在右半');
+    check(s.every(x => /^\d+(\.\d+)?px \d+(\.\d+)?px$/.test(x.layout.grid)), '日期列上半部分拆成等宽两栏');
+    check(s.every(x => x.layout.lineW >= 1), '两栏之间有竖线分隔');
+    check(s.every(x => /^\d{4}$/.test(x.layout.yearText)), '左上显示四位年份');
+    check(s.every(x => x.layout.labelText === '星期'), '右上显示「星期」标签');
+    check(s.every(x => x.layout.mainFont >= 14 && x.layout.dowFont >= 14), '日期与星期字体放大到 14px 以上');
+    check(s.every(x => x.layout.dowFont >= 28), '星期简称放大到 28px 以上（用户手写大字的效果）');
+    check(s.every(x => x.layout.dowCenteredInRightHalf), '星期简称大字居中在右半栏（红框位置），不再贴"星期"下方');
+    check(s.every(x => x.layout.noOverflow), '放大后四格文字都不溢出');
+    const wed = s.find(x => x.dow === '2');
+    const thu = s.find(x => x.dow === '3');
+    check(!!wed && Number(wed.dowWeight) <= 500 && !!thu && wed.dowColor !== thu.dowColor,
+      '星期简称不加粗（字重≤500），星期三仍用红色区分、其余六天各自星期色');
 
     console.log('\n工作安排日期辨识度回归：通过 ' + pass + ' 项，失败 ' + fail + ' 项');
     if (fail) process.exitCode = 1;

@@ -1,0 +1,255 @@
+/* 「以后再说」= 无截止日期 回归（取消 someday 开关后的新语义）
+ * 覆盖：normalize 不再写 someday / 待办允许空日期 / 无日期排最后 / 不催办不算逾期 /
+ *       日期列显示「以后再说」不 NaN / 表单与详情无开关 / 补日期即唤醒 / 三态看板 /
+ *       列表完成按钮低调 / 关联项目列宽 / 截止日期表头。
+ * 临时数据目录 + 独立端口 + 无头 Chrome，不碰真实数据。 */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const { spawn } = require('child_process');
+
+const ROOT = path.join(__dirname, '..');
+const PORT = 8905, CDP = 8922;
+const CHROME = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-someday-e2e-'));
+const DATA_DIR = path.join(TMP, 'data');
+fs.mkdirSync(DATA_DIR, { recursive: true });
+fs.writeFileSync(path.join(DATA_DIR, 'settings.json'), JSON.stringify({ requireLogin: false }));
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function waitFor(fn, label, ms = 30000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { if (await fn()) return; await sleep(150); }
+  throw new Error('等待超时：' + label);
+}
+let srv, chrome, ws;
+function cleanup() {
+  try { if (ws) ws.close(); } catch (e) {}
+  try { if (chrome) chrome.kill(); } catch (e) {}
+  try { if (srv) srv.kill(); } catch (e) {}
+  try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (e) {}
+}
+
+(async () => {
+  let pass = 0, fail = 0;
+  const check = (ok, msg) => { if (ok) { pass++; console.log('PASS  ' + msg); } else { fail++; console.log('FAIL  ' + msg); } };
+  try {
+    srv = spawn(process.execPath, [path.join(ROOT, 'server', 'server.js')], {
+      cwd: ROOT, env: Object.assign({}, process.env, { PORT: String(PORT), WB_DATA_DIR: DATA_DIR }), stdio: 'ignore'
+    });
+    await waitFor(async () => {
+      try { const r = await fetch('http://127.0.0.1:' + PORT + '/api/health'); return r.status < 500; } catch (e) { return false; }
+    }, '测试服务启动');
+    chrome = spawn(CHROME, [
+      '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+      '--remote-debugging-port=' + CDP, '--user-data-dir=' + path.join(TMP, 'chrome'),
+      '--window-size=1440,960', 'about:blank'
+    ], { stdio: 'ignore' });
+    await waitFor(async () => {
+      try { const r = await fetch('http://127.0.0.1:' + CDP + '/json/version'); return r.ok; } catch (e) { return false; }
+    }, '无头浏览器启动');
+
+    const tab = await (await fetch('http://127.0.0.1:' + CDP + '/json/new?http://127.0.0.1:' + PORT + '/', { method: 'PUT' })).json();
+    ws = new WebSocket(tab.webSocketDebuggerUrl);
+    await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+    let seq = 0; const pending = new Map();
+    ws.onmessage = evm => {
+      const m = JSON.parse(evm.data);
+      if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
+    };
+    const send = (method, params) => new Promise(res => {
+      const id = ++seq; pending.set(id, res); ws.send(JSON.stringify({ id, method, params: params || {} }));
+    });
+    const ev = async expression => {
+      const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+      if (r.result && r.result.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails).slice(0, 600));
+      return r.result && r.result.result && r.result.result.value;
+    };
+    await send('Page.enable'); await send('Runtime.enable');
+    await waitFor(async () => {
+      try { return await ev(`document.readyState === 'complete' && !!(document.body && document.body.dataset.boot && document.body.dataset.db)`); }
+      catch (e) { return false; }
+    }, '页面 boot 完成');
+
+    /* ---------------- 1. normalize：不再写 someday，待办可空日期 ---------------- */
+    const norm = await ev(`(() => {
+      const x = normalize({ logs: [
+        { id: 'a', kind: 'todo', title: '空日期待办', status: 'open' },
+        { id: 'b', kind: 'todo', title: '有日期待办', status: 'open', date: '2026-11-20' },
+        { id: 'c', kind: 'issue', title: '问题', status: 'open' }
+      ], projects: [], plans: [], assets: [] });
+      return {
+        hasSomeday: 'someday' in x.logs[0],
+        todoEmpty: x.logs[0].date,
+        todoDate: x.logs[1].date,
+        issueDate: !!x.logs[2].date
+      };
+    })()`);
+    check(!norm.hasSomeday, 'normalize 不再写入 someday 字段');
+    check(norm.todoEmpty === '', '待办空日期保留为空（=以后再说），不回填今天');
+    check(norm.todoDate === '2026-11-20' && norm.issueDate, '有日期待办与问题日期正常');
+
+    /* ---------------- 2. isSomeday 新语义 ---------------- */
+    const sem = await ev(`({
+      empty: isSomeday({ date: '' }),
+      filled: isSomeday({ date: todayKey() }),
+      undef: isSomeday({})
+    })`);
+    check(sem.empty === true && sem.filled === false && sem.undef === true,
+      'isSomeday = 无截止日期：' + JSON.stringify(sem));
+
+    /* ---------------- 3. 造数据 ---------------- */
+    const setup = await ev(`(() => {
+      state.view = 'issues'; state.issueTab = 'todo'; state.itemProject = 'all';
+      state.todoFilter = 'open'; state.todoPriority = 'all'; state.todoView = 'list';
+      DATA.logs.length = 0; DATA.plans.length = 0;
+      const now = Date.now();
+      const past = toKey(new Date(now - 2 * 864e5));
+      const mk = (id, kind, title, date, status) => ({
+        id, projectId: '', planId: null, planIds: [], assetId: null, date: date,
+        kind, title, detail: '', nextAction: '', priority: '', status: status || 'open',
+        solution: '', ownerId: '', owner: '', updates: [], reopenCount: 0,
+        createdAt: now, updatedAt: now, resolvedAt: null
+      });
+      DATA.logs.push(
+        mk('sd_later_todo', 'todo', '以后再做的待办', ''),
+        mk('sd_today', 'todo', '今天要做的待办', todayKey()),
+        mk('sd_overdue', 'todo', '过期的待办', past),
+        mk('sd_memo', 'note', '备忘一条', todayKey())
+      );
+      save(); render();
+      return { n: DATA.logs.length };
+    })()`);
+    check(setup.n === 4, '测试数据就绪：' + setup.n);
+
+    /* ---------------- 4. 待办表：无日期排最后、显示「以后再说」、不催办 ---------------- */
+    const todoView = await ev(`(() => {
+      const rows = Array.from(document.querySelectorAll('.issue-table tbody tr'));
+      const titles = rows.map(r => (r.querySelector('.issue-link') || {}).textContent || '');
+      const later = rows.find(r => /以后再做的待办/.test(r.textContent));
+      const over = rows.find(r => /过期的待办/.test(r.textContent));
+      const stats = (document.querySelector('.filter-bar') || {}).textContent || '';
+      return {
+        order: titles.join('|'),
+        laterDate: later ? later.children[0].textContent : '',
+        laterLate: !!(later && /已逾期/.test(later.textContent)),
+        overLate: !!(over && /已逾期/.test(over.textContent)),
+        wake: !!(later && later.querySelector('[data-action="someday-toggle"]')),
+        stats,
+        head: (document.querySelector('.issue-table thead') || {}).textContent || ''
+      };
+    })()`);
+    check(/今天要做的待办/.test(todoView.order) && todoView.order.indexOf('过期的待办') < todoView.order.indexOf('以后再做的待办'),
+      '无日期待办排在最后：' + todoView.order);
+    check(/以后再说/.test(todoView.laterDate), '无日期显示「以后再说」：' + todoView.laterDate);
+    check(!todoView.laterLate && todoView.overLate, '无日期不算逾期，过期有日期的照常标逾期');
+    check(!todoView.wake, '列表不再有「唤醒」按钮');
+    check(/截止日期/.test(todoView.head) && !/>日期</.test(todoView.head), '表头是「截止日期」：' + todoView.head.trim());
+    check(/今天 1 条 · 逾期 1 条/.test(todoView.stats), '统计不含无日期待办：' + todoView.stats.slice(-30));
+
+    /* ---------------- 5. 表单无 someday 开关 ---------------- */
+    const form = await ev(`(() => {
+      openLogModal('sd_later_todo');
+      const f = document.querySelector('#formLogEdit');
+      const r = {
+        hasCheckbox: !!f.querySelector('input[name="someday"]'),
+        dateVal: f.querySelector('input[name="date"]').value,
+        hint: /留空/.test(f.textContent)
+      };
+      closeModal();
+      return r;
+    })()`);
+    check(!form.hasCheckbox && form.hint, '编辑表单没有 someday 勾选框，改为「留空」提示');
+    check(form.dateVal === '', '空日期待办在表单里日期为空');
+
+    /* 新建待办：默认落在今天（登记即可进当天议程），想缓一缓再手动清空；关联项目独占一整行 */
+    const blank = await ev(`(() => {
+      closeModal();
+      openLogModal(null, null, 'todo', '');
+      const f = document.querySelector('#formLogEdit');
+      const r = {
+        dateVal: f.querySelector('input[name="date"]').value,
+        today: todayKey(),
+        hint: /默认今天/.test(f.textContent),
+        projFull: f.querySelector('select[name="projectId"]').closest('.field').classList.contains('full'),
+        projLabel: (f.querySelector('label') || {}).textContent || ''
+      };
+      closeModal();
+      return r;
+    })()`);
+    check(blank.dateVal === blank.today, '新增待办的截止日期默认是今天：' + JSON.stringify(blank.dateVal));
+    check(blank.hint, '新增待办表单说明写了「默认今天」，清空才是以后再说');
+    check(blank.projFull, '关联项目独占整行，项目名不再挤在半栏');
+
+    /* 待办页顶部的「加待办」快捷输入框同样默认今天，不能登记完就掉进「以后再说」 */
+    const quick = await ev(`(() => {
+      const f = document.querySelector('#formItemInline');
+      return f ? { date: f.querySelector('input[name="date"]').value, today: todayKey(),
+        kind: f.querySelector('input[name="kind"]').value } : null;
+    })()`);
+    check(!!quick && quick.kind === 'todo' && quick.date === quick.today,
+      '待办页「加待办」快捷输入框的日期默认是今天：' + JSON.stringify(quick));
+
+    /* ---------------- 6. 详情无提示条与开关 ---------------- */
+    const detail = await ev(`(() => {
+      openIssueModal('sd_later_todo');
+      const r = {
+        tip: !!document.querySelector('.someday-tip'),
+        wake: !!document.querySelector('.modal-foot [data-action="someday-toggle"]')
+      };
+      closeModal();
+      return r;
+    })()`);
+    check(!detail.tip && !detail.wake, '详情弹窗不再有暂缓提示条与唤醒按钮');
+
+    /* ---------------- 7. 补日期 = 唤醒 ---------------- */
+    const woke = await ev(`(() => {
+      const l = DATA.logs.find(x => x.id === 'sd_later_todo');
+      l.date = todayKey();
+      const r = { date: l.date, someday: isSomeday(l) };
+      render();
+      const row = Array.from(document.querySelectorAll('.issue-table tbody tr'))
+        .find(r => /以后再做的待办/.test(r.textContent));
+      r.dateText = row ? row.children[0].textContent : '';
+      return r;
+    })()`);
+    check(!!woke.date && woke.someday === false && !/以后再说/.test(woke.dateText),
+      '补上日期即唤醒、恢复排序：' + JSON.stringify(woke));
+
+    /* ---------------- 8. 列表完成按钮低调 + 关联项目列宽 ---------------- */
+    const ui = await ev(`(() => {
+      const row = document.querySelector('.issue-table tbody tr');
+      const foot = row.children[5];
+      const proj = row.children[2];
+      return {
+        primary: !!foot.querySelector('.btn-primary'),
+        completeIcon: !!foot.querySelector('[data-action="resolve-log"].icon-btn'),
+        projWidth: parseInt(proj.style.width, 10)
+      };
+    })()`);
+    check(!ui.primary && ui.completeIcon, '列表完成按钮改为低调图标');
+    check(ui.projWidth >= 280, '关联项目列加宽到 280px：' + ui.projWidth);
+
+    /* ---------------- 9. 看板三列（无「待确认」） ---------------- */
+    const board = await ev(`(() => {
+      state.todoView = 'board'; render();
+      const cols = Array.from(document.querySelectorAll('.todo-board .ik-col'));
+      const labels = cols.map(c => (c.querySelector('.ik-col-head .tag') || {}).textContent || '');
+      const dots = document.querySelectorAll('.ik-card .ik-dots .ik-dot').length;
+      state.todoView = 'list'; render();
+      return { n: cols.length, labels, dotsPerCard: dots / Math.max(1, cols.reduce((n,c)=>n+c.querySelectorAll('.ik-card').length,0)) };
+    })()`);
+    check(board.n === 3 && board.labels.join(',') === '待处理,处理中,已完成',
+      '看板只有三列、无「待确认」：' + board.labels.join(','));
+    check(board.dotsPerCard === 3, '看板卡片只有三个状态圆点：' + board.dotsPerCard);
+
+    console.log('「以后再说」=无截止日期：通过 ' + pass + ' 项，失败 ' + fail + ' 项');
+  } catch (e) {
+    fail++;
+    console.error('ERROR  ' + (e && e.stack ? e.stack : e));
+  } finally {
+    cleanup();
+  }
+  process.exit(fail ? 1 : 0);
+})();

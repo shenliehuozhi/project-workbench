@@ -971,7 +971,8 @@ async function migrationCases(web) {
 async function serverBackupCases(web) {
   await web.ev(`(() => { state.view = 'data'; render(); return true; })()`);
   await waitFor(() => web.ev(`!!document.getElementById('formServerBackupSchedule')`), '服务端备份卡片加载');
-  assert.equal(await web.ev(`/已启用/.test(document.getElementById('serverBackupBox').textContent)`), true, '默认启用');
+  /* 表单先渲染，默认配置是异步读回来的：等文案落地再断言，避免偶发误报 */
+  await waitFor(() => web.ev(`/已启用/.test(document.getElementById('serverBackupBox').textContent)`), '服务端备份默认启用配置加载');
   await web.ev(`(() => {
     const f = document.getElementById('formServerBackupSchedule');
     f.elements.time.value = '06:15'; f.elements.keep.value = '3'; f.elements.enabled.checked = false;
@@ -1045,7 +1046,9 @@ async function linkageCases(web) {
       ticketKept: DATA.tickets.length === 1 && DATA.tickets[0].logId === 'lk-log' && DATA.tickets[0].source === 'issue',
       mirror: (DATA.plans[0].issueIds || []).join(',') === 'lk-log',
       agenda: /今日议程/.test(text),
-      summary: /今天 1 项安排 · 逾期 0 · 未排期待办 0 · 久未跟进 0/.test(text),
+      /* 概览汇总的文案不是固定四段：只有「接下来 N 天」「逾期待办」「设备待办」有量时才出现，
+         所以这里只锁今天安排数与两个恒有段，别把可选段写死进正则（写死过一次，后来改文案就假红） */
+      summary: /今天 1 项安排.* · 未排期待办 0 · 久未跟进 0/.test(text),
       row: /关联验证安排/.test(text),
       order: text.indexOf('本周完成率') < text.indexOf('今日议程') &&
         text.indexOf('今日议程') < text.indexOf('各项目任务完成进度'),
@@ -1064,9 +1067,16 @@ async function linkageCases(web) {
     const out = {
       plans: /关联工作安排（1）/.test(text),
       tickets: /关联外部支持单（1）/.test(text) && !!m.querySelector('[data-action="open-entity"][data-type="ticket"][data-id="lk-tk"]'),
-      button: !!m.querySelector('[data-action="log-to-ticket"][data-id="lk-log"]')
+      /* 三个产出型动作已从问题详情整体移除：底部与标题栏都不该再有入口 */
+      noFoot: !m.querySelector('.modal-foot [data-action="log-to-ticket"]') &&
+        !m.querySelector('.modal-foot [data-action="issue-report"]') &&
+        !m.querySelector('.modal-foot [data-action="log-to-knowledge"]'),
+      noHead: !m.querySelector('.modal-head-btns [data-action="row-more"]'),
+      noText: !/生成工单报告|登记外部支持单|沉淀为知识/.test(text)
     };
-    m.querySelector('[data-action="log-to-ticket"]').click();
+    /* 底层一键开单能力保留，直接调函数验证预填与来源隐藏仍正确 */
+    closeModal();
+    openTicketFromLog('lk-log');
     const f = document.getElementById('formTicket');
     out.form = !!f;
     out.prefill = !!f && f.elements.title.value === '关联验证问题' &&
@@ -1074,9 +1084,10 @@ async function linkageCases(web) {
     out.hidden = !!f && f.elements.logId.value === 'lk-log' && f.elements.source.value === 'issue';
     return out;
   })()`);
-  assert.deepEqual(issue, { plans: true, tickets: true, button: true, form: true, prefill: true, hidden: true },
-    '问题详情关联外部支持单与一键登记');
-  pass('问题详情显示关联外部支持单，「登记外部支持单」预填标题/项目并隐藏 logId 来源');
+  assert.deepEqual(issue, { plans: true, tickets: true, noFoot: true, noHead: true, noText: true,
+    form: true, prefill: true, hidden: true },
+  '问题详情显示关联支持单，三个产出型动作已移除，底层一键开单预填仍正确');
+  pass('问题详情关联外部支持单；产出型入口已移除，底层开单预填逻辑保留');
 
   await web.ev(`(() => {
     document.getElementById('formTicket').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));

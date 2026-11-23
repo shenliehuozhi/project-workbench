@@ -12,6 +12,7 @@
  *   9. holidays.js   —— 法定节假日 / 调休判断（数据取自 holiday-cn）
  *  10. searchlogic.js —— 全局搜索匹配与实体分桶（纯逻辑）
  *  11. timelinelogic.js —— 项目时间线聚合（纯逻辑）
+ *  12. assetbatch.js —— 资产批量录入：证书/手工行归并与去重（纯逻辑）
  *
  * 说明：
  *   - NSFL 容器按文件格式规范现场构造（校验和折叠顺序、key/iv 派生都与
@@ -44,6 +45,7 @@ const Xlsx = require(path.join(ROOT, 'xlsx.js'));
 const ProjectImport = require(path.join(ROOT, 'projectimport.js'));
 const PlanImport = require(path.join(ROOT, 'planimport.js'));
 const AssetImport = require(path.join(ROOT, 'assetimport.js'));
+const AssetBatch = require(path.join(ROOT, 'assetbatch.js'));
 
 let pass = 0, fail = 0;
 const group = name => console.log('\n== ' + name + ' ==');
@@ -3064,6 +3066,296 @@ t('无关实体不进入时间线（links 与 projectId 过滤）', () => {
   const items = TimelineLogic.build(d, 'p1', tlEnv());
   assert.equal(items.filter(x => x.refId === 'at2').length, 0);
   assert.equal(items.filter(x => x.refId === 't2').length, 0);
+});
+
+t('预览按自然日截断，同一天的安排不被当晚变更挤掉', () => {
+  /* 复刻线上场景：安排锚点 09:00，同一天 21:00 后有一堆事件，硬截前 10 条会整天看不到安排 */
+  const at = (ds, h) => new Date(ds + 'T' + h + ':00:00').getTime();
+  const items = [
+    { at: at('2026-11-24', '09'), kind: 'plan', title: '24日安排' },
+    { at: at('2026-11-22', '14'), kind: 'ticket', title: '22日事件' },
+    { at: at('2026-11-20', '23'), kind: 'event', title: '20日晚变更1' },
+    { at: at('2026-11-20', '23'), kind: 'event', title: '20日晚变更2' },
+    { at: at('2026-11-20', '22'), kind: 'event', title: '20日晚变更3' },
+    { at: at('2026-11-20', '21'), kind: 'event', title: '20日晚变更4' },
+    { at: at('2026-11-20', '21'), kind: 'event', title: '20日晚变更5' },
+    { at: at('2026-11-20', '09'), kind: 'plan', title: '20日安排A' },
+    { at: at('2026-11-20', '09'), kind: 'plan', title: '20日安排B' },
+    { at: at('2026-11-19', '09'), kind: 'plan', title: '19日安排' }
+  ];
+  const hardCut = items.slice(0, 7);
+  assert.equal(hardCut.some(x => x.title === '20日安排A'), false, '硬截前 7 条确实看不到 20 日安排');
+  const preview = TimelineLogic.previewByDays(items, 3);
+  assert.ok(preview.some(x => x.title === '20日安排A'), '按天预览能看到 20 日安排 A');
+  assert.ok(preview.some(x => x.title === '20日安排B'), '按天预览能看到 20 日安排 B');
+  assert.equal(preview.some(x => x.title === '19日安排'), false, '只保留最近 3 个有记录的日期');
+  assert.equal(TimelineLogic.previewByDays(items, 99).length, items.length, '天数够大时返回全部');
+});
+
+/* ================= AssetBatch ================= */
+group('AssetBatch · 资产批量录入');
+
+const abLic = (name, meta, extra) => Object.assign({
+  eid: 'e-' + name, kind: 'lic', name: name, size: 1000,
+  parsed: Object.assign({
+    certId: '', productType: '', model: '', serial: '', fingerprint: '',
+    beginAt: '', expireAt: '', customer: '', subject: ''
+  }, meta)
+}, extra || {});
+const abManual = (eid, fields) => Object.assign({
+  eid: eid, kind: 'manual', sn: '', hash: '', category: '', brand: '', model: '',
+  location: '', ip: '', warrantyStart: '', warrantyEnd: '', note: ''
+}, fields || {});
+const abOpts = extra => Object.assign({
+  projectId: 'p1', projectCompany: '星海供应链', existing: [],
+  projectLabel: id => ({ p1: '防火墙割接', p2: '另一个项目' }[id] || id)
+}, extra || {});
+
+t('证书字段落成一台设备：SN / HASH / 类别 / 维保区间', () => {
+  const r = AssetBatch.plan([abLic('fw.lic', {
+    certId: 'C-1', serial: 'sn-001', fingerprint: 'aaaa-bbbb-cccc-dddd',
+    productType: 'WAF V6', beginAt: '2026-01-01', expireAt: '2027-01-01', customer: '星海供应链'
+  })], abOpts());
+  assert.equal(r.rows.length, 1);
+  const row = r.rows[0];
+  assert.equal(row.act, 'add');
+  assert.equal(row.sn, 'SN-001');
+  assert.equal(row.hash, 'AAAA-BBBB-CCCC-DDDD');
+  assert.equal(row.category, 'WAF V6');
+  assert.equal(row.warrantyStart, '2026-01-01');
+  assert.equal(row.warrantyEnd, '2027-01-01');
+  assert.equal(row.newLics.length, 1);
+  assert.equal(r.stats.add, 1);
+  assert.equal(r.stats.licenses, 1);
+});
+
+t('同 SN 多证合并成一台，维保区间取最晚的一段', () => {
+  const r = AssetBatch.plan([
+    abLic('first.lic', { certId: 'C-1', serial: 'SN-1', beginAt: '2025-01-01', expireAt: '2026-01-01', customer: '星海供应链' }),
+    abLic('renew.lic', { certId: 'C-2', serial: 'sn-1', beginAt: '2026-01-01', expireAt: '2028-01-01', customer: '星海供应链' })
+  ], abOpts());
+  assert.equal(r.rows.length, 1);
+  const row = r.rows[0];
+  assert.equal(row.licCount, 2);
+  assert.equal(row.newLics.length, 2);
+  assert.equal(row.warrantyStart, '2026-01-01', '续期后起算日往前推');
+  assert.equal(row.warrantyEnd, '2028-01-01');
+});
+
+t('证书 serial / fingerprint 写反时自动归位', () => {
+  const r = AssetBatch.plan([abLic('swap.lic', {
+    serial: '7F2A-9C04-B8E1-3D6F', fingerprint: 'SN-SWAP', customer: '星海供应链'
+  })], abOpts());
+  const row = r.rows[0];
+  assert.equal(row.sn, 'SN-SWAP');
+  assert.equal(row.hash, '7F2A-9C04-B8E1-3D6F');
+});
+
+t('证书没有 SN 的行标为缺 SN，不允许直接确认', () => {
+  const r = AssetBatch.plan([abLic('nosn.lic', { fingerprint: 'AAAA-BBBB-CCCC-DDDD' })], abOpts());
+  assert.equal(r.rows[0].act, 'invalid');
+  assert.ok(r.rows[0].reasons[0].indexOf('缺 SN') === 0);
+  assert.equal(r.stats.invalid, 1);
+});
+
+t('同一 SN 的证书指纹不一致标为冲突', () => {
+  const r = AssetBatch.plan([
+    abLic('a.lic', { serial: 'SN-2', fingerprint: 'AAAA-BBBB-CCCC-DDDD' }),
+    abLic('b.lic', { serial: 'SN-2', fingerprint: '1111-2222-3333-4444' })
+  ], abOpts());
+  assert.equal(r.rows[0].act, 'invalid');
+  assert.ok(r.rows[0].reasons.some(x => x.indexOf('HASH 冲突') === 0));
+});
+
+t('证书客户与所选项目不符时默认不录入', () => {
+  const r = AssetBatch.plan([abLic('other.lic', {
+    serial: 'SN-3', customer: '另一家公司'
+  })], abOpts());
+  assert.equal(r.rows[0].act, 'mismatch');
+  assert.equal(r.stats.mismatch, 1);
+  assert.equal(r.rows[0].newLics, undefined);
+});
+
+t('项目没有客户名称时不做客户校验', () => {
+  const r = AssetBatch.plan([abLic('x.lic', { serial: 'SN-4', customer: '谁家都行' })],
+    abOpts({ projectCompany: '' }));
+  assert.equal(r.rows[0].act, 'add');
+});
+
+t('已存在同项目设备：只补空字段并挂新证书', () => {
+  const existing = [{
+    id: 'a1', projectId: 'p1', sn: 'SN-5', category: '', model: 'F5000', brand: 'H3C',
+    hash: '', location: '', ip: '', note: '',
+    licenses: [{
+      id: 'old', name: 'old.lic', size: 1,
+      parsed: { certId: 'C-OLD', serial: 'SN-5', beginAt: '2025-01-01', expireAt: '2026-01-01' }
+    }]
+  }];
+  const r = AssetBatch.plan([
+    abLic('old.lic', { certId: 'C-OLD', serial: 'SN-5', beginAt: '2025-01-01', expireAt: '2026-01-01' }),
+    abLic('new.lic', { certId: 'C-NEW', serial: 'SN-5', productType: 'WAF V6', beginAt: '2026-01-01', expireAt: '2028-01-01' })
+  ], abOpts({ existing: existing }));
+  const row = r.rows[0];
+  assert.equal(row.act, 'update');
+  assert.equal(row.patch.category, 'WAF V6', '空类别补上');
+  assert.ok(!('model' in row.patch), '已有型号不覆盖');
+  assert.equal(row.newLics.length, 1, '重复证书不重复挂');
+  assert.equal(row.newLics[0].parsed.certId, 'C-NEW');
+  assert.equal(row.patch.warrantyEnd, '2028-01-01');
+  assert.equal(r.stats.update, 1);
+  assert.equal(r.stats.licenses, 1);
+});
+
+t('已存在且没有任何补充内容时标为跳过', () => {
+  const existing = [{
+    id: 'a2', projectId: 'p1', sn: 'SN-6', category: 'WAF', model: 'F5000', brand: '',
+    hash: 'AAAA-BBBB-CCCC-DDDD', location: '', ip: '', note: '',
+    warrantyStart: '2026-01-01', warrantyEnd: '2028-01-01',
+    licenses: [{ id: 'l1', name: 'same.lic', size: 1000, parsed: { certId: 'C-1' } }]
+  }];
+  const r = AssetBatch.plan([abLic('same.lic', {
+    certId: 'C-1', serial: 'SN-6', productType: 'WAF', beginAt: '2026-01-01', expireAt: '2028-01-01',
+    fingerprint: 'AAAA-BBBB-CCCC-DDDD'
+  })], abOpts({ existing: existing }));
+  assert.equal(r.rows[0].act, 'skip');
+  assert.ok(r.rows[0].reasons.some(x => x.indexOf('已存在') === 0));
+});
+
+t('SN 已存在但挂在别的项目：标为跨项目冲突', () => {
+  const existing = [{ id: 'a3', projectId: 'p2', sn: 'SN-7', licenses: [] }];
+  const r = AssetBatch.plan([abLic('x.lic', { serial: 'SN-7' })], abOpts({ existing: existing }));
+  assert.equal(r.rows[0].act, 'conflict');
+  assert.ok(r.rows[0].reasons.some(x => x.indexOf('另一个项目') >= 0));
+});
+
+t('手工行只填 SN 也能新增，字段按输入归一化', () => {
+  const r = AssetBatch.plan([abManual('m1', {
+    sn: ' sn-8 ', model: 'PowerEdge R750', brand: 'Dell', category: '服务器',
+    location: 'A 机房', ip: '10.0.0.8', note: '到货未拆箱'
+  })], abOpts());
+  const row = r.rows[0];
+  assert.equal(row.act, 'add');
+  assert.equal(row.sn, 'SN-8');
+  assert.equal(row.model, 'PowerEdge R750');
+  assert.equal(row.newLics.length, 0);
+  assert.equal(r.stats.licenses, 0);
+});
+
+t('手工行与证书行同 SN 合并，手工值优先、证书补空', () => {
+  const r = AssetBatch.plan([
+    abLic('x.lic', { serial: 'SN-9', productType: '证书类别', beginAt: '2026-02-01', expireAt: '2027-02-01' }),
+    abManual('m2', { sn: 'SN-9', category: '手工类别', location: '核心机房' })
+  ], abOpts());
+  assert.equal(r.rows.length, 1);
+  const row = r.rows[0];
+  assert.equal(row.sn, 'SN-9');
+  assert.equal(row.category, '手工类别');
+  assert.equal(row.location, '核心机房');
+  assert.equal(row.warrantyStart, '2026-02-01');
+  assert.equal(row.newLics.length, 1);
+});
+
+t('手工 SN 可给没有序列号的证书兜底归并', () => {
+  const r = AssetBatch.plan([
+    abLic('nosn.lic', { fingerprint: 'AAAA-BBBB-CCCC-DDDD' }, { sn: 'SN-10' })
+  ], abOpts());
+  const row = r.rows[0];
+  assert.equal(row.act, 'add');
+  assert.equal(row.sn, 'SN-10');
+  assert.equal(row.hash, 'AAAA-BBBB-CCCC-DDDD');
+});
+
+t('批内重复证书只保留一份，并给出提示', () => {
+  const r = AssetBatch.plan([
+    abLic('a.lic', { certId: 'C-DUP', serial: 'SN-11' }),
+    abLic('cup-copy.lic', { certId: 'C-DUP', serial: 'SN-11' })
+  ], abOpts());
+  const row = r.rows[0];
+  assert.equal(row.licCount, 2);
+  assert.equal(row.newLics.length, 1);
+  assert.equal(row.dupLicenseCount, 1);
+  assert.ok(row.reasons.some(x => x.indexOf('批内重复') >= 0));
+});
+
+t('手工行支持实施阶段 / 数量 / 固件 / 软件 / 特征库字段', () => {
+  const r = AssetBatch.plan([abManual('m3', {
+    sn: 'SN-12', stage: 'installing', quantity: '2', firmware: 'V7.1.064',
+    swVersion: 'V6.0.7 R2', sigVersion: 'IPS-2026.06.01'
+  })], abOpts());
+  const row = r.rows[0];
+  assert.equal(row.act, 'add');
+  assert.equal(row.stage, 'installing');
+  assert.equal(row.quantity, '2');
+  assert.equal(row.firmware, 'V7.1.064');
+  assert.equal(row.swVersion, 'V6.0.7 R2');
+  assert.equal(row.sigVersion, 'IPS-2026.06.01');
+});
+
+t('证书行的覆盖值优先于证书字段，并随行输出', () => {
+  const lic = abLic('ov.lic', {
+    serial: 'SN-13', productType: 'WAF V6', beginAt: '2026-03-01', expireAt: '2028-03-01'
+  });
+  lic.over = { category: '边界防护', brand: 'H3C', model: 'F5000', quantity: '3',
+    firmware: 'V7.1', swVersion: 'R2', sigVersion: '20260901', stage: 'warranty' };
+  const r = AssetBatch.plan([lic], abOpts());
+  const row = r.rows[0];
+  assert.equal(row.sn, 'SN-13');
+  assert.equal(row.category, '边界防护', '人工覆盖优先');
+  assert.equal(row.brand, 'H3C');
+  assert.equal(row.model, 'F5000');
+  assert.equal(row.quantity, '3');
+  assert.equal(row.firmware, 'V7.1');
+  assert.equal(row.swVersion, 'R2');
+  assert.equal(row.sigVersion, '20260901');
+  assert.equal(row.stage, 'warranty');
+  assert.equal(row.warrantyStart, '2026-03-01', '证书日期仍然带入');
+});
+
+t('已有设备：人工值直接改，证书值仍只补空', () => {
+  const existing = [{
+    id: 'a5', projectId: 'p1', sn: 'SN-14', category: '防火墙', brand: 'H3C', model: '',
+    hash: '', location: '旧机房', ip: '', firmware: 'V6', swVersion: '', sigVersion: '',
+    note: '', quantity: 1, stage: 'warranty', warrantyStart: '2026-01-01', warrantyEnd: '2028-01-01',
+    licenses: []
+  }];
+  const lic = abLic('upd.lic', { certId: 'C-14', serial: 'SN-14', productType: '证书类别' });
+  lic.over = { brand: '华为', model: 'USG6000', firmware: 'V7', stage: 'toAccept' };
+  const r = AssetBatch.plan([lic], abOpts({ existing: existing }));
+  const row = r.rows[0];
+  assert.equal(row.act, 'update');
+  assert.equal(row.patch.brand, '华为', '人工覆盖值覆盖原值');
+  assert.ok(!('category' in row.patch), '证书类别不覆盖已有类别');
+  assert.equal(row.patch.model, 'USG6000', '空型号补上人工值');
+  assert.equal(row.patch.firmware, 'V7');
+  assert.equal(row.patch.stage, 'toAccept');
+  assert.equal(row.stageChanged, true);
+});
+
+t('已有设备的人工维保日期可前移，证书日期只往后推', () => {
+  const existing = [{
+    id: 'a6', projectId: 'p1', sn: 'SN-15', licenses: [],
+    warrantyStart: '2026-01-01', warrantyEnd: '2028-01-01'
+  }];
+  const lic = abLic('w.lic', { certId: 'C-15', serial: 'SN-15', beginAt: '2026-01-01', expireAt: '2027-01-01' });
+  const r1 = AssetBatch.plan([lic], abOpts({ existing: existing }));
+  assert.ok(!('warrantyEnd' in r1.rows[0].patch), '证书到期日更早时不回退');
+  lic.over = { warrantyEnd: '2027-06-30' };
+  const r2 = AssetBatch.plan([lic], abOpts({ existing: existing }));
+  assert.equal(r2.rows[0].patch.warrantyEnd, '2027-06-30', '人工改写按填的值生效');
+});
+
+t('统计各动作数量', () => {
+  const existing = [{ id: 'a4', projectId: 'p1', sn: 'SN-EX', licenses: [] }];
+  const r = AssetBatch.plan([
+    abLic('a.lic', { serial: 'SN-A', customer: '星海供应链' }),
+    abLic('b.lic', { serial: 'SN-EX', customer: '星海供应链' }),
+    abLic('c.lic', { serial: '', customer: '星海供应链' }),
+    abLic('d.lic', { serial: 'SN-M', customer: '别家' })
+  ], abOpts({ existing: existing }));
+  assert.equal(r.stats.add, 1);
+  assert.equal(r.stats.update, 1);
+  assert.equal(r.stats.invalid, 1);
+  assert.equal(r.stats.mismatch, 1);
 });
 
 /* ================= 汇总 ================= */

@@ -211,11 +211,11 @@ test('legacy six-table schema is inspected without mutation and upgraded only by
   const data = db.inspectFile(legacy);
   assert.deepEqual(plain(data.tickets), []);
   const encoded = db.encodeData(data);
-  assert.equal(db.inspectFile(encoded).meta.schema_version, '14');
+  assert.equal(db.inspectFile(encoded).meta.schema_version, '15');
   assert.throws(() => db.inspectFile(mutate(legacy, 'DROP TABLE accounts')));
 });
 
-test('v13 ticket table is read as legacy and re-encoded with the v14 support-case columns', async () => {
+test('v13 ticket table is read as legacy and re-encoded with the current support-case columns', async () => {
   const { db } = await active();
   const row = { id: 't-old', no: 'WO-1', projectId: 'p1', type: 'fault', status: 'open', priority: 'P2',
     title: '旧工单', slaHours: 8, openedAt: 1, responseAt: 2, closedAt: 0, updates: [] };
@@ -230,7 +230,7 @@ test('v13 ticket table is read as legacy and re-encoded with the v14 support-cas
   assert.equal(data.tickets.length, 1);
   assert.equal(data.tickets[0].no, 'WO-1');
   const encoded = db.encodeData(data);
-  assert.equal(db.inspectFile(encoded).meta.schema_version, '14');
+  assert.equal(db.inspectFile(encoded).meta.schema_version, '15');
   const checked = new SQL.Database(encoded);
   try {
     const stmt = checked.prepare('PRAGMA table_info(tickets)'), cols = [];
@@ -238,6 +238,28 @@ test('v13 ticket table is read as legacy and re-encoded with the v14 support-cas
     stmt.free();
     assert.ok(cols.includes('case_no') && cols.includes('vendor') && !cols.includes('priority'));
     assert.equal(JSON.parse(checked.exec('SELECT data FROM tickets')[0].values[0][0]).no, 'WO-1');
+  } finally { checked.close(); }
+});
+
+test('v14 database without the resources table opens, and the table appears on the next save', async () => {
+  const { db } = await active();
+  /* 真实场景：老库（v14）里根本没有 resources 表 —— 打开不能报错，存一次要自动补表 */
+  const v14 = mutate(seedBytes,
+    "DROP TABLE resources; PRAGMA user_version=14; UPDATE meta SET value='14' WHERE key='schema_version'");
+  const data = db.inspectFile(v14);
+  assert.deepEqual(plain(data.resources), []);
+  data.resources = [{ id: 'r1', kind: 'link', title: '堡垒机', url: 'https://10.0.0.8/', group: '内网',
+    pinned: true, useCount: 2, updatedAt: 1 }];
+  const encoded = db.encodeData(data);
+  const back = db.inspectFile(encoded);
+  assert.equal(back.meta.schema_version, '15');
+  assert.equal(back.resources.length, 1);
+  assert.equal(back.resources[0].title, '堡垒机');
+  assert.equal(back.resources[0].group, '内网');
+  const checked = new SQL.Database(encoded);
+  try {
+    const row = checked.exec("SELECT kind, title, grp, pinned, url FROM resources")[0].values[0];
+    assert.deepEqual(row, ['link', '堡垒机', '内网', 1, 'https://10.0.0.8/']);
   } finally { checked.close(); }
 });
 

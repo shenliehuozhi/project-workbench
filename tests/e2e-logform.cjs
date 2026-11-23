@@ -125,15 +125,34 @@ function cleanup() {
     const t6 = await solState();
     check(t6.exist && !t6.hidden && t6.display !== 'none', '编辑带历史结论的待办：字段仍可见，内容不丢');
 
-    /* 详情页同理：待办没有「解决结论」，问题才有 */
+    /* 详情页：跟进填写栏默认收起，点标题右侧按钮才展开；解决结论跟着状态走 */
     await ev(`closeModal(); openIssueModal('l3')`);
-    const t7 = await ev(`({ sol: !!document.querySelector('#formLogUpdate textarea[name="solution"]'),
-      text: !!document.querySelector('#formLogUpdate textarea[name="text"]') })`);
-    check(t7.text && !t7.sol, '待办详情：能追加跟进，但没有「解决结论」输入框');
+    const t7 = await ev(`(() => {
+      const f = document.getElementById('formLogUpdate');
+      const btn = document.querySelector('#modal [data-action="toggle-log-form"]');
+      const box = f && f.querySelector('[data-log-solution]');
+      const out = { formHidden: !!(f && f.hidden), label: btn ? btn.textContent.trim() : '',
+        sol: !!box, hidden: !!(box && box.hidden),
+        text: !!document.querySelector('#formLogUpdate textarea[name="text"]') };
+      if (btn) btn.click();
+      out.afterOpen = !f.hidden && /收起填写栏/.test(btn.textContent);
+      if (btn) btn.click();
+      out.afterClose = f.hidden && /展开填写栏/.test(btn.textContent);
+      return out;
+    })()`);
+    check(t7.text && t7.sol && t7.hidden, '待办详情：能追加跟进，「解决结论」栏默认收起');
+    check(t7.formHidden && t7.label.indexOf('展开填写栏') >= 0, '跟进填写栏默认收起，标题显示「展开填写栏」');
+    check(t7.afterOpen && t7.afterClose, '点按钮展开填写栏、再点收起，按钮文案同步切换');
 
     await ev(`closeModal(); openIssueModal('l2')`);
-    const t8 = await ev(`!!document.querySelector('#formLogUpdate textarea[name="solution"]')`);
-    check(t8 === true, '问题详情：保留「解决结论」输入框');
+    const t8 = await ev(`(() => {
+      const box = document.querySelector('#formLogUpdate [data-log-solution]');
+      const sel = document.querySelector('#formLogUpdate select[name="status"]');
+      const initHidden = !!(box && box.hidden);
+      sel.value = 'resolved'; sel.dispatchEvent(new Event('change', { bubbles: true }));
+      return { sol: !!box, initHidden: initHidden, afterResolved: !!(box && box.hidden) };
+    })()`);
+    check(t8.sol && t8.initHidden && !t8.afterResolved, '问题详情：默认收起，状态改「已解决」才展开');
 
     /* 隐藏的字段不会把内容误写进去：新增待办保存后 solution 为空 */
     await ev(`closeModal(); openLogModal(null, todayKey(), 'todo', '')`);
@@ -179,9 +198,9 @@ function cleanup() {
       setDefaultProject('');
       return { todoPick, planPick, withDefault };
     })()`);
-    check(t10.todoPick === 'pb', '新增待办默认关联最近活动过的项目（乙，而非已结项的丙）：' + t10.todoPick);
+    check(t10.todoPick === '', '新增待办不预选项目，候选按活动情况展示：' + t10.todoPick);
     check(t10.planPick === '', '新增工作安排不预选项目（留空，由人自己选）：' + t10.planPick);
-    check(t10.withDefault === 'pa', '用户设了「默认项目」时以默认项目为准：' + t10.withDefault);
+    check(t10.withDefault === '', '即使设了「默认项目」也不自动选中，项目一律自己挑：' + t10.withDefault);
   } catch (e) {
     fail++; console.log('FAIL  脚本异常：' + ((e && e.stack) || e));
   } finally {

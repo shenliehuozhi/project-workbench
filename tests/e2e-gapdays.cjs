@@ -123,7 +123,7 @@ function cleanup() {
       box.querySelector('[data-proj-search]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
       const opt = box.querySelector('[data-proj-pick]');
       opt.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-      f.querySelector('input[name="title"]').value = '补上的安排';
+      f.querySelector('[name="title"]').value = '补上的安排';
       f.requestSubmit();
       return true;
     })()`);

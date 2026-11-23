@@ -148,11 +148,14 @@ function cleanup() {
     const tl = await ev(`(() => {
       state.selectedProjectId = 'p1'; state.view = 'projects'; state.projectView = 'detail'; render();
       const text = (document.querySelector('.tl-list') || {}).textContent || '';
+      /* 项目页预览按「最近 3 个有记录的日期」截断（见 TimelineLogic.previewByDays），
+         11-05 的设备阶段会被挤出预览；聚合是否收录它，改从完整时间线判断。 */
+      const fullText = projectTimeline('p1').map(x => x.title).join('');
       return {
         plan: /工作安排：割接前检查/.test(text),
         log: /登记问题：策略未生效/.test(text),
         ticket: /登记故障报修：板卡告警/.test(text),
-        asset: /设备阶段：待上架 → 实施中/.test(text),
+        asset: /设备阶段：待上架 → 实施中/.test(fullText),
         attach: /上传交付物：拓扑图\.pdf/.test(text),
         knowledge: /沉淀知识：防火墙 NAT 排障/.test(text),
         event: /项目已创建/.test(text)

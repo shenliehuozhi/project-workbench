@@ -153,19 +153,31 @@ function cleanup() {
     check(cell && cell.text === '问题 1 · 待办 2' && cell.display !== 'none',
       '表格里那一格渲染出「问题 1 · 待办 2」（实际 ' + (cell && cell.text) + '）');
 
-    /* 遗留问题列本来就按 kind 显示，确认它没跟着错、两处口径一致 */
-    const left = await ev(`(() => {
-      const p = DATA.plans.find(x => x.id === 'pw2');
+    /* 关联到安排的事项不再混进「遗留问题」列：pw2 那条待办只挂在安排上、没在遗留里登记 */
+    const linkedLeft = await ev(`(() => {
       const el = document.createElement('div');
-      el.innerHTML = leftoverCellHtml(p);
+      el.innerHTML = leftoverCellHtml(DATA.plans.find(x => x.id === 'pw2'));
+      return { text: el.textContent || '', kinds: Array.from(el.querySelectorAll('.wk-left-kind')).length };
+    })()`);
+    check(linkedLeft && !/整理验收材料/.test(linkedLeft.text) && linkedLeft.kinds === 0,
+      '仅关联到安排的待办不显示在遗留问题列（工作内容列角标照常显示）');
+
+    /* 真正「登记在遗留里」的事项仍按 kind 显示：给它补一条带 leftoverPlanId 的待办 */
+    const left = await ev(`(() => {
+      DATA.logs.push({ id: 'lq_reg', projectId: 'p1', planId: null, assetId: null, date: todayKey(),
+        kind: 'todo', title: '遗留登记的待办', detail: '', status: 'open', solution: '', ownerId: '', owner: '',
+        updates: [], reopenCount: 0, createdAt: Date.now(), updatedAt: Date.now(), resolvedAt: null,
+        planIds: [], leftoverPlanId: 'pw2' });
+      const el = document.createElement('div');
+      el.innerHTML = leftoverCellHtml(DATA.plans.find(x => x.id === 'pw2'));
       return {
         kinds: Array.from(el.querySelectorAll('.wk-left-kind')).map(x => x.textContent.trim()),
         title: (el.querySelector('.wk-left-link') || {}).textContent || ''
       };
     })()`);
     check(left && left.kinds.length === 1 && left.kinds[0] === '待办',
-      '遗留问题列对同一条待办显示「待办」（' + (left && left.kinds.join(',')) + '）');
-    check(left && /整理验收材料/.test(left.title), '遗留问题列显示的是这条待办的标题');
+      '遗留列对本条遗留登记的待办显示「待办」（' + (left && left.kinds.join(',')) + '）');
+    check(left && /遗留登记的待办/.test(left.title), '遗留列显示的是这条遗留登记事项的标题');
 
   } catch (e) {
     fail++;
