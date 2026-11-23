@@ -3,12 +3,15 @@
  * 目标：上传授权文件之后，把文件里本来就写着的到期日、授权对象、绑定 SN
  * 直接读出来，不用再手工抄一遍，也不会抄错。
  *
- * 支持两类：
- *   1. NSFL 容器（NSFOCUS 的 .lic）：16 字节头 + r(32) + s(32) + AES-128-CBC 密文，
- *      明文是 XML。key/iv 由 r^s 逐字节派生，不用外部密钥。
- *   2. 明文 XML / 纯文本：直接按标签名或关键字提取。
+ * 支持三类（与 nsf_lic.py 的复现保持一致）：
+ *   1. NSFL 容器 v1（NSFOCUS 的 .lic）：16 字节头 + r(32) + s(32) + AES-128-CBC 密文，
+ *      明文是 XML。key/iv 由 r^s 逐字节派生；4 字节折叠校验；ECDSA P-256 验签。
+ *   2. 加密容器 v2：256 字节 RSA-2048 头（公钥运算还原出版本/明文长度/AES-256 key，
+ *      IV 全零）+ AES-256-CBC 密文 + PKCS#7 填充。解密需设备上的 coll.pub（DER SPKI），
+ *      没有公钥时给出可操作的诊断，而不是笼统的「没认出」。
+ *   3. 明文 XML / 纯文本：直接按标签或关键字提取。
  *
- * 只做读取：不解密出授权以外的文件、不签发、不修改、不伪造。
+ * 只做读取：不解密授权以外的文件、不签发、不修改、不伪造。
  * 验签只作为一条标注（签发的公钥是否在已知清单里），不参与「能不能用」的判断。
  */
 'use strict';
@@ -16,9 +19,20 @@
 const LicParse = (function () {
   const SUBTLE = (typeof crypto !== 'undefined' && crypto.subtle) ? crypto.subtle : null;
 
+  /* 产品类别别名：<product type> 是厂商自己的产品线代号，少数代号要在台账里换个叫法。
+     ICEYE 各张证书（NIDS / NIPS）统一归到 NIDPS，跟设备侧口径一致。 */
+  const CATEGORY_ALIAS = { ICEYE: 'NIDPS' };
+  const categoryOf = v => {
+    const s = String(v == null ? '' : v).trim();
+    return CATEGORY_ALIAS[s.toUpperCase()] || s;
+  };
+
   /* ---------- 已知签发公钥（P-256，64 字节 X||Y） ----------
-     不同产品线各自签发，公钥不同。没匹配上只说明「不在这份清单里」，
-     不代表证书无效 —— 所以界面上只写「未匹配签发公钥」，不写「证书无效」。 */
+     全部来自真实证书签名反推 / 厂商内置，见 pubkeys/index.txt：
+       default       内置兜底公钥（LicParseTest.exe 0xA4A6A0）
+       group_*       同批多张证书交叉验证一致，可信
+       single_coll_* 仅一张证书可验证，仍作为「已匹配」提示但不声称绝对可信
+     没匹配上只说明「不在这份清单里」，不代表证书无效 —— 界面只写「未匹配签发公钥」。 */
   const KNOWN_KEYS = [
     {
       id: 'default', name: '内置默认公钥',
@@ -26,12 +40,23 @@ const LicParse = (function () {
         '159c0cd27391697b68197604e8d4423fa61cee7fd1c2622c9aa43af0f195d4dd'
     },
     {
-      id: 'line-a', name: '产品线 A',
+      id: 'group-20c803', name: '签发组 20C803（ESPC / LAS 等）',
+      hex: '21d48caec834e9a0664188078111f158094461313127ba354eb24e3d4f8332684' +
+        '01592ad409a4c1cd6f7a21275b9b5ceb5781f94e6255d751f47d0e4a1620ab5'
+    },
+    {
+      id: 'group-568237', name: '签发组 568237（ICEYE / NF / SAS 等）',
       hex: '17410a604734756ad832b37d0b619bf86b00f67eff6c02c4f8c829c1016d46cb' +
         '9c5c1796516cc03965b1733dd86af6107ac3ce4229a722ce8cd2c90533759903'
+    },
+    {
+      id: 'single-coll-221', name: '证书签发公钥（coll-221，单样本）',
+      hex: '209b31b091493ec50353c2aad277b25383809386409fcbc2ee41c2f2e03921bc' +
+        'd6caa86070d5d9e0d1e04f88baaa15e51c5b97b25a349d67d048648b683e76d4'
     }
   ];
-  const extraKeys = [];
+  const extraKeys = [];       /* 外部追加的 P-256 公钥 */
+  const rsaPubs = [];         /* v2 容器用的 RSA-2048 公钥（DER SPKI） */
 
   /* ---------- 字节与编码小工具 ---------- */
   function concat(a, b) {
@@ -76,8 +101,19 @@ const LicParse = (function () {
       return s;
     }
   }
+  function decodeEntities(s) {
+    return String(s || '').replace(/&(amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);/gi, (m, e) => {
+      if (e === 'amp') return '&';
+      if (e === 'lt') return '<';
+      if (e === 'gt') return '>';
+      if (e === 'quot') return '"';
+      if (e === 'apos') return "'";
+      if (/^#x/i.test(e)) return String.fromCodePoint(parseInt(e.slice(2), 16));
+      return String.fromCodePoint(parseInt(e.slice(1), 10));
+    });
+  }
 
-  /* ---------- NSFL 容器：校验和折叠 ----------
+  /* ---------- NSFL v1：校验和折叠 ----------
      逐字节 add / xor 交替；每个 8 字节组的遍历顺序被编译器重排过，
      顺序必须照抄，换成顺序 qword 求和算出来的值一定对不上。 */
   function fold(order, start) {
@@ -130,6 +166,126 @@ const LicParse = (function () {
       .filter(k => k.bytes.length === 64));
   }
 
+  /* ---------- v2：RSA-2048 公钥（DER SubjectPublicKeyInfo） ---------- */
+  function derTlv(buf, off) {
+    if (off + 2 > buf.length) throw new Error('DER 长度不足');
+    const tag = buf[off];
+    let ln = buf[off + 1];
+    off += 2;
+    if (ln & 0x80) {
+      const nb = ln & 0x7F;
+      if (!nb || nb > 4 || off + nb > buf.length) throw new Error('DER 长度域非法');
+      ln = 0;
+      for (let i = 0; i < nb; i++) ln = ln * 256 + buf[off + i];
+      off += nb;
+    }
+    if (off + ln > buf.length) throw new Error('DER 内容越界');
+    return { tag: tag, body: buf.subarray(off, off + ln), next: off + ln };
+  }
+  /* d2i_RSA_PUBKEY：DER SPKI -> { n, e }（BigInt） */
+  function parseRsaPubDer(der) {
+    const b = der instanceof Uint8Array ? der : hexBytes(der);
+    const seq = derTlv(b, 0);
+    if (seq.tag !== 0x30) throw new Error('不是 DER SEQUENCE');
+    let t = derTlv(seq.body, 0);                  // AlgorithmIdentifier
+    if (t.tag !== 0x30) throw new Error('算法标识缺失');
+    t = derTlv(seq.body, t.next);                // BIT STRING
+    if (t.tag !== 0x03 || !t.body.length || t.body[0] !== 0) throw new Error('SPKI 不是 BIT STRING');
+    const rs = derTlv(t.body, 1);                // RSAPublicKey
+    if (rs.tag !== 0x30) throw new Error('RSAPublicKey 缺失');
+    const nTlv = derTlv(rs.body, 0);
+    const eTlv = derTlv(rs.body, nTlv.next);
+    if (nTlv.tag !== 0x02 || eTlv.tag !== 0x02) throw new Error('RSA n/e 不是 INTEGER');
+    /* DER INTEGER 为正数时前面补一个 0x00 符号位，位长要按去掉符号位后的实际字节算 */
+    const stripSign = u => (u.length > 1 && u[0] === 0) ? u.subarray(1) : u;
+    const nb = stripSign(nTlv.body);
+    const toInt = u => { let v = 0n; for (let i = 0; i < u.length; i++) v = (v << 8n) | BigInt(u[i]); return v; };
+    return { n: toInt(nb), e: toInt(stripSign(eTlv.body)), bits: nb.length * 8 };
+  }
+  function modPow(base, exp, mod) {
+    let r = 1n;
+    base %= mod;
+    while (exp > 0n) {
+      if (exp & 1n) r = r * base % mod;
+      base = base * base % mod;
+      exp >>= 1n;
+    }
+    return r;
+  }
+  function bigToBytes(v, len) {
+    const out = new Uint8Array(len);
+    for (let i = len - 1; i >= 0; i--) { out[i] = Number(v & 255n); v >>= 8n; }
+    return out;
+  }
+  function bytesToBig(u8) {
+    let v = 0n;
+    for (let i = 0; i < u8.length; i++) v = (v << 8n) | BigInt(u8[i]);
+    return v;
+  }
+  const V2_HEAD = 256;
+  /* 参考脚本用 >7.5；实测真实 v2 样本约 7.8，但内容重复的短证书可能略低于 7.5，
+     这里放到 7.2 并配合「256 字节以上 + 16 字节对齐 + 非 NSFL + 非 XML」四重条件，
+     避免把低熵的合法 v2 误判成未知文件。 */
+  const V2_ENTROPY_MIN = 7.2;
+  async function parseLicV2(bytes, rsa) {
+    if (bytes.length <= V2_HEAD) throw new Error('v2 容器长度 ' + bytes.length + ' <= ' + V2_HEAD);
+    if (bytes.length % 16) throw new Error('v2 密文长度不是 16 的倍数');
+    const c = bytesToBig(bytes.subarray(0, V2_HEAD));
+    if (c >= rsa.n) throw new Error('头部块 >= RSA 模数，公钥不匹配');
+    const p = bigToBytes(modPow(c, rsa.e, rsa.n), V2_HEAD);
+    if (p[0] !== 0) throw new Error('版本字节 ' + p[0].toString(16) + ' != 00，公钥不对或文件损坏');
+    const ptLen = p[1] | (p[2] << 8);
+    const key = p.subarray(0, 32);
+    const iv = new Uint8Array(16);
+    /* WebCrypto 的 AES-CBC.decrypt 会自动去掉 PKCS#7 填充，这里拿到的已是明文，
+       不要再 unpadPkcs7 —— 否则真实证书 XML 末尾的 \r\n(0x0A) 会被当成 10 字节填充而报错。
+       （合成测试曾因 XML 恰好 16 字节对齐、填充为整块 0x10 而侥幸通过。） */
+    const plain = await aesCbcDecrypt(key, iv, bytes.subarray(V2_HEAD));
+    if (plain.length !== ptLen) throw new Error('明文 ' + plain.length + ' 字节 != 头部声明 ' + ptLen);
+    return plain;
+  }
+
+  /* ---------- 容器分类 / 诊断 ---------- */
+  function entropy(u8) {
+    const cnt = new Map();
+    for (let i = 0; i < u8.length; i++) cnt.set(u8[i], (cnt.get(u8[i]) || 0) + 1);
+    let h = 0;
+    const n = u8.length || 1;
+    cnt.forEach(c => { const p = c / n; h -= p * Math.log2(p); });
+    return h;
+  }
+  function classifyContainer(bytes) {
+    if (!bytes || !bytes.length) return 'unknown';
+    let s = '';
+    for (let i = 0; i < Math.min(bytes.length, 64); i++) s += String.fromCharCode(bytes[i]);
+    if (s.trim().charAt(0) === '<') return 'xml';
+    if (bytes[0] === 0x4E && bytes[1] === 0x53 && bytes[2] === 0x46 && bytes[3] === 0x4C) return 'legacy';
+    if (bytes.length > V2_HEAD && bytes.length % 16 === 0 && entropy(bytes) > V2_ENTROPY_MIN) return 'v2';
+    return 'unknown';
+  }
+  function diagnoseContainer(bytes) {
+    const ent = entropy(bytes);
+    const cls = classifyContainer(bytes);
+    const text = {
+      xml: '明文 XML', legacy: 'NSFL 容器 v1', v2: '加密容器 v2', unknown: '未知'
+    }[cls];
+    const lines = [
+      '大小：' + bytes.length + ' 字节',
+      '16 字节对齐：' + (bytes.length % 16 === 0 ? '是' : '否'),
+      '熵：' + ent.toFixed(3) + ' bit/byte（>7.5 基本可判定加密或压缩）',
+      '魔数：' + hexOf(bytes.subarray(0, 4)),
+      '判定：' + text
+    ];
+    if (cls === 'v2') {
+      lines.push('头部 256 字节：RSA-2048 块，公钥运算还原出版本/明文长度/AES-256 key');
+      lines.push('其余：AES-256-CBC 密文（IV 全零，PKCS#7 填充）');
+      lines.push('解密需要设备上的 coll.pub（DER SubjectPublicKeyInfo），导入后重新上传即可');
+    } else if (cls === 'legacy') {
+      lines.push('NSFL v1：AES key/iv 由文件内 r⊕s 派生，4 字节折叠校验 + ECDSA P-256 验签');
+    }
+    return { cls: cls, text: text, size: bytes.length, entropy: ent, aligned: bytes.length % 16 === 0, lines: lines };
+  }
+
   /* ---------- 日期 ---------- */
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
   function validYmd(y, m, d) {
@@ -149,58 +305,170 @@ const LicParse = (function () {
     return '';
   }
 
-  /* ---------- 字段提取：NSFOCUS 的 XML ---------- */
-  function parseXmlDoc(text) {
-    if (typeof DOMParser === 'undefined') return null;
-    try {
-      const doc = new DOMParser().parseFromString(text, 'text/xml');
-      if (!doc || doc.getElementsByTagName('parsererror').length) return null;
-      const root = doc.documentElement;
-      if (!root || root.nodeName === 'parsererror') return null;
-      return doc;
-    } catch (e) { return null; }
+  /* ---------- 文件名里的序列号 ----------
+     部分产品线（COLLAPSAR 等）出的证书正文不写 <serial>，但厂商的文件名一直带着它：
+       coll-221-GDHXYHGFYXGS-26-41-JZ-0033.lic  →  26-41-JZ-0033
+       iceye-NIPS-GDSDNCSYYH-26-10-JZ-0518.lic  →  26-10-JZ-0518
+     文件名结构是「产品-渠道-客户-序列号」，客户代号是长字母串，序列号是
+     「年份两位-批次两位-短段…」：从尾部往前收，遇到长字母段（客户代号）就停，
+     再从收集到的段里找第一个「两位年份 + 两位数字」的位置作为序列号起点。
+     只在「内容确实没有 SN」时兜底；宁可认不出，也不猜半截 —— coll-GF-0086.lic
+     只带尾段（正文里是 26-35-GF-0086），这种不匹配，留给正文或人工处理。 */
+  function serialFromName(name) {
+    const base = String(name == null ? '' : name).replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '')
+      /* 同一份文件重复下载会被浏览器加「 (1)」「（2）」，先摘掉再认 */
+      .replace(/\s*[(（]\d+[)）]\s*$/, '').trim();
+    if (!base) return '';
+    const parts = base.split('-').filter(Boolean);
+    const tail = [];
+    for (let i = parts.length - 1; i >= 0; i--) {
+      const g = parts[i];
+      if (!/^[A-Za-z0-9]{1,6}$/.test(g)) break;          // 太长：客户代号 / 产品名
+      if (!/\d/.test(g) && g.length > 2) break;           // 纯字母不短于 3 位：同上
+      tail.unshift(g);
+      if (tail.length > 6) break;
+    }
+    /* 起点：两位年份（10–29）+ 紧跟两位数字，且后面至少还有一段 */
+    for (let i = 0; i + 2 < tail.length; i++) {
+      if (/^[12]\d$/.test(tail[i]) && /^\d{2}$/.test(tail[i + 1])) {
+        const sn = tail.slice(i).join('-').toUpperCase();
+        return sn.length >= 8 ? sn : '';
+      }
+    }
+    return '';
   }
-  function nsfFields(text) {
-    const doc = parseXmlDoc(text);
-    if (!doc) return null;
-    const root = doc.documentElement;
-    if (String(root.nodeName || '').toLowerCase() !== 'license') return null;
-    const q = sel => { try { return root.querySelector(sel); } catch (e) { return null; } };
-    const at = (el, n) => (el && el.getAttribute(n)) || '';
-    const prod = q('product');
-    const exp = q('expiration');
-    const user = q('user');
-    const ser = q('serial');
-    const hash = q('hash') || q('hashes > hash');
-    const cfg = q('config') || q('private > config');
-    const f = {
-      certId: at(root, 'id'),
-      licType: at(root, 'type'),
-      product: at(prod, 'type'),
-      mode: at(prod, 'mode'),
-      model: at(cfg, 'model'),
-      subject: at(user, 'name'),
-      serial: at(ser, 'value'),
-      fingerprint: at(hash, 'value'),
-      beginAt: dateOf(at(exp, 'begin')),
-      expireAt: dateOf(at(exp, 'end')),
-      seats: []
-    };
-    [['user', '用户'], ['server', '服务器'], ['nic', '网口']].forEach(([a, label]) => {
-      const v = at(cfg, a);
-      if (v) f.seats.push({ label: label, value: v });
+  /* 成功的解析结果补一次：正文没有 SN 才用文件名的，来源记在 fields.serialFrom 上，
+     核对时据此区分「签名内的身份位」和「从文件名读来的标注」 */
+  function fillSerialFromName(res, name) {
+    if (!res || !res.ok) return res;
+    const f = res.fields || (res.fields = {});
+    if (f.serial) return res;
+    const sn = serialFromName(name || res.name);
+    if (!sn) return res;
+    f.serial = sn;
+    f.serialFrom = 'name';
+    res.steps.push({ ok: true, text: '正文没有序列号，按文件名补 SN：' + sn });
+    return res;
+  }
+
+  /* ---------- 轻量 XML 读取（浏览器 / Node 通用，不依赖 DOMParser） ----------
+     厂商的授权 XML 都是「标签 + 属性」的扁平结构，属性名/结构在不同产品线间
+     略有差异（<user name> 与 <user>文本</user>、<expiration begin> 与 start、
+     <hash> 与 <hashes><hash>），所以用节点扫描统一收拢，浏览器和 Node 行为一致。 */
+  function xmlNodes(text) {
+    const root = { tag: '#root', attrs: {}, text: '', children: [], parent: null };
+    const stack = [root];
+    const re = /<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\/([A-Za-z_][\w:.-]*)\s*>|<([A-Za-z_][\w:.-]*)((?:"[^"]*"|'[^']*'|[^>"'])*?)(\/?)>|([^<]+)/g;
+    let m;
+    while ((m = re.exec(text))) {
+      if (m[5] !== undefined) {
+        const t = m[5].replace(/\s+/g, ' ').trim();
+        if (t) stack[stack.length - 1].text += (stack[stack.length - 1].text ? ' ' : '') + decodeEntities(t);
+      } else if (m[1]) {
+        if (stack.length > 1) stack.pop();
+      } else if (m[2]) {
+        const attrs = {};
+        const ar = /([\w:.-]+)\s*=\s*("([^"]*)"|'([^']*)')/g;
+        let am;
+        while ((am = ar.exec(m[3] || ''))) attrs[am[1].toLowerCase()] = decodeEntities(am[3] !== undefined ? am[3] : am[4]);
+        const node = { tag: m[2].toLowerCase(), attrs: attrs, text: '', children: [], parent: stack[stack.length - 1] };
+        node.parent.children.push(node);
+        if (!m[4]) stack.push(node);
+      }
+    }
+    return root;
+  }
+  function walk(node, tag, out) {
+    (node.children || []).forEach(c => {
+      if (c.tag === tag) out.push(c);
+      walk(c, tag, out);
     });
-    if (at(cfg, 'engine')) f.seats.push({ label: '引擎', value: at(cfg, 'engine') });
-    if (at(cfg, 'language')) f.seats.push({ label: '语言', value: at(cfg, 'language') });
-    const flags = [];
-    const sms = q('nscloudsms');
-    if (sms) flags.push('云短信 ' + (at(sms, 'isuse') === 'true' ? '开' : '关') + (at(sms, 'value') ? '（额度 ' + at(sms, 'value') + '）' : ''));
-    const pcl = q('publiccloud');
-    if (pcl && at(pcl, 'type')) flags.push('公有云 ' + at(pcl, 'type'));
-    const le = q('logengine');
-    if (le) flags.push('录屏 ' + (at(le, 'screenrecord') === 'true' ? '开' : '关'));
-    if (at(root.querySelector('desc'), 'value')) f.desc = at(root.querySelector('desc'), 'value');
-    f.flags = flags;
+    return out;
+  }
+  function firstOf(node, tag) { return walk(node, tag, [])[0] || null; }
+  function attr(node, name) { return (node && node.attrs && node.attrs[String(name).toLowerCase()]) || ''; }
+
+  function nsfFields(text) {
+    const root = xmlNodes(text);
+    const lic = firstOf(root, 'license');
+    if (!lic) return null;
+    const get = tag => firstOf(lic, tag);
+    const val = tag => { const n = get(tag); return n ? (n.text || '').trim() : ''; };
+    const prod = get('product');
+    const pdetail = get('product_detail') || get('productdetails');
+    const exp = get('expiration');
+    const user = get('user');
+    const ser = get('serial');
+    const cfg = get('config');
+    /* 产品类别主要读 <product type>（COLLAPSAR / ADS / ICEYE …），ICEYE 统一记 NIDPS；
+       product_detail/type 只在 <product type> 缺失时兜底 */
+    const productType = categoryOf(attr(prod, 'type') || val('product') ||
+      attr(firstOf(pdetail || lic, 'type'), 'value') || attr(pdetail || lic, 'type') ||
+      attr(firstOf(pdetail || lic, 'category'), 'value'));
+    const f = {
+      certId: attr(lic, 'id'),
+      licType: attr(lic, 'type'),
+      certVersion: attr(lic, 'version'),
+      product: attr(prod, 'type') || val('product'),
+      productType: productType,
+      productVersion: attr(prod, 'version'),
+      mode: attr(prod, 'mode') || attr(cfg, 'mode'),
+      model: attr(cfg, 'model') || attr(prod, 'model'),
+      typeDesc: attr(get('type_desc'), 'value'),
+      /* COLLAPSAR 用 <user>文本</user>，老证书用 <user name="..."/>，两种都收 */
+      subject: val('user') || attr(user, 'name'),
+      serial: attr(ser, 'value') || val('serial'),
+      beginAt: dateOf(attr(exp, 'start') || attr(exp, 'begin')),
+      expireAt: dateOf(attr(exp, 'end')),
+      seats: [], details: [], services: [], flags: []
+    };
+    /* 指纹可能有多条（多机/多指纹证书）：全部保留，fingerprint 仍取第一条兼容旧逻辑 */
+    const hashes = walk(lic, 'hash', []);
+    f.fingerprints = hashes.map(h => attr(h, 'value')).filter(Boolean);
+    f.fingerprint = f.fingerprints[0] || '';
+    f.hashCount = attr(get('hashes'), 'count') || String(f.fingerprints.length || '');
+    [['user', '用户'], ['server', '服务器'], ['nic', '网口'], ['dev', '设备数'],
+      ['engine', '引擎'], ['language', '语言'], ['version', '版本'], ['libversion', '库版本']].forEach(([a, label]) => {
+      const v = attr(cfg, a);
+      if (v && !f.seats.some(s => s.value === v)) f.seats.push({ label: label, value: v });
+    });
+    /* <private> / <pubservice> 的授权细节：主机数、硬件指纹、云授权、增值服务等 */
+    [['private', '私有段'], ['pubservice', '增值服务']].forEach(([tag, label]) => {
+      const box = get(tag);
+      if (!box) return;
+      (box.children || []).forEach(ch => {
+        const kv = Object.keys(ch.attrs || {}).map(k => k + '=' + ch.attrs[k]).join(' ');
+        const value = (kv || (ch.text || '').trim()).replace(/\s+/g, ' ').slice(0, 120);
+        if (!value) return;
+        f.details.push({ label: label + '·' + ch.tag, value: value });
+      });
+    });
+    /* <service>/<function-group> 里的功能项与起止时间：订阅类证书的真正到期分散在这里 */
+    ['service', 'function-group'].forEach(tag => {
+      const box = get(tag);
+      if (!box) return;
+      walk(box, 'function', []).forEach(fn => {
+        const name = attr(fn, 'name') || attr(fn, 'appalias') || attr(fn, 'id');
+        if (!name) return;
+        f.services.push({
+          name: name, enabled: attr(fn, 'enabled'),
+          begin: dateOf(attr(fn, 'begin_time') || attr(fn, 'begin')),
+          end: dateOf(attr(fn, 'end_time') || attr(fn, 'end'))
+        });
+      });
+    });
+    walk(lic, 'app', []).forEach(ap => {
+      const name = attr(ap, 'appalias') || attr(ap, 'name') || attr(ap, 'appid');
+      if (name) f.services.push({ name: name, enabled: attr(ap, 'enabled'), begin: '', end: '' });
+    });
+    const sms = get('nscloudsms');
+    if (sms) f.flags.push('云短信 ' + (attr(sms, 'isuse') === 'true' ? '开' : '关') + (attr(sms, 'value') ? '（额度 ' + attr(sms, 'value') + '）' : ''));
+    const pcl = get('publiccloud');
+    if (pcl && attr(pcl, 'type')) f.flags.push('公有云 ' + attr(pcl, 'type'));
+    const le = get('logengine');
+    if (le) f.flags.push('录屏 ' + (attr(le, 'screenrecord') === 'true' ? '开' : '关'));
+    const desc = get('desc');
+    if (attr(desc, 'value')) f.desc = attr(desc, 'value');
     return f;
   }
 
@@ -212,11 +480,14 @@ const LicParse = (function () {
     const D = '(\\d{4}[-/.年]?\\d{1,2}[-/.月]?\\d{1,2}日?|\\d{8})';
     out.expireAt = date(new RegExp('(?:expir\\w*|valid\\s*(?:to|until|thru|till)?|not\\s*after|到期|有效期至|有效截止)' + '[^0-9]{0,24}' + D, 'i'));
     out.beginAt = date(new RegExp('(?:begin|start|issue[ds]?|effective|生效|起始|签发)' + '[^0-9]{0,24}' + D, 'i'));
-    const sn = t.match(/(?:serial(?:\s*(?:no\.?|number))?|s\/n|sn|序列号|设备序列号)\s*[:=#]?\s*["']?([A-Za-z0-9][A-Za-z0-9._-]{4,})/i);
+    /* XML 形式 <serial value="X"/>：先按属性取，避免关键字正则把 value 当成序列号 */
+    const attrSn = t.match(/<serial\b[^>]*\bvalue\s*=\s*["']([^"']+)["']/i);
+    const sn = attrSn ? [, attrSn[1]] : t.match(/(?:serial(?:\s*(?:no\.?|number))?|s\/n|sn|序列号|设备序列号)\s*[:=#]?\s*["']?([A-Za-z0-9][A-Za-z0-9._-]{4,})/i);
     if (sn) out.serial = sn[1];
     const id = t.match(/(?:licen[cs]e\s*(?:id|no\.?)|证书\s*编号|cert(?:ificate)?\s*(?:id|no\.?))\s*[:=#]?\s*["']?([A-Za-z0-9-]{3,})/i);
     if (id) out.certId = id[1];
-    const who = t.match(/(?:licensed\s*to|customer|company|授权对象|用户名称)\s*[:=]\s*["']?([^"'\r\n;<]{2,60})/i);
+    const attrUser = t.match(/<user\b[^>]*\bname\s*=\s*["']([^"']+)["']/i) || t.match(/<user\b[^>]*>([^<]+)<\/user>/i);
+    const who = attrUser ? [, attrUser[1]] : t.match(/(?:licensed\s*to|customer|company|授权对象|用户名称)\s*[:=]\s*["']?([^"'\r\n;<]{2,60})/i);
     if (who) out.subject = who[1].trim();
     return out;
   }
@@ -224,14 +495,19 @@ const LicParse = (function () {
   function mergeFields(base, extra) {
     const out = Object.assign({}, base || {});
     Object.keys(extra || {}).forEach(k => {
-      if (extra[k] && !out[k]) out[k] = extra[k];
+      if (extra[k] && !(Array.isArray(out[k]) && out[k].length) && !out[k]) out[k] = extra[k];
     });
     return out;
   }
+  function applyFields(res, plain) {
+    const nsf = nsfFields(plain);
+    res.fields = mergeFields(nsf, genericFields(plain));
+    if (nsf) res.steps.push({ ok: true, text: 'XML 结构识别：license 节点，提取 ' + countFields(res.fields) + ' 项' });
+    return nsf;
+  }
 
-  /* ---------- NSFL 解析 ---------- */
+  /* ---------- NSFL v1 解析 ---------- */
   async function parseNsfl(bytes, res) {
-    /* ok 三态：true 通过 / false 失败 / null 中性（例如「未能验签」，不代表文件坏） */
     const step = (ok, text) => res.steps.push({ ok: ok === null ? null : !!ok, text: text });
     const n = bytes.length;
     const ver = bytes[4] | (bytes[5] << 8);
@@ -290,31 +566,63 @@ const LicParse = (function () {
     return true;
   }
 
+  /* ---------- v2 解析入口 ---------- */
+  async function parseV2Container(bytes, res) {
+    res.cls = 'v2';
+    const diag = diagnoseContainer(bytes);
+    res.diagnosis = diag;
+    res.steps.push({ ok: true, text: '容器识别：' + diag.text + '，' + bytes.length + ' 字节，熵 ' + diag.entropy.toFixed(2) });
+    if (!rsaPubs.length) {
+      res.error = '这是 v2 加密容器（256B RSA 头 + AES-256-CBC），需要设备上的 coll.pub 才能解出内容。' +
+        '请在「数据管理 · 设备公钥」导入 coll.pub（DER 格式）后重新上传；原始文件已保留。';
+      res.needKey = true;
+      res.steps.push({ ok: null, text: '未导入 coll.pub，无法还原 AES key' });
+      return false;
+    }
+    if (!SUBTLE) {
+      res.error = '当前浏览器不支持 WebCrypto，无法解密 v2 容器';
+      return false;
+    }
+    for (const k of rsaPubs) {
+      try {
+        const plain = await parseLicV2(bytes, k.rsa);
+        res.ok = true;
+        res.fmt = 'V2';
+        res.plain = decodeText(plain);
+        res.keyBy = k.name;
+        res.sign = { state: 'none', by: '', note: 'v2 头部经 RSA 公钥「' + k.name + '」还原；读取端不做正文验签' };
+        res.steps.push({ ok: true, text: 'RSA-2048 公钥还原头部 + AES-256-CBC 解密，明文 ' + plain.length + ' 字节' });
+        return true;
+      } catch (e) {
+        res.steps.push({ ok: null, text: '公钥「' + k.name + '」尝试失败：' + ((e && e.message) || e) });
+      }
+    }
+    res.error = 'v2 容器用已导入的 ' + rsaPubs.length + ' 把设备公钥都解不开，可能公钥不属于这台设备或文件已损坏';
+    return false;
+  }
+
   /* ---------- 对外：解析一段字节 ---------- */
   async function parseBytes(bytes, name) {
     const res = {
-      ok: false, name: name || '', fmt: '', plain: '',
+      ok: false, name: name || '', fmt: '', cls: '', plain: '',
       fields: {}, sign: { state: 'none', by: '', note: '' },
-      steps: [], error: ''
+      steps: [], error: '', needKey: false, diagnosis: null
     };
     if (!bytes || !bytes.length) { res.error = '文件为空'; return res; }
-    const isNsfl = bytes.length > 4 && bytes[0] === 0x4E && bytes[1] === 0x53 &&
-      bytes[2] === 0x46 && bytes[3] === 0x4C;
-    if (isNsfl) {
-      await parseNsfl(bytes, res);
-      if (res.ok) {
-        const nsf = nsfFields(res.plain);
-        res.fields = mergeFields(nsf, genericFields(res.plain));
-        if (nsf) res.steps.push({ ok: true, text: 'XML 结构识别：license 节点，提取 ' + countFields(res.fields) + ' 项' });
-        return res;
-      }
+    const cls = classifyContainer(bytes);
+    res.cls = cls;
+    if (cls === 'legacy') {
+      if (await parseNsfl(bytes, res)) { applyFields(res, res.plain); fillSerialFromName(res, name); }
+      return res;
+    }
+    if (cls === 'v2') {
+      if (await parseV2Container(bytes, res)) { applyFields(res, res.plain); fillSerialFromName(res, name); }
       return res;
     }
     /* 明文 XML / 文本 */
     const text = decodeText(bytes);
     if (!text.trim()) { res.error = '文件里没有可读文本'; return res; }
-    const doc = parseXmlDoc(text);
-    const nsf = doc ? nsfFields(text) : null;
+    const nsf = nsfFields(text);
     const gen = genericFields(text);
     res.fields = mergeFields(nsf, gen);
     if (nsf) {
@@ -322,21 +630,26 @@ const LicParse = (function () {
       res.steps.push({ ok: true, text: '明文 XML，license 节点结构完整' });
       res.steps.push({ ok: true, text: '提取 ' + countFields(res.fields) + ' 项字段' });
       res.sign = { state: 'none', by: '', note: '明文授权没有容器签名，只能按内容使用' };
-      return res;
+      return fillSerialFromName(res, name);
     }
     if (gen.expireAt || gen.serial || gen.certId) {
       res.ok = true; res.fmt = 'TEXT'; res.plain = text;
       res.steps.push({ ok: true, text: '按关键字提取到 ' + countFields(res.fields) + ' 项字段' });
       res.sign = { state: 'none', by: '', note: '非容器格式，内容未经签名校验' };
-      return res;
+      return fillSerialFromName(res, name);
     }
-    res.error = '没认出授权内容：既不是 NSFL 容器，也找不到到期日 / 序列号等字段';
+    res.error = cls === 'unknown'
+      ? '没认出授权内容：' + diagnoseContainer(bytes).lines.join('；')
+      : '没认出授权内容：既不是标准容器，也找不到到期日 / 序列号等字段';
+    res.diagnosis = diagnoseContainer(bytes);
     return res;
   }
   function countFields(f) {
-    return ['certId', 'licType', 'product', 'mode', 'model', 'subject', 'serial',
-      'fingerprint', 'beginAt', 'expireAt'].filter(k => f && f[k]).length +
-      ((f && Array.isArray(f.seats)) ? f.seats.length : 0);
+    return ['certId', 'licType', 'certVersion', 'product', 'productType', 'productVersion', 'mode', 'model',
+      'typeDesc', 'subject', 'serial', 'beginAt', 'expireAt'].filter(k => f && f[k]).length +
+      ((f && Array.isArray(f.seats)) ? f.seats.length : 0) +
+      ((f && Array.isArray(f.details)) ? f.details.length : 0) +
+      ((f && Array.isArray(f.services)) ? f.services.length : 0);
   }
   function parseFile(file) {
     return file.arrayBuffer().then(buf => parseBytes(new Uint8Array(buf), file.name));
@@ -346,24 +659,38 @@ const LicParse = (function () {
   function toMeta(res) {
     if (!res || !res.ok) return null;
     const f = res.fields || {};
+    const short = (arr, n) => Array.isArray(arr) ? arr.slice(0, n).map(x =>
+      typeof x === 'string' ? x : { label: String(x.label || ''), value: String(x.value || '') }) : [];
     return {
-      fmt: res.fmt || '',
+      fmt: res.fmt || '', cls: res.cls || '',
       certId: String(f.certId || ''),
       licType: String(f.licType || ''),
       product: String(f.product || ''),
+      productType: String(f.productType || ''),
+      productVersion: String(f.productVersion || ''),
+      certVersion: String(f.certVersion || ''),
+      typeDesc: String(f.typeDesc || ''),
       mode: String(f.mode || ''),
       model: String(f.model || ''),
-      /* <user name> 在厂商的文件里就是「授权给谁」——即客户名称，单独给一个语义明确的键 */
+      /* <user name> / <user>文本</user> 在厂商文件里就是「授权给谁」——即客户名称 */
       subject: String(f.subject || ''),
       customer: String(f.subject || ''),
       serial: String(f.serial || ''),
+      /* 'name' = 正文没有 SN，这个值是从文件名读来的（只作标注，不当签名内的身份位） */
+      serialFrom: f.serialFrom === 'name' ? 'name' : '',
       fingerprint: String(f.fingerprint || '').toUpperCase(),
+      fingerprints: short(f.fingerprints, 12).map(x => String(x).toUpperCase()),
+      hashCount: String(f.hashCount || ''),
       beginAt: String(f.beginAt || ''),
       expireAt: String(f.expireAt || ''),
-      seats: Array.isArray(f.seats) ? f.seats.map(s => ({ label: String(s.label), value: String(s.value) })) : [],
-      flags: Array.isArray(f.flags) ? f.flags.slice(0, 6) : [],
+      seats: short(f.seats, 8),
+      details: short(f.details, 16),
+      services: short(f.services, 16),
+      flags: short(f.flags, 6).map(x => String(x)),
+      desc: String(f.desc || ''),
       sign: res.sign && res.sign.state === 'verified' ? 'verified' : 'unknown',
       signBy: (res.sign && res.sign.by) || '',
+      keyBy: String(res.keyBy || ''),
       parsedAt: Date.now()
     };
   }
@@ -374,11 +701,26 @@ const LicParse = (function () {
     extraKeys.push({ id: 'extra-' + extraKeys.length, name: name || '自定义公钥', hex: hexOf(bytes) });
     return true;
   }
+  /* v2 设备公钥：DER SPKI（支持传入 hex 字符串或 Uint8Array） */
+  function addRsaPub(der, name) {
+    try {
+      const rsa = parseRsaPubDer(der);
+      if (rsa.bits > 2048 || rsa.bits < 1024) return false;
+      const hex = hexOf(der instanceof Uint8Array ? der : hexBytes(der));
+      rsaPubs.push({ id: 'rsa-' + rsaPubs.length, name: name || '设备公钥 ' + (rsaPubs.length + 1), hex: hex, rsa: rsa });
+      return true;
+    } catch (e) { return false; }
+  }
+  function rsaKeys() {
+    return rsaPubs.map(k => ({ id: k.id, name: k.name, hex: k.hex, bits: k.rsa.bits }));
+  }
 
   return {
     parseBytes: parseBytes, parseFile: parseFile, toMeta: toMeta,
     addKey: addKey, keys: allKeys,
-    dateOf: dateOf, hexOf: hexOf
+    addRsaPub: addRsaPub, rsaKeys: rsaKeys,
+    classify: classifyContainer, diagnose: diagnoseContainer,
+    dateOf: dateOf, hexOf: hexOf, serialFromName: serialFromName
   };
 })();
 

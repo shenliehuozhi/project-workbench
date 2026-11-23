@@ -99,11 +99,11 @@
       ['平均关闭时长', st.avgClose ? st.avgClose + ' 天' : '—']
     ]) + '\n\n';
     md += '## 二、支持单明细\n\n' + (list.length
-      ? table(['单号', '厂商', '对接人', '类型', '标题', '项目', '设备', '状态', '报单时间', '关闭时间'],
-        list.map(t => [t.no, t.vendor, t.contact, t.type, t.title, t.project, t.asset, t.status, t.openedText, t.closedText]))
+      ? table(['单号', '厂商', '对接人', '群聊名称', '类型', '标题', '项目', '设备', '状态', '报单时间', '关闭时间'],
+        list.map(t => [t.no, t.vendor, t.contact, t.chatName || '', t.type, t.title, t.project, t.asset, t.status, t.openedText, t.closedText]))
       : '本月没有支持单记录。') + '\n\n';
-    const part = (title, type) => {
-      const rows = list.filter(t => t.typeKey === type);
+    const part = (title, types) => {
+      const rows = list.filter(t => types.indexOf(t.typeKey) >= 0);
       return '### ' + title + '\n\n' + (rows.length
         ? table(['单号', '厂商', '标题', '状态', '处理结论'], rows.map(t => [t.no, t.vendor, t.title, t.status, t.resolution]))
         : '（无）') + '\n\n';
@@ -111,7 +111,8 @@
     md += '## 三、巡检支持\n\n' + (list.some(t => t.typeKey === 'inspect')
       ? table(['单号', '厂商', '标题', '状态', '处理结论'], list.filter(t => t.typeKey === 'inspect').map(t => [t.no, t.vendor, t.title, t.status, t.resolution]))
       : '本月没有巡检支持单。') + '\n\n';
-    md += '## 四、故障与变更\n\n' + part('故障报修', 'fault') + part('变更支持', 'change');
+    md += '## 四、故障与变更\n\n' + part('故障报修', ['fault']) + part('变更支持', ['change']) +
+      part('技术支持', ['tech']);
     const open = list.filter(t => t.statusKey !== 'closed');
     const focus = open.map(t => '[' + text(t.vendor) + '] ' + text(t.no) + ' ' + text(t.title) + ' · ' + text(t.status));
     md += '## 五、下月关注\n\n' + bullets(focus) + '\n';

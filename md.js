@@ -454,6 +454,30 @@ const MD = (function () {
   }
 
   /* ---------- 编辑器 ---------- */
+
+  /* 把一个已挂载的编辑器切到「编辑」或「预览」。
+   * 供外部（app.js）在打开弹窗后把「已有内容」的字段默认设为只读预览：
+   * 先看渲染结果，要改再点「编辑」。内部 tab 点击也复用这一套，状态一致。 */
+  function setMode(ta, toPreview) {
+    if (!ta || ta.dataset.mdMounted !== '1') return;
+    const wrap = ta.closest('.md-edit');
+    if (!wrap) return;
+    const bar = wrap.querySelector('.md-bar');
+    const preview = wrap.querySelector('.md-preview');
+    if (!bar || !preview) return;
+    bar.querySelectorAll('[data-md-tab]').forEach(b =>
+      b.classList.toggle('is-on', (b.dataset.mdTab === 'preview') === !!toPreview));
+    ta.hidden = !!toPreview;
+    preview.hidden = !toPreview;
+    if (toPreview) {
+      preview.innerHTML = ta.value.trim() ? render(ta.value) : '<p class="muted">还没有内容</p>';
+      wrap.classList.add('is-preview');
+      hydrate(preview);              // 预览里的截图引用补上 blob / 服务端地址
+    } else {
+      wrap.classList.remove('is-preview');
+    }
+  }
+
   const ICONS = {
     bold: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5h6a4 4 0 0 1 0 8H7z"/><path d="M7 13h7a4 4 0 0 1 0 8H7z"/></svg>',
     italic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 5h-5M14 19H9M14.5 5 9.5 19"/></svg>',
@@ -611,16 +635,8 @@ const MD = (function () {
       const tab = e.target.closest('[data-md-tab]');
       if (tab) {
         const toPreview = tab.dataset.mdTab === 'preview';
-        bar.querySelectorAll('[data-md-tab]').forEach(b => b.classList.toggle('is-on', b === tab));
-        ta.hidden = toPreview;
-        preview.hidden = !toPreview;
-        if (toPreview) {
-          preview.innerHTML = ta.value.trim() ? render(ta.value) : '<p class="muted">还没有内容</p>';
-          wrap.classList.add('is-preview');
-        } else {
-          wrap.classList.remove('is-preview');
-          ta.focus();
-        }
+        setMode(ta, toPreview);
+        if (!toPreview) ta.focus();
         return;
       }
       const btn = e.target.closest('[data-md-cmd]');
@@ -825,7 +841,7 @@ const MD = (function () {
   return {
     render: render, toHtml: toHtml, plain: plain, escapeHtml: escapeHtml, inline: inline,
     compressImage: compressImage, compressImageBlob: compressImageBlob,
-    enhance: enhance, mount: mount, addImages: addImages, cancelZoom: cancelZoom,
+    enhance: enhance, mount: mount, setMode: setMode, addImages: addImages, cancelZoom: cancelZoom,
     hydrate: hydrate, hydrateImg: hydrateImg, startImageObserver: startImageObserver,
     imgPut: imgPut, imgGet: imgGet, imgDrop: imgDrop, uploadImageBlob: uploadImageBlob,
     localFiles: async () => ({ kind: 'img', db: await imgDb(), memory: Object.assign({}, imgMem) }),

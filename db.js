@@ -13,7 +13,7 @@
  * 5. HTTP 探测 / 读取失败必须停止启动；只有 file:// 或明确的 health 404 使用本地存储。
  * 6. inspectFile / encodeData 是同步纯候选操作；restoreFile 排队持久恢复并抛出失败。
  * ============================================================ */
-const DB_SCHEMA_VERSION = 14;
+const DB_SCHEMA_VERSION = 15;
 const DB_FILE_NAME = 'project_workbench.sqlite';
 const DB_FILE_DB = 'project_workbench_sqlite';   // 存文件字节的 IndexedDB
 const DB_FILE_STORE = 'files';
@@ -96,6 +96,12 @@ const DB = (function () {
     /* 交付模板：工作安排行与检查清单整体存在 data 列，列表页只需要名称 / 分类 / 更新时间 */
     templates: { cols: ['name TEXT', 'category TEXT', 'updated_at TEXT'],
       pick: o => [o.name || '', o.category || '', o.updatedAt ? String(o.updatedAt) : ''] },
+    /* 常用资源：链接 / 图片 / 文本收藏。group 是 SQL 关键字，列名退成 grp；
+       列表页只按类型 / 分组 / 置顶 / 最近使用筛排，正文与图片引用留在 data 列 */
+    resources: { cols: ['kind TEXT', 'title TEXT', 'grp TEXT', 'pinned INTEGER', 'url TEXT',
+        'updated_at TEXT', 'last_used_at TEXT'],
+      pick: o => [o.kind || 'link', o.title || '', o.group || '', o.pinned ? 1 : 0, o.url || '',
+        o.updatedAt ? String(o.updatedAt) : '', Number(o.lastUsedAt) > 0 ? String(o.lastUsedAt) : ''] },
     /* 外部支持单：打原厂 400 报修 / 巡检 / 变更支持，凭厂商工单号与对接人跟进 */
     tickets: { cols: ['vendor TEXT', 'case_no TEXT', 'project_id TEXT', 'asset_id TEXT',
         'type TEXT', 'status TEXT', 'log_id TEXT', 'contact TEXT',
@@ -125,6 +131,8 @@ const DB = (function () {
     'CREATE INDEX IF NOT EXISTS idx_knowledge_category ON knowledge(category)',
     'CREATE INDEX IF NOT EXISTS idx_knowledge_project ON knowledge(project_id)',
     'CREATE INDEX IF NOT EXISTS idx_templates_category ON templates(category)',
+    'CREATE INDEX IF NOT EXISTS idx_resources_kind ON resources(kind)',
+    'CREATE INDEX IF NOT EXISTS idx_resources_grp ON resources(grp)',
     'CREATE INDEX IF NOT EXISTS idx_tickets_project ON tickets(project_id)',
     'CREATE INDEX IF NOT EXISTS idx_tickets_status ON tickets(status)',
     'CREATE INDEX IF NOT EXISTS idx_tickets_opened ON tickets(opened_at)',

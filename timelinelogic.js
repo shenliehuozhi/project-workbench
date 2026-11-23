@@ -118,7 +118,27 @@
     return Hub.mergeTimeline(items);
   }
 
-  const TimelineLogic = { build };
+  /* 项目页预览：按「自然日」取最近 days 天，而不是硬截前 N 条。
+   * 安排的锚点时间固定是当天 09:00，同一天的状态变更/关联变更却发生在 21:00 之后；
+   * 直接 slice(0,N) 会整天看不到安排（11/20 的两条就排在第 23/24 位）。
+   * 这里保留最近 days 个有记录的日期的全部条目，同一天不再被拆散。 */
+  function previewByDays(items, days) {
+    const kept = [];
+    let lastDay = '', seen = 0;
+    for (const it of (items || [])) {
+      const d = new Date(it.at);
+      const key = d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate();
+      if (!lastDay) lastDay = key;
+      if (key !== lastDay) {
+        if (++seen >= days) break;
+        lastDay = key;
+      }
+      kept.push(it);
+    }
+    return kept;
+  }
+
+  const TimelineLogic = { build, previewByDays };
   if (typeof module !== 'undefined' && module.exports) module.exports = TimelineLogic;
   if (typeof window !== 'undefined') window.TimelineLogic = TimelineLogic;
 })();

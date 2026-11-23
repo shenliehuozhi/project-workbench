@@ -14,7 +14,8 @@
     const has = t => String(t == null ? '' : t).toLowerCase().indexOf(q) >= 0;
     const L = env.labels, F = env.fmt;
     data.projects.forEach(p => {
-      if (has(p.name) || has(p.code) || has(p.client.company) || has(p.client.contact) || has(p.manager))
+      /* docPath 也进搜索：隔着几天回来只记得「那批东西放在哪个盘的项目目录里」是常事 */
+      if (has(p.name) || has(p.code) || has(p.client.company) || has(p.client.contact) || has(p.manager) || has(p.docPath))
         out.project.push({ id: p.id, sub: [p.code, p.client.company].filter(Boolean).join(' · ') });
     });
     data.plans.forEach(p => {
@@ -24,7 +25,7 @@
       }
     });
     data.logs.forEach(l => {
-      if (!(has(l.title) || has(l.detail) || has(l.solution) || has(l.owner))) return;
+      if (!(has(l.title) || has(l.detail) || has(l.nextAction) || has(l.solution) || has(l.owner))) return;
       const key = l.kind === 'todo' ? 'todo' : l.kind === 'note' ? 'memo' : 'issue';
       out[key].push({ id: l.id, sub: (L.logKind[l.kind] || {}).label + ' · ' + (L.logStatus[l.status] || {}).label + ' · ' + F.cn(l.date) });
     });
@@ -56,7 +57,7 @@
     (data.tickets || []).forEach(t => {
       const p = env.find.projectById(t.projectId), a = env.find.assetById(t.assetId);
       const upText = (t.updates || []).map(u => u.text).join(' ');
-      if (has(t.no) || has(t.vendor) || has(t.contact) || has(t.title) || has(t.detail) || has(t.resolution) || has(upText) ||
+      if (has(t.no) || has(t.vendor) || has(t.contact) || has(t.chatName) || has(t.title) || has(t.detail) || has(t.resolution) || has(upText) ||
           has(p && p.name) || has(p && p.code) || has(a && a.sn) || has(a && a.model))
         out.ticket.push({ id: t.id, sub: (L.ticketStatus[t.status] || {}).label + ' · ' +
           (t.vendor ? t.vendor + ' · ' : '') + (p ? p.name : '未关联项目') });
