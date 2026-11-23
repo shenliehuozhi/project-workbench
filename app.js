@@ -15253,8 +15253,9 @@ function bindEvents() {
     /* 点了行内⋯菜单里的项：菜单立刻收起；el / id 已经取到，后面的动作照常执行 */
     if (el.closest('.row-more-menu')) closeRowMore();
 
-    /* 动作用注册表分发：每个动作一个具名处理函数，见 clickactions.js。
-       加动作只改那个文件，不用回到这里找位置。未注册的动作仍旧什么都不做。 */
+    /* 动作用注册表分发：每个动作一个具名处理函数，按视图放在 actions-*.js
+       （内核见 clickactions.js）。加动作只改对应视图文件，不用回到这里找位置。
+       未注册的动作仍旧什么都不做。 */
     const runAction = window.CLICK_ACTIONS && window.CLICK_ACTIONS[a];
     if (!runAction) return;
     await runAction({ el: el, id: id, a: a, e: e });

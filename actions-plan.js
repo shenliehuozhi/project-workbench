@@ -1,0 +1,380 @@
+/* ============================================================================
+ * actions-plan.js —— 点击动作：工作安排
+ *
+ * 周视图与范围切换、排期增删改、待办侧栏、资源清单、按周复制、Excel 排期导入
+ *
+ * 处理函数从 clickactions.js（注册表内核）拆出来，按视图分文件。约定见 clickactions.js
+ * 顶部注释：新增动作放在对应视图文件里 def([...], async (__ctx) => { ... })，
+ * 不要在 app.js 里写分支。本文件须在 app.js 之前加载。
+ * ============================================================================ */
+(function () {
+  'use strict';
+
+  const def = window.defClickAction;
+
+  def(['open-leftover-plan'], async (__ctx) => {
+    const { el } = __ctx;
+
+    const lp = (DATA.plans || []).find(x => x.id === el.dataset.id);
+    if (!lp) { toast('这条工作安排已不存在'); return; }
+    /* 从工作反馈窗点进来时叠一层，关掉只读详情还回到反馈窗，草稿不丢 */
+    const stacked = !!document.querySelector('#modal .pf-body[data-pf]');
+    openPlanReadOnly(lp.id, 'log-leftover', { above: stacked });
+    return;
+  });
+
+  def(['project-plan-export'], async (__ctx) => {
+    const { el } = __ctx;
+    exportProjectPlanProgress(el.dataset.id); return;
+  });
+
+  def(['goto-plan-progress'], async (__ctx) => {
+    const { el } = __ctx;
+
+    const ppid = el.dataset.id || state.selectedProjectId;
+    closeModal();
+    state.view = 'projects'; state.projectView = 'detail'; state.selectedProjectId = ppid; state.projectKeyword = '';
+    render();
+    const card = document.getElementById('projectProgressCard');
+    if (card && card.scrollIntoView) card.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    return;
+  });
+
+  def(['week-prev'], async (__ctx) => {
+    state.weekStart = addDays(state.weekStart, -7); render(); return;
+  });
+
+  def(['week-next'], async (__ctx) => {
+    state.weekStart = addDays(state.weekStart, 7); render(); return;
+  });
+
+  def(['week-today'], async (__ctx) => {
+    state.weekStart = mondayOf(new Date()); render(); return;
+  });
+
+  def(['week-view'], async (__ctx) => {
+    const { el } = __ctx;
+    state.weekView = el.dataset.value === 'calendar' ? 'calendar' : 'table'; render(); return;
+  });
+
+  def(['plan-cols-reset'], async (__ctx) => {
+    resetPlanCols('default'); return;
+  });
+
+  def(['plan-cols-all'], async (__ctx) => {
+    resetPlanCols('all'); return;
+  });
+
+  def(['plan-range'], async (__ctx) => {
+    const { el } = __ctx;
+
+    const v = el.dataset.value;
+    state.planRange = (v === 'month' || v === 'year') ? v : 'week';
+    if (state.planRange === 'month') state.monthStart = monthStartOf(mondayOf(new Date()));
+    if (state.planRange === 'year') state.planYear = new Date().getFullYear();
+    render();
+    return;
+  });
+
+  def(['range-prev'], async (__ctx) => {
+    if (state.planRange === 'week') state.weekStart = addDays(state.weekStart, -7);
+    else if (state.planRange === 'month') state.monthStart = new Date(state.monthStart.getFullYear(), state.monthStart.getMonth() - 1, 1);
+    else state.planYear -= 1;
+    render();
+    return;
+  });
+
+  def(['range-next'], async (__ctx) => {
+    if (state.planRange === 'week') state.weekStart = addDays(state.weekStart, 7);
+    else if (state.planRange === 'month') state.monthStart = new Date(state.monthStart.getFullYear(), state.monthStart.getMonth() + 1, 1);
+    else state.planYear += 1;
+    render();
+    return;
+  });
+
+  def(['range-today'], async (__ctx) => {
+    state.weekStart = mondayOf(new Date());
+    state.monthStart = monthStartOf(new Date());
+    state.planYear = new Date().getFullYear();
+    render();
+    return;
+  });
+
+  def(['open-month'], async (__ctx) => {
+    const { el } = __ctx;
+
+    const m = parseInt(el.dataset.month, 10) - 1;
+    state.planRange = 'month';
+    state.monthStart = new Date(state.planYear, m, 1);
+    render();
+    return;
+  });
+
+  def(['todo-filter'], async (__ctx) => {
+    const { el } = __ctx;
+    state.todoFilter = ['done', 'all'].indexOf(el.dataset.value) >= 0 ? el.dataset.value : 'open'; render(); return;
+  });
+
+  def(['todo-view'], async (__ctx) => {
+    const { el } = __ctx;
+    state.todoView = el.dataset.value === 'board' ? 'board' : 'list'; render(); return;
+  });
+
+  def(['gap-add'], async (__ctx) => {
+    const { el } = __ctx;
+
+    const d = el.dataset.date;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(d)) openPlanModal(null, d);
+    return;
+  });
+
+  def(['quick-capture'], async (__ctx) => {
+    const { el } = __ctx;
+    openCaptureModal(el.dataset.date || '', el.dataset.kind || ''); return;
+  });
+
+  def(['schedule-log'], async (__ctx) => {
+    const { id } = __ctx;
+    openScheduleModal(id); return;
+  });
+
+  /* 工作安排右侧待办栏 */
+  def(['todo-side-toggle'], async (__ctx) => {
+    setTodoSide(!todoSideOpen()); return;
+  });
+
+  def(['todo-side-tab'], async (__ctx) => {
+    const { el } = __ctx;
+    setTodoSideTab(el.dataset.tab || 'todo'); return;
+  });
+
+  def(['resource-new'], async (__ctx) => {
+    openResourceForm(''); return;
+  });
+
+  def(['res-edit'], async (__ctx) => {
+    const { id } = __ctx;
+    openResourceForm(id); return;
+  });
+
+  def(['res-open'], async (__ctx) => {
+    const { id } = __ctx;
+    openResourcePreview(resourceById(id)); return;
+  });
+
+  def(['res-del'], async (__ctx) => {
+    const { id } = __ctx;
+
+    const rr = resourceById(id);
+    if (!rr) return;
+    askConfirm('删除资源「' + rr.title + '」？\n' +
+      (rr.kind === 'image' ? '只从清单里移除，原图仍留在本机 / 服务端存储里，之后可以用完整备份找回。' : '删除后无法恢复。'))
+      .then(ok => {
+        if (!ok) return;
+        DATA.resources = (DATA.resources || []).filter(x => x.id !== id);
+        save(); render();
+        toast('已删除：' + rr.title);
+      });
+    return;
+  });
+
+  def(['res-pin'], async (__ctx) => {
+    const { id } = __ctx;
+
+    const rp = resourceById(id);
+    if (!rp) return;
+    rp.pinned = !rp.pinned;
+    rp.updatedAt = Date.now();
+    save(); render();
+    toast(rp.pinned ? '已置顶：' + rp.title : '已取消置顶：' + rp.title);
+    return;
+  });
+
+  def(['res-copy'], async (__ctx) => {
+    const { id } = __ctx;
+
+    const rc = resourceById(id);
+    if (!rc) return;
+    const text = rc.kind === 'note' ? String(rc.body || '') : resHref(rc.url);
+    if (!text) { toast('这条资源还没有可复制的内容', 'warn'); return; }
+    copyText(text, rc.kind === 'note' ? '内容已复制' : '链接已复制', () => resUseUp(rc));
+    return;
+  });
+
+  def(['res-download'], async (__ctx) => {
+    const { id } = __ctx;
+    resDownload(resourceById(id)); return;
+  });
+
+  def(['res-kind'], async (__ctx) => {
+    const { el } = __ctx;
+
+    state.resKind = el.dataset.value || 'all';
+    /* 换了类型后，原分组若在该类型下没有资源（含未分组），退回全部分组，别停在空结果上 */
+    if (state.resGroup !== 'all') {
+      const groups = resGroupList(state.resKind);
+      const noneN = (DATA.resources || []).some(r =>
+        (state.resKind === 'all' || r.kind === state.resKind) && !String(r.group || '').trim());
+      const ok = state.resGroup === '__none' ? noneN : groups.indexOf(state.resGroup) >= 0;
+      if (!ok) state.resGroup = 'all';
+    }
+    render(); return;
+  });
+
+  def(['res-group'], async (__ctx) => {
+    const { el } = __ctx;
+    state.resGroup = el.dataset.value || 'all'; render(); return;
+  });
+
+  def(['res-form-kind'], async (__ctx) => {
+    const { el } = __ctx;
+    resFormSyncKind(el.closest('form'), el.dataset.kind); return;
+  });
+
+  def(['todo-side-done'], async (__ctx) => {
+    const { id } = __ctx;
+
+    const tl = DATA.logs.find(x => x.id === id);
+    if (!tl) return;
+    const sideTop = (document.querySelector('.ts-body') || {}).scrollTop || 0;   // 勾完别把列表弹回顶部
+    moveLogStatus(tl, 'resolved');        // 走统一状态入口，跟进流水里会留下这条完成记录
+    save(); render();
+    const box = document.querySelector('.ts-body');
+    if (box) box.scrollTop = sideTop;
+    toast('已完成：' + tl.title);
+    return;
+  });
+
+  def(['convert-kind'], async (__ctx) => {
+    const { el, id } = __ctx;
+    convertLogKind(id, el.dataset.kind); return;
+  });
+
+  def(['plan-xlsx-pick'], async (__ctx) => {
+    document.getElementById('planXlsxFile').click(); return;
+  });
+
+  def(['copy-week-plan'], async (__ctx) => {
+
+    const txt = weekPlanCopyText();
+    if (!txt.replace(/[\t\s]/g, '')) { toast('本周（周一到周五）还没有工作安排可复制', 'warn'); return; }
+    copyText(txt, '已复制本周安排：周一到周五 20 格。若粘出来挤在一个格子里，说明目标行是合并单元格，请用「逐条复制」');
+    return;
+  });
+
+  def(['copy-week-plan-lines'], async (__ctx) => {
+
+    const txt = weekPlanCopyTextLines();
+    if (!txt) { toast('本周（周一到周五）还没有工作安排可复制', 'warn'); return; }
+    copyText(txt, '已复制：每条安排一行，适合粘贴到合并单元格的内部表');
+    return;
+  });
+
+  def(['plimp-confirm'], async (__ctx) => {
+    confirmPlanImport(); return;
+  });
+
+  def(['plan-date-workday'], async (__ctx) => {
+
+    /* 跳到下个工作日：跳过周末、法定假期与调休补班，用户仍然可以手动改 */
+    const inp = document.querySelector('#formPlan input[name="date"]');
+    if (!inp) return;
+    inp.value = nextWorkdayKey(inp.value || todayKey());
+    refreshPlanDateHint();
+    return;
+  });
+
+  def(['new-plan'], async (__ctx) => {
+    const { el } = __ctx;
+
+    const kind = el.dataset.kind || '';
+    /* 请假不硬塞今天：交给 openPlanModal 落到下一个工作日（周末 / 假期默认跳过去） */
+    const date = el.dataset.date || (kind === 'leave' ? '' : todayKey());
+    // 从当天安排弹窗里新增安排时，记住收尾日期
+    const dailyOpen = !document.getElementById('modalLayer').hidden && document.querySelector('#formLog');
+    openPlanModal(null, date, el.dataset.project, el.dataset.period, kind);
+    const f = document.getElementById('formPlan');
+    if (f && dailyOpen) { f.dataset.daily = '1'; f.dataset.originDate = date || todayKey(); }
+    return;
+  });
+
+  def(['edit-plan'], async (__ctx) => {
+    const { id } = __ctx;
+
+    const p = DATA.plans.find(x => x.id === id);
+    const dailyOpen = !document.getElementById('modalLayer').hidden && document.querySelector('#formLog');
+    openPlanModal(id);
+    const f = document.getElementById('formPlan');
+    if (f) { f.dataset.editId = id; if (dailyOpen && p) { f.dataset.daily = '1'; f.dataset.originDate = p.date; } }
+    return;
+  });
+
+  def(['delete-plan'], async (__ctx) => {
+    const { id } = __ctx;
+    if (await askConfirm('确定删除这条工作安排吗？')) {
+      const pf = document.getElementById('formPlan');
+      const backDate = pf && pf.dataset.daily === '1' ? pf.dataset.originDate : null;
+      DATA.plans = DATA.plans.filter(x => x.id !== id);
+      // 问题侧同步摘掉这条安排，避免留下悬空关联
+      DATA.logs.forEach(l => {
+        if ((l.planIds || []).indexOf(id) >= 0) {
+          l.planIds = l.planIds.filter(x => x !== id);
+          l.planId = l.planIds[0] || null;
+        }
+      });
+      closeModal(); commit('安排已删除');
+      if (backDate) openDailyModal(backDate);
+    }
+    return;
+  });
+
+  def(['pick-color'], async (__ctx) => {
+    const { el } = __ctx;
+
+    const input = document.getElementById('projectColor');
+    if (input) input.value = el.dataset.color;
+    document.querySelectorAll('.color-pick').forEach(b => b.classList.toggle('active', b === el));
+    return;
+  });
+
+  def(['daily'], async (__ctx) => {
+    const { el } = __ctx;
+    openDailyModal(el.dataset.date); return;
+  });
+
+  /* 只读详情 → 明确进入编辑态（已交代过的安排默认只陈述，不摊开表单） */
+  def(['plan-ro-edit-plan'], async (__ctx) => {
+    const { id } = __ctx;
+    openPlanModal(id, null, null, null, null, { forceEdit: true }); return;
+  });
+
+  def(['plan-ro-edit-feedback'], async (__ctx) => {
+    const { id } = __ctx;
+    openPlanFeedbackModal(id, { backDate: pfBackDate, forceEdit: true }); return;
+  });
+
+  /* ---- 工作反馈：挂在单条安排上 ---- */
+  def(['plan-feedback'], async (__ctx) => {
+    const { id } = __ctx;
+    openPlanFeedbackModal(id, { backDate: currentDailyDate() }); return;
+  });
+
+  /* 遗留问题 ↔ 这条安排：挂上 / 摘掉。挂上后反馈窗、复核、问题详情三处口径一致 */
+  def(['leftover-link'], async (__ctx) => {
+    const { el, id } = __ctx;
+
+    const l = DATA.logs.find(x => x.id === id);
+    const pid = el.dataset.plan || '';
+    const tp = DATA.plans.find(x => x.id === pid);
+    if (!l || !tp) return;
+    const on = (l.planIds || []).indexOf(pid) >= 0;
+    const pfBox = document.querySelector('#modalLayer .pf-body[data-pf]');
+    if (pfBox) pfCollect(tp);        // 弹窗里还没保存的反馈草稿先收住，重开不丢字
+    applyPlanIssueLinks(l.id, on ? (l.planIds || []).filter(x => x !== pid) : (l.planIds || []).concat(pid));
+    save();
+    if (pfBox) pfReopen(pid);
+    else renderKeepWeekScroll();
+    toast(on ? '已从这条安排摘掉「' + tlClip(l.title, 14) + '」' : '已挂到这条安排，工作反馈里能直接看到');
+    return;
+  });
+})();
