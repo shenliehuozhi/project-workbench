@@ -72,16 +72,23 @@ function cleanup() {
     await send('Page.enable'); await send('Runtime.enable');
     await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 960, deviceScaleFactor: 1, mobile: false });
     await send('Page.navigate', { url: 'http://127.0.0.1:' + PORT + '/' });
-    await sleep(1400);
     const ev = async expr => {
       const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
       if (r.exceptionDetails) throw new Error(r.exceptionDetails.text + ' ' + (r.exceptionDetails.exception || {}).description);
       return r.result.value;
     };
+
+    /* 等这一轮 DOM 更新落地：连续两帧 + 一个宏任务。同步 render / 开弹窗 / 切菜单都在
+       一帧内画完，比固定 sleep 快；万一 rAF 不触发（后台标签页）还有兜底超时兜住。 */
+    const settle = (fallback = 1000) => ev(`new Promise(r => {
+      const done = () => setTimeout(r, 0);
+      requestAnimationFrame(() => requestAnimationFrame(done));
+      setTimeout(done, ${fallback});
+    })`);
     await waitFor(async () => await ev(`typeof DATA !== 'undefined' && DATA.projects && DATA.projects.length`), '数据就绪');
 
     /* 数据比事件绑定早：不等 boot 完，表单提交 / 按钮点击会走原生行为 */
-    await waitFor(async () => await ev(`!!(document.body.dataset.boot && document.body.dataset.db)`), '页面 boot 完成');
+    await waitFor(async () => await ev(`!!(document.body.dataset.boot && document.body.dataset.db)`), '页面 boot 完成', 60000);
     /* 默认筛选：外协支持单一进来就显示全部状态，已关闭的也要列出来 */
     const defaultFilter = await ev(`({ status: state.opsStatus, tab: state.opsTab })`);
     check(defaultFilter.status === 'all', '支持单状态筛选默认是全部状态：' + JSON.stringify(defaultFilter));
@@ -92,7 +99,7 @@ function cleanup() {
       state.view='ops'; state.opsTab='tickets'; state.opsProject='all'; state.opsType='all'; state.opsKeyword='';
       render(); return true;
     })()`);
-    await sleep(200);
+    await settle();
     const defaultList = await ev(`(() => ({
       select: (document.querySelector('[data-ops-filter="opsStatus"]') || {}).value || '',
       ids: Array.prototype.map.call(document.querySelectorAll('.ops-row'), tr => tr.dataset.id)
@@ -117,7 +124,7 @@ function cleanup() {
       state.opsStatus='all'; state.opsProject='all'; state.opsKeyword='';
       render();
     })()`);
-    await sleep(250);
+    await settle();
 
     const rowStatus = () => ev(`(() => {
       const out = {};
@@ -161,7 +168,7 @@ function cleanup() {
       f.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
       return true;
     })()`);
-    await sleep(400);
+    await settle();
     const afterClose = await rowStatus();
     check(afterClose.tk1 === '已关闭', '关闭后底层列表状态列立刻变成「已关闭」（不再停在处理中）：' + afterClose.tk1);
     check(afterClose.tk2 === '已报单', '同页另一张未关闭的单不受影响：' + afterClose.tk2);
@@ -178,19 +185,19 @@ function cleanup() {
 
     /* --- 关掉弹窗后列表仍是已关闭（用户看到的那一屏） --- */
     await ev(`(() => { closeModal(); return true; })()`);
-    await sleep(200);
+    await settle();
     check((await rowStatus()).tk1 === '已关闭', '关掉详情弹窗后列表仍显示已关闭');
 
     /* --- 未关闭筛选下该单从列表消失 --- */
     await ev(`(() => { state.opsStatus='unclosed'; render(); return true; })()`);
-    await sleep(200);
+    await settle();
     const unclosedRows = await ev(`Array.prototype.map.call(document.querySelectorAll('.ops-row'), tr => tr.dataset.id)`);
     check(unclosedRows.length === 1 && unclosedRows[0] === 'tk2',
       '「未关闭」筛选下已关闭的单从列表消失：' + JSON.stringify(unclosedRows));
 
     /* --- 重新打开：列表同样当场回到处理中 --- */
     await ev(`(() => { state.opsStatus='all'; render(); reopenTicket('tk1'); return true; })()`);
-    await sleep(400);
+    await settle();
     const afterReopen = await rowStatus();
     check(afterReopen.tk1 === '处理中', '重新打开后列表立刻回到「处理中」：' + afterReopen.tk1);
 
@@ -203,7 +210,7 @@ function cleanup() {
       f.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
       return true;
     })()`);
-    await sleep(400);
+    await settle();
     check((await rowStatus()).tk1 === '待厂商回复', '跟进时改状态，列表同步为「待厂商回复」');
 
     /* --- 老数据自愈：有 closedAt 却还是处理中 --- */
@@ -221,7 +228,7 @@ function cleanup() {
       b.dataset.action='goto'; b.dataset.view='ops'; b.dataset.opsTab='tickets'; b.dataset.opsProject='p1';
       document.body.appendChild(b); b.click(); b.remove(); return true;
     })()`);
-    await sleep(200);
+    await settle();
     const gotoState = await ev(`({ status: state.opsStatus, project: state.opsProject })`);
     check(gotoState.status === 'all' && gotoState.project === 'p1',
       '从项目支持单入口进入时，状态筛选也重置为全部：' + JSON.stringify(gotoState));

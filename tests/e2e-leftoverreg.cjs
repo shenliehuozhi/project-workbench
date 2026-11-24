@@ -63,11 +63,33 @@ function cleanup() {
       if (r.result && r.result.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails).slice(0, 600));
       return r.result && r.result.result && r.result.result.value;
     };
+
+    /* 等这一轮 DOM 更新落地：连续两帧 + 一个宏任务。同步 render / 开弹窗 / 切菜单都在
+       一帧内画完，比固定 sleep 快；万一 rAF 不触发（后台标签页）还有兜底超时兜住。 */
+    const settle = (fallback = 1000) => ev(`new Promise(r => {
+      const done = () => setTimeout(r, 0);
+      requestAnimationFrame(() => requestAnimationFrame(done));
+      setTimeout(done, ${fallback});
+    })`);
     await send('Page.enable'); await send('Runtime.enable');
-    await waitFor(async () => {
-      try { return await ev(`document.readyState === 'complete' && !!(document.body && document.body.dataset.boot && document.body.dataset.db)`); }
-      catch (e) { return false; }
-    }, '页面 boot 完成');
+    /* boot 卡住时要能说清卡在哪：先把页面状态打出来，再报超时（脚本没加载完 /
+       数据库没连上都长一个样，只有这一步能把它们分开） */
+    try {
+      await waitFor(async () => {
+        try { return await ev(`document.readyState === 'complete' && !!(document.body && document.body.dataset.boot && document.body.dataset.db)`); }
+        catch (e) { return false; }
+      }, '页面 boot 完成', 60000);
+    } catch (error) {
+      const snap = await ev(`(() => ({
+        readyState: document.readyState,
+        boot: (document.body && document.body.dataset.boot) || '(空)',
+        dbMode: (document.body && document.body.dataset.db) || '(空)',
+        storageHint: (document.getElementById('storageHint') || {}).textContent || '(无)',
+        scriptTags: document.scripts.length,
+        lastLoaded: performance.getEntriesByType('resource').map(r => r.name.split('/').pop()).slice(-4)
+      }))()`).catch(() => ({ snapshotError: true }));
+      throw new Error(error.message + '。页面状态：' + JSON.stringify(snap));
+    }
 
     /* ---------------- 造数据 ---------------- */
     const setup = await ev(`(() => {
@@ -92,7 +114,7 @@ function cleanup() {
     check(setup.logs === 1 && setup.plans === 1, '测试数据就绪：1 条安排关联待办 / 1 条安排');
 
     await ev(`openPlanFeedbackModal('lr_plan', { forceEdit: true }); true`);
-    await sleep(300);
+    await settle();
     const before = await ev(`(() => ({
       top: (document.querySelector('#pfLinkedTop') || {}).textContent || '',
       body: (document.querySelector('#modal') || {}).textContent || ''
@@ -106,7 +128,7 @@ function cleanup() {
       document.querySelector('[data-action="pf-left-add"]').click();
       return true;
     })()`);
-    await sleep(450);
+    await settle();
 
     const reg = await ev(`(() => {
       const l = (DATA.logs || []).find(x => x.title === '遗留登记的新待办');
@@ -150,7 +172,7 @@ function cleanup() {
       document.querySelector('[data-action="pf-left-add"]').click();
       return true;
     })()`);
-    await sleep(400);
+    await settle();
     const dup = await ev(`(() => {
       const all = (DATA.logs || []).filter(x => x.title === '遗留登记的新待办');
       return { n: all.length, planIds: all[0] ? (all[0].planIds || []) : null };
@@ -165,7 +187,7 @@ function cleanup() {
       document.querySelector('[data-action="pf-left-add"]').click();
       return true;
     })()`);
-    await sleep(450);
+    await settle();
     const issue = await ev(`(() => {
       const l = (DATA.logs || []).find(x => x.title === '遗留登记的新问题');
       const list = document.querySelector('.pf-left-list[data-pf-list]');
@@ -192,7 +214,7 @@ function cleanup() {
       btn.click();
       return { btn: true };
     })()`);
-    await sleep(450);
+    await settle();
     const linked = await ev(`(() => {
       const l = (DATA.logs || []).find(x => x.title === '遗留登记的新待办');
       const top = document.querySelector('#pfLinkedTop');

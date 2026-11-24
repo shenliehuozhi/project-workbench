@@ -79,11 +79,33 @@ const CERT = [
       if (r.result && r.result.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails).slice(0, 800));
       return r.result && r.result.result && r.result.result.value;
     };
+
+    /* 等这一轮 DOM 更新落地：连续两帧 + 一个宏任务。同步 render / 开弹窗 / 切菜单都在
+       一帧内画完，比固定 sleep 快；万一 rAF 不触发（后台标签页）还有兜底超时兜住。 */
+    const settle = (fallback = 1000) => ev(`new Promise(r => {
+      const done = () => setTimeout(r, 0);
+      requestAnimationFrame(() => requestAnimationFrame(done));
+      setTimeout(done, ${fallback});
+    })`);
     await send('Page.enable'); await send('Runtime.enable');
-    await waitFor(async () => {
-      try { return await ev(`document.readyState === 'complete' && !!(document.body && document.body.dataset.boot && document.body.dataset.db)`); }
-      catch (e) { return false; }
-    }, '页面 boot 完成');
+    /* boot 卡住时要能说清卡在哪：先把页面状态打出来，再报超时（脚本没加载完 /
+       数据库没连上都长一个样，只有这一步能把它们分开） */
+    try {
+      await waitFor(async () => {
+        try { return await ev(`document.readyState === 'complete' && !!(document.body && document.body.dataset.boot && document.body.dataset.db)`); }
+        catch (e) { return false; }
+      }, '页面 boot 完成', 60000);
+    } catch (error) {
+      const snap = await ev(`(() => ({
+        readyState: document.readyState,
+        boot: (document.body && document.body.dataset.boot) || '(空)',
+        dbMode: (document.body && document.body.dataset.db) || '(空)',
+        storageHint: (document.getElementById('storageHint') || {}).textContent || '(无)',
+        scriptTags: document.scripts.length,
+        lastLoaded: performance.getEntriesByType('resource').map(r => r.name.split('/').pop()).slice(-4)
+      }))()`).catch(() => ({ snapshotError: true }));
+      throw new Error(error.message + '。页面状态：' + JSON.stringify(snap));
+    }
 
     /* ---------- 1. 客户名称非必填 ---------- */
     const noCust = await ev(`(() => {
@@ -117,7 +139,11 @@ const CERT = [
       r2.querySelector('[data-addr-extra]').value = '广东省深圳市南山区科技园北区9号';
       r2.querySelector('[data-addr-note]').value = '备件仓';
       f.requestSubmit();
-      await new Promise(r => setTimeout(r, 400));
+      /* 保存是异步的：等三处地址真的进了 DATA 再读，别赌 400ms */
+      for (let i = 0; i < 120; i++) {
+        if ((DATA.projects[0] && (DATA.projects[0].client.addresses || []).length) === 3) break;
+        await new Promise(r => setTimeout(r, 50));
+      }
       const p = DATA.projects[0] || {};
       return { n: DATA.projects.length, cnt: (p.client.addresses || []).length,
         primary: p.client.address, list: (p.client.addresses || []).map(x => x.text + '|' + x.note) };
@@ -143,7 +169,11 @@ const CERT = [
       const rows = f.querySelectorAll('[data-addr-row]');
       rows[2].querySelector('[data-action="addr-remove"]').click();
       f.requestSubmit();
-      await new Promise(r => setTimeout(r, 400));
+      /* 同上：等删除真的落进 DATA */
+      for (let i = 0; i < 120; i++) {
+        if ((DATA.projects[0].client.addresses || []).length === 2) break;
+        await new Promise(r => setTimeout(r, 50));
+      }
       return { cnt: (DATA.projects[0].client.addresses || []).length };
     })()`);
     check(removed.cnt === 2, '可删除附加地址并重存');
@@ -159,7 +189,12 @@ const CERT = [
       dt.items.add(new File([${JSON.stringify(CERT)}], 'pa.xml', { type: 'text/xml' }));
       input.files = dt.files;
       input.dispatchEvent(new Event('change', { bubbles: true }));
-      await new Promise(r => setTimeout(r, 700));
+      /* 证书解析是异步读文件：等提示框真的填出内容再断言，别赌 700ms */
+      for (let i = 0; i < 160; i++) {
+        const b = document.getElementById('custNameHint');
+        if (b && b.textContent.trim()) break;
+        await new Promise(r => setTimeout(r, 50));
+      }
       const box = document.getElementById('custNameHint');
       return { text: box ? box.textContent.replace(/\\s+/g, ' ').trim() : '',
         warn: box ? !!box.querySelector('.svc-hint-warn') : false,
@@ -171,7 +206,12 @@ const CERT = [
 
     const backfilled = await ev(`(async () => {
       document.querySelector('#custNameHint [data-action="cust-update-project"]').click();
-      await new Promise(r => setTimeout(r, 400));
+      /* 回填 + 重绘是异步的：等绿色「一致」提示出来再读 */
+      for (let i = 0; i < 120; i++) {
+        const b = document.getElementById('custNameHint');
+        if (b && b.querySelector('.svc-hint-ok')) break;
+        await new Promise(r => setTimeout(r, 50));
+      }
       const p = DATA.projects[0];
       const box = document.getElementById('custNameHint');
       return { company: p.client.company, ok: box ? !!box.querySelector('.svc-hint-ok') : false,
@@ -198,7 +238,7 @@ const CERT = [
     await waitFor(async () => {
       try { return await ev(`!!(document.body && document.body.dataset.boot && document.body.dataset.db && DATA.projects.length)`); }
       catch (e) { return false; }
-    }, '刷新后 boot 完成');
+    }, '刷新后 boot 完成', 60000);
     const afterReload = await ev(`(() => {
       const p = DATA.projects[0] || {};
       return { cnt: (p.client.addresses || []).length,

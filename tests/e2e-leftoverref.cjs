@@ -63,11 +63,33 @@ function cleanup() {
       if (r.result && r.result.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails).slice(0, 600));
       return r.result && r.result.result && r.result.result.value;
     };
+
+    /* 等这一轮 DOM 更新落地：连续两帧 + 一个宏任务。同步 render / 开弹窗 / 切菜单都在
+       一帧内画完，比固定 sleep 快；万一 rAF 不触发（后台标签页）还有兜底超时兜住。 */
+    const settle = (fallback = 1000) => ev(`new Promise(r => {
+      const done = () => setTimeout(r, 0);
+      requestAnimationFrame(() => requestAnimationFrame(done));
+      setTimeout(done, ${fallback});
+    })`);
     await send('Page.enable'); await send('Runtime.enable');
-    await waitFor(async () => {
-      try { return await ev(`document.readyState === 'complete' && !!(document.body && document.body.dataset.boot && document.body.dataset.db)`); }
-      catch (e) { return false; }
-    }, '页面 boot 完成');
+    /* boot 卡住时要能说清卡在哪：先把页面状态打出来，再报超时（脚本没加载完 /
+       数据库没连上都长一个样，只有这一步能把它们分开） */
+    try {
+      await waitFor(async () => {
+        try { return await ev(`document.readyState === 'complete' && !!(document.body && document.body.dataset.boot && document.body.dataset.db)`); }
+        catch (e) { return false; }
+      }, '页面 boot 完成', 60000);
+    } catch (error) {
+      const snap = await ev(`(() => ({
+        readyState: document.readyState,
+        boot: (document.body && document.body.dataset.boot) || '(空)',
+        dbMode: (document.body && document.body.dataset.db) || '(空)',
+        storageHint: (document.getElementById('storageHint') || {}).textContent || '(无)',
+        scriptTags: document.scripts.length,
+        lastLoaded: performance.getEntriesByType('resource').map(r => r.name.split('/').pop()).slice(-4)
+      }))()`).catch(() => ({ snapshotError: true }));
+      throw new Error(error.message + '。页面状态：' + JSON.stringify(snap));
+    }
 
     /* ---------------- 造数据：一条已交代的安排，从遗留问题登记一条待办 ---------------- */
     const setup = await ev(`(() => {
@@ -84,13 +106,13 @@ function cleanup() {
     check(!!setup.proj, '测试数据就绪：有可用项目');
 
     await ev(`openPlanFeedbackModal('lrref_done', { forceEdit: true }); true`);
-    await sleep(250);
+    await settle();
     await ev(`(() => {
       document.getElementById('pfLeftNew').value = '编写实施方案';
       document.querySelector('[data-action="pf-left-add"]').click();
       return true;
     })()`);
-    await sleep(350);
+    await settle();
 
     const stored = await ev(`(() => {
       const l = (DATA.logs || []).find(x => x.title === '编写实施方案');
@@ -105,7 +127,7 @@ function cleanup() {
       state.view = 'issues'; state.issueTab = 'todo'; state.todoFilter = 'all';
       state.todoView = 'list'; state.itemProject = 'all'; render(); return true;
     })()`);
-    await sleep(200);
+    await settle();
     const rowLink = await ev(`(() => {
       const row = Array.prototype.find.call(document.querySelectorAll('.issue-table tbody tr'),
         tr => /编写实施方案/.test(tr.textContent || ''));
@@ -116,7 +138,7 @@ function cleanup() {
     check(/月\d+日/.test(rowLink.text) && /上午/.test(rowLink.text) && /方案沟通/.test(rowLink.text),
       '待办列表说明带上了安排日期 / 时段 / 标题：' + rowLink.text);
     await ev(`document.querySelector('.issue-table .leftover-plan-link').click(); true`);
-    await sleep(200);
+    await settle();
     const fromList = await ev(`(() => {
       const m = document.querySelector('#modal');
       return { ro: !!m && !!m.querySelector('.plan-ro'), title: m ? (m.querySelector('.modal-head') || {}).textContent || '' : '' };
@@ -141,7 +163,7 @@ function cleanup() {
 
     /* ---------------- 点击入口：默认只读，已完成沿用只读文案 ---------------- */
     await ev(`document.querySelector('#modal .leftover-plan-link').click(); true`);
-    await sleep(250);
+    await settle();
     const ro = await ev(`(() => {
       const m = document.querySelector('#modal');
       const txt = m ? m.textContent : '';
@@ -175,13 +197,13 @@ function cleanup() {
       '只读详情④列出本条遗留登记的待办：' + roLeft.body);
     check(/条事项/.test(roLeft.head), '只读详情④标出事项数：' + roLeft.head);
     await ev(`document.querySelector('#modal .ro-linked-title').click(); true`);
-    await sleep(200);
+    await settle();
     const roStack = await ev(`(() => ({
       issue: !!document.querySelector('#modal #formLogUpdate'), frames: modalFrames.length
     }))()`);
     check(roStack.issue && roStack.frames > ro.frames, '从只读详情④点事项标题叠层打开跟进详情');
     await ev(`closeModal(); true`);
-    await sleep(150);
+    await settle();
     const roBack = await ev(`!!document.querySelector('#modal .plan-ro')`);
     check(roBack, '关掉跟进详情回到只读工作安排');
 
@@ -198,14 +220,14 @@ function cleanup() {
       openIssueModal(l.id);
       return true;
     })()`);
-    await sleep(200);
+    await settle();
     const openLink = await ev(`(() => {
       const b = document.querySelector('#modal .leftover-plan-link');
       return { text: b ? b.textContent : '', period: b ? /下午/.test(b.textContent) : false };
     })()`);
     check(/未完成的方案沟通/.test(openLink.text) && openLink.period, '改指到另一条安排时，文字跟着显示那条的时间 / 标题：' + openLink.text);
     await ev(`document.querySelector('#modal .leftover-plan-link').click(); true`);
-    await sleep(250);
+    await settle();
     const openRo = await ev(`(() => {
       const m = document.querySelector('#modal');
       return {
@@ -254,20 +276,20 @@ function cleanup() {
 
     /* ---------------- 工作反馈里点同一个入口：叠层打开，关掉回到反馈窗 ---------------- */
     await ev(`openPlanFeedbackModal('lrref_done', { forceEdit: true }); true`);
-    await sleep(250);
+    await settle();
     const fbBefore = await ev(`(() => {
       const b = document.querySelector('.pf-left-last .leftover-plan-link');
       return { has: !!b, frames: modalFrames.length };
     })()`);
     check(fbBefore.has, '工作反馈「事项说明」里的来源安排同样可点');
     await ev(`document.querySelector('.pf-left-last .leftover-plan-link').click(); true`);
-    await sleep(200);
+    await settle();
     const fbRo = await ev(`(() => ({
       ro: !!document.querySelector('#modal .plan-ro'), frames: modalFrames.length
     }))()`);
     check(fbRo.ro && fbRo.frames > fbBefore.frames, '从反馈窗点来源安排是叠层只读，不顶掉反馈窗');
     await ev(`closeModal(); true`);
-    await sleep(150);
+    await settle();
     const fbBack = await ev(`!!document.querySelector('#modal .pf-body[data-pf]')`);
     check(fbBack, '关掉只读详情后回到原工作反馈窗');
 

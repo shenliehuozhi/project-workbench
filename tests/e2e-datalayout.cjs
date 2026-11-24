@@ -69,15 +69,22 @@ function cleanup() {
     await send('Page.enable'); await send('Runtime.enable');
     await send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false });
     await send('Page.navigate', { url: 'http://127.0.0.1:' + PORT + '/' });
-    await sleep(1200);
     const ev = async expr => {
       const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
       if (r.exceptionDetails) throw new Error(r.exceptionDetails.text + ' ' + (r.exceptionDetails.exception || {}).description);
       return r.result.value;
     };
+
+    /* 等这一轮 DOM 更新落地：连续两帧 + 一个宏任务。同步 render / 开弹窗 / 切菜单都在
+       一帧内画完，比固定 sleep 快；万一 rAF 不触发（后台标签页）还有兜底超时兜住。 */
+    const settle = (fallback = 1000) => ev(`new Promise(r => {
+      const done = () => setTimeout(r, 0);
+      requestAnimationFrame(() => requestAnimationFrame(done));
+      setTimeout(done, ${fallback});
+    })`);
     await waitFor(async () => await ev(`typeof DATA !== 'undefined'`), '页面数据就绪');
     /* 数据比事件绑定早：不等 boot 完，表单提交 / 按钮点击会走原生行为 */
-    await waitFor(async () => await ev(`!!(document.body.dataset.boot && document.body.dataset.db)`), '页面 boot 完成');
+    await waitFor(async () => await ev(`!!(document.body.dataset.boot && document.body.dataset.db)`), '页面 boot 完成', 60000);
     await ev(`(async () => { state.view = 'data'; render(); await new Promise(r => setTimeout(r, 600)); })()`);
 
     /* 1. 分组标题 */
@@ -153,7 +160,7 @@ function cleanup() {
 
     /* 6. 窄屏回落单列且不溢出 */
     await send('Emulation.setDeviceMetricsOverride', { width: 760, height: 900, deviceScaleFactor: 1, mobile: false });
-    await sleep(400);
+    await settle();
     const narrow = await ev(`(() => {
       const g = document.querySelector('.data-grid').getBoundingClientRect();
       const cards = Array.from(document.querySelectorAll('.data-grid > .data-card'));

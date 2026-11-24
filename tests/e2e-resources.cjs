@@ -63,11 +63,33 @@ function cleanup() {
       if (r.result && r.result.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails).slice(0, 600));
       return r.result && r.result.result && r.result.result.value;
     };
+
+    /* 等这一轮 DOM 更新落地：连续两帧 + 一个宏任务。同步 render / 开弹窗 / 切菜单都在
+       一帧内画完，比固定 sleep 快；万一 rAF 不触发（后台标签页）还有兜底超时兜住。 */
+    const settle = (fallback = 1000) => ev(`new Promise(r => {
+      const done = () => setTimeout(r, 0);
+      requestAnimationFrame(() => requestAnimationFrame(done));
+      setTimeout(done, ${fallback});
+    })`);
     await send('Page.enable'); await send('Runtime.enable');
-    await waitFor(async () => {
-      try { return await ev(`document.readyState === 'complete' && !!(document.body && document.body.dataset.boot && document.body.dataset.db)`); }
-      catch (e) { return false; }
-    }, '页面 boot 完成');
+    /* boot 卡住时要能说清卡在哪：先把页面状态打出来，再报超时（脚本没加载完 /
+       数据库没连上都长一个样，只有这一步能把它们分开） */
+    try {
+      await waitFor(async () => {
+        try { return await ev(`document.readyState === 'complete' && !!(document.body && document.body.dataset.boot && document.body.dataset.db)`); }
+        catch (e) { return false; }
+      }, '页面 boot 完成', 60000);
+    } catch (error) {
+      const snap = await ev(`(() => ({
+        readyState: document.readyState,
+        boot: (document.body && document.body.dataset.boot) || '(空)',
+        dbMode: (document.body && document.body.dataset.db) || '(空)',
+        storageHint: (document.getElementById('storageHint') || {}).textContent || '(无)',
+        scriptTags: document.scripts.length,
+        lastLoaded: performance.getEntriesByType('resource').map(r => r.name.split('/').pop()).slice(-4)
+      }))()`).catch(() => ({ snapshotError: true }));
+      throw new Error(error.message + '。页面状态：' + JSON.stringify(snap));
+    }
 
     /* ---------------- 入口 ---------------- */
     const entry = await ev(`(() => {
@@ -101,7 +123,11 @@ function cleanup() {
       f.elements.group.value = '内网系统';
       f.elements.note.value = '运维登录入口';
       f.querySelector('button[type="submit"]').click();
-      await new Promise(r => setTimeout(r, 200));
+      /* 保存是异步的（写库 + 重绘）：等卡片真的画出来再读，别赌 200ms */
+      for (let i = 0; i < 120; i++) {
+        if (document.querySelector('.res-card')) break;
+        await new Promise(r => setTimeout(r, 50));
+      }
       const card = document.querySelector('.res-card');
       out.closed = document.getElementById('modalLayer').hidden;
       out.count = DATA.resources.length;
@@ -149,7 +175,10 @@ function cleanup() {
       f.elements.body.value = 'show interface brief\\nshow cpu\\ndisplay alarm';
       f.elements.group.value = '常用命令';
       f.querySelector('button[type="submit"]').click();
-      await new Promise(r => setTimeout(r, 200));
+      for (let i = 0; i < 120; i++) {
+        if (DATA.resources.some(r => r.title === '常用巡检命令')) break;
+        await new Promise(r => setTimeout(r, 50));
+      }
       const cards = Array.from(document.querySelectorAll('.res-card'));
       const card = cards.find(c => /常用巡检命令/.test(c.textContent));
       out.saved = !!card && DATA.resources.length === 2;
@@ -305,7 +334,10 @@ function cleanup() {
         url: f.elements.url.value, group: f.elements.group.value };
       f.elements.title.value = '堡垒机（新版）';
       f.querySelector('button[type="submit"]').click();
-      await new Promise(r => setTimeout(r, 200));
+      for (let i = 0; i < 120; i++) {
+        if (DATA.resources.some(r => r.title === '堡垒机（新版）')) break;
+        await new Promise(r => setTimeout(r, 50));
+      }
       out.saved = DATA.resources.some(r => r.title === '堡垒机（新版）');
       out.count = DATA.resources.length;
       return out;
@@ -321,7 +353,10 @@ function cleanup() {
       const layer = document.getElementById('confirmLayer');
       const out = { confirm: !layer.hidden, text: document.getElementById('confirmBody').textContent };
       document.getElementById('confirmOk').click();
-      await new Promise(r => setTimeout(r, 200));
+      for (let i = 0; i < 120; i++) {
+        if (DATA.resources.length === 2) break;
+        await new Promise(r => setTimeout(r, 50));
+      }
       out.count = DATA.resources.length;
       out.titles = DATA.resources.map(r => r.title);
       return out;
@@ -332,12 +367,13 @@ function cleanup() {
     /* ---------------- 刷新后还在：真落库了 ----------------
        踩过的坑：resources 没进 db.js 的 TABLES，页面里看着加上了，一刷新就空。
        这里必须真的 reload 一次，光看内存里的 DATA 是发现不了的 */
-    await ev(`new Promise(r => setTimeout(r, 1200))`);
+    /* 落盘是排队写的：等队列清空再刷新，否则刚存的改动会丢在队列里 */
+    await ev(`DB.flush()`);
     await send('Page.reload', { ignoreCache: true });
     await waitFor(async () => {
       try { return await ev(`document.readyState === 'complete' && !!(document.body && document.body.dataset.boot && document.body.dataset.db)`); }
       catch (e) { return false; }
-    }, '刷新后页面重新 boot');
+    }, '刷新后页面重新 boot', 60000);
     const persisted = await ev(`(() => {
       state.view = 'resources';
       render();

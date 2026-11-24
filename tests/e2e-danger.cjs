@@ -72,15 +72,22 @@ function cleanup() {
     await send('Page.enable'); await send('Runtime.enable');
     await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 960, deviceScaleFactor: 1, mobile: false });
     await send('Page.navigate', { url: 'http://127.0.0.1:' + PORT + '/' });
-    await sleep(1200);
     const ev = async expr => {
       const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
       if (r.exceptionDetails) throw new Error(r.exceptionDetails.text + ' ' + (r.exceptionDetails.exception || {}).description);
       return r.result.value;
     };
+
+    /* 等这一轮 DOM 更新落地：连续两帧 + 一个宏任务。同步 render / 开弹窗 / 切菜单都在
+       一帧内画完，比固定 sleep 快；万一 rAF 不触发（后台标签页）还有兜底超时兜住。 */
+    const settle = (fallback = 1000) => ev(`new Promise(r => {
+      const done = () => setTimeout(r, 0);
+      requestAnimationFrame(() => requestAnimationFrame(done));
+      setTimeout(done, ${fallback});
+    })`);
     await waitFor(async () => await ev(`typeof DATA !== 'undefined' && DATA.projects.length > 0`), '示例数据就绪');
     /* 数据比事件绑定早：不等 boot 完，表单提交 / 按钮点击会走原生行为 */
-    await waitFor(async () => await ev(`!!(document.body.dataset.boot && document.body.dataset.db)`), '页面 boot 完成');
+    await waitFor(async () => await ev(`!!(document.body.dataset.boot && document.body.dataset.db)`), '页面 boot 完成', 60000);
     await ev(`(async () => { state.view = 'data'; render(); await new Promise(r => setTimeout(r, 900)); })()`);
 
     /* 1. 没有备份：卡片上直接写清楚，且按钮点了也不动数据 */
@@ -100,7 +107,7 @@ function cleanup() {
     check(/完整备份/.test(blocked.body) && /附件/.test(blocked.body), '正文解释清楚缺什么、该先做什么');
     check(blocked.hasInput === false, '被拦下时不再要用户输入确认文字（根本不让继续）');
     await ev(`document.querySelector('[data-action="confirm-ok"]').click()`);
-    await sleep(300);
+    await settle();
     check(await ev(`DATA.projects.length`) === before, '被拦下后数据没有变化（' + before + ' 个项目仍在）');
     check(await ev(`document.getElementById('confirmLayer').hidden === true`), '弹窗可以正常关掉');
 
@@ -109,7 +116,7 @@ function cleanup() {
     fs.mkdirSync(fullDir, { recursive: true });
     fs.writeFileSync(path.join(fullDir, 'workbench-full-20261120.zip'), 'fake-backup');
     await ev(`backupFactsCache = null; loadDangerGuardNote()`);
-    await sleep(400);
+    await waitFor(async () => await ev(`/可用备份/.test(document.getElementById('dangerBackupNote').textContent)`), '备份状态重新载入');
     const note1 = await ev(`document.getElementById('dangerBackupNote').textContent.trim()`);
     check(/可用备份/.test(note1), '有完整备份后卡片改为显示可用备份：' + note1);
 
@@ -129,19 +136,19 @@ function cleanup() {
 
     /* 回车也不能绕过 */
     await ev(`(() => { const OK = document.getElementById('confirmOk'); OK.disabled = false; OK.click(); })()`);
-    await sleep(250);
+    await settle();
     check(await ev(`DATA.projects.length`) === before, '禁用按钮被脚本强行点亮后，校验仍然拦住（没清空）');
     check(await ev(`!document.getElementById('confirmLayer').hidden`), '校验没过时弹窗不关');
 
     /* 输错一次：仍旧不放行 */
     await ev(`(() => { const i = document.getElementById('confirmCheckInput'); i.value = '清空'; i.dispatchEvent(new Event('input', {bubbles:true})); })()`);
-    await sleep(150);
+    await settle();
     check(await ev(`document.getElementById('confirmOk').disabled === true`), '输入不完整时按钮仍禁用');
     check(await ev(`DATA.projects.length`) === before, '输错时数据仍未被清空');
 
     /* 输对：按钮可用，点下去才真正清空 */
     await ev(`(() => { const i = document.getElementById('confirmCheckInput'); i.value = '清空全部数据'; i.dispatchEvent(new Event('input', {bubbles:true})); })()`);
-    await sleep(150);
+    await settle();
     check(await ev(`document.getElementById('confirmOk').disabled === false`), '输入一致后按钮变为可用');
     await ev(`document.getElementById('confirmOk').click()`);
     await waitFor(async () => await ev(`DATA.projects.length === 0`), '数据清空生效', 8000);
@@ -149,7 +156,7 @@ function cleanup() {
 
     /* 4. 载入示例数据同样要过闸门 */
     await ev(`render()`);
-    await sleep(300);
+    await settle();
     await ev(`document.querySelector('[data-action="reseed"]').click()`);
     await waitFor(async () => await ev(`!document.getElementById('confirmLayer').hidden`), '载入示例确认弹窗');
     const seedGate = await ev(`({
@@ -160,7 +167,7 @@ function cleanup() {
     check(seedGate.hasInput === true && seedGate.disabled === true, '载入示例数据也要手打确认，且先禁用');
     check(/载入示例数据/.test(seedGate.label), '提示文字是「载入示例数据」');
     await ev(`(() => { const i = document.getElementById('confirmCheckInput'); i.value = '载入示例数据'; i.dispatchEvent(new Event('input', {bubbles:true})); })()`);
-    await sleep(120);
+    await settle();
     await ev(`document.getElementById('confirmOk').click()`);
     await waitFor(async () => await ev(`DATA.projects.length > 0`), '示例数据载入生效', 8000);
     check(true, '校验通过后示例数据正常载入');

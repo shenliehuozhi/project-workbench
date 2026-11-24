@@ -84,15 +84,37 @@ function cleanup() {
       if (r.result && r.result.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails).slice(0, 600));
       return r.result && r.result.result && r.result.result.value;
     };
+
+    /* 等这一轮 DOM 更新落地：连续两帧 + 一个宏任务。同步 render / 开弹窗 / 切菜单都在
+       一帧内画完，比固定 sleep 快；万一 rAF 不触发（后台标签页）还有兜底超时兜住。 */
+    const settle = (fallback = 1000) => ev(`new Promise(r => {
+      const done = () => setTimeout(r, 0);
+      requestAnimationFrame(() => requestAnimationFrame(done));
+      setTimeout(done, ${fallback});
+    })`);
     await send('Page.enable'); await send('Runtime.enable');
-    await waitFor(async () => {
-      try { return await ev(`document.readyState === 'complete' && !!(document.body && document.body.dataset.boot && document.body.dataset.db)`); }
-      catch (e) { return false; }
-    }, '页面 boot 完成');
+    /* boot 卡住时要能说清卡在哪：先把页面状态打出来，再报超时（脚本没加载完 /
+       数据库没连上都长一个样，只有这一步能把它们分开） */
+    try {
+      await waitFor(async () => {
+        try { return await ev(`document.readyState === 'complete' && !!(document.body && document.body.dataset.boot && document.body.dataset.db)`); }
+        catch (e) { return false; }
+      }, '页面 boot 完成', 60000);
+    } catch (error) {
+      const snap = await ev(`(() => ({
+        readyState: document.readyState,
+        boot: (document.body && document.body.dataset.boot) || '(空)',
+        dbMode: (document.body && document.body.dataset.db) || '(空)',
+        storageHint: (document.getElementById('storageHint') || {}).textContent || '(无)',
+        scriptTags: document.scripts.length,
+        lastLoaded: performance.getEntriesByType('resource').map(r => r.name.split('/').pop()).slice(-4)
+      }))()`).catch(() => ({ snapshotError: true }));
+      throw new Error(error.message + '。页面状态：' + JSON.stringify(snap));
+    }
 
     /* ---------------- 界面：从项目表单点浏览 → 进子目录 → 选定回填 ---------------- */
     await ev(`openProjectModal(null); true`);
-    await sleep(200);
+    await settle();
 
     /* 根目录的盘符是服务端返回的完整路径，点它必须能进下一层（不能被拼成 \C:\） */
     await ev(`document.querySelector('[data-action="docpath-browse"]').click(); true`);
@@ -119,12 +141,12 @@ function cleanup() {
     check(rootEntered.path === rootDrive && !/不是绝对路径/.test(rootEntered.err),
       '点盘符进入下一层，不再被当成相对路径拒绝：' + JSON.stringify(rootEntered));
     await ev(`document.getElementById('docBrowseCancel').click(); true`);
-    await sleep(150);
+    await settle();
     await ev(`closeModal(); true`);
-    await sleep(150);
+    await settle();
 
     await ev(`openProjectModal(null); true`);
-    await sleep(200);
+    await settle();
     const btn = await ev(`(() => {
       const input = document.querySelector('#formProject [name="docPath"]');
       const b = document.querySelector('[data-action="docpath-browse"]');
@@ -162,7 +184,7 @@ function cleanup() {
       '点目录进入后路径更新，「上一级 / 选定」可用：' + entered.path);
 
     await ev(`document.getElementById('docBrowsePick').click(); true`);
-    await sleep(200);
+    await settle();
     const filled = await ev(`(() => ({
       form: !!document.querySelector('#formProject'),
       value: (document.querySelector('#formProject [name="docPath"]') || {}).value || '',
@@ -173,11 +195,11 @@ function cleanup() {
 
     /* 取消路径：不该改动原值 */
     await ev(`document.querySelector('[data-action="docpath-browse"]').click(); true`);
-    await sleep(200);
+    await settle();
     await ev(`(() => {
       document.getElementById('docBrowseCancel').click(); return true;
     })()`);
-    await sleep(150);
+    await settle();
     const afterCancel = await ev(`(document.querySelector('#formProject [name="docPath"]') || {}).value || ''`);
     check(afterCancel === path.resolve(PICK_DIR), '取消浏览不改动原来的路径');
 

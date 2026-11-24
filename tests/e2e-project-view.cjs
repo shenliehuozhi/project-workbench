@@ -62,11 +62,33 @@ function cleanup() {
       if (r.result && r.result.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails).slice(0, 600));
       return r.result && r.result.result && r.result.result.value;
     };
+
+    /* 等这一轮 DOM 更新落地：连续两帧 + 一个宏任务。同步 render / 开弹窗 / 切菜单都在
+       一帧内画完，比固定 sleep 快；万一 rAF 不触发（后台标签页）还有兜底超时兜住。 */
+    const settle = (fallback = 1000) => ev(`new Promise(r => {
+      const done = () => setTimeout(r, 0);
+      requestAnimationFrame(() => requestAnimationFrame(done));
+      setTimeout(done, ${fallback});
+    })`);
     await send('Page.enable'); await send('Runtime.enable');
-    await waitFor(async () => {
-      try { return await ev(`document.readyState === 'complete' && !!(document.body && document.body.dataset.boot && document.body.dataset.db)`); }
-      catch (e) { return false; }
-    }, '页面 boot 完成');
+    /* boot 卡住时要能说清卡在哪：先把页面状态打出来，再报超时（脚本没加载完 /
+       数据库没连上都长一个样，只有这一步能把它们分开） */
+    try {
+      await waitFor(async () => {
+        try { return await ev(`document.readyState === 'complete' && !!(document.body && document.body.dataset.boot && document.body.dataset.db)`); }
+        catch (e) { return false; }
+      }, '页面 boot 完成', 60000);
+    } catch (error) {
+      const snap = await ev(`(() => ({
+        readyState: document.readyState,
+        boot: (document.body && document.body.dataset.boot) || '(空)',
+        dbMode: (document.body && document.body.dataset.db) || '(空)',
+        storageHint: (document.getElementById('storageHint') || {}).textContent || '(无)',
+        scriptTags: document.scripts.length,
+        lastLoaded: performance.getEntriesByType('resource').map(r => r.name.split('/').pop()).slice(-4)
+      }))()`).catch(() => ({ snapshotError: true }));
+      throw new Error(error.message + '。页面状态：' + JSON.stringify(snap));
+    }
 
     await ev(`(() => {
       const mk = (id, name, status) => ({
@@ -213,7 +235,7 @@ function cleanup() {
     /* 设备与账号合并成一张卡：账号挂在它所属的设备下面，不再左右两张卡各排一列。
      * 无头窗口默认只有 800px 宽，两栏会按断点收成一列，这里先把视口拉到桌面宽度再验并排。 */
     await send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 1000, deviceScaleFactor: 1, mobile: false });
-    await sleep(250);
+    await settle();
     /* 1440 以下先单列：两栏各只有 500 多像素时，账号行会被压成「AD…」「🔗1」半个值 */
     const stacked = await ev(`(() => {
       const pick = txt => Array.from(document.querySelectorAll('.card'))
@@ -227,7 +249,7 @@ function cleanup() {
     check(stacked && stacked.sameParent && stacked.oneCol,
       '窄屏（1440 以下）两张卡先单列铺满，账号行不被挤成半个值');
     await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
-    await sleep(250);
+    await settle();
     const assetCard = await ev(`(() => {
       const card = Array.from(document.querySelectorAll('.card'))
         .find(c => /设备与账号/.test(((c.querySelector('.mini-title') || {}).textContent) || ''));
@@ -344,7 +366,7 @@ function cleanup() {
     check(assetCard.sameRowParent && assetCard.sideBySide,
       '设备与账号和「问题 / 待办 / 备忘」并排在同一行（左右两栏），不再各占一整行');
     await send('Emulation.clearDeviceMetricsOverride');
-    await sleep(150);
+    await settle();
 
     /* 两张卡片右上角都要有快捷新增：进展表的「+ 记安排」「问题 / 待办 / 备忘」的「+ 记待办」，
      * 和下方资产卡的「+ 登记设备」一致。安排卡片已升级成全宽进展表，不在 detail-panels 内。 */

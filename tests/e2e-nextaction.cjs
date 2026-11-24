@@ -64,11 +64,33 @@ function cleanup() {
       if (r.result && r.result.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails).slice(0, 600));
       return r.result && r.result.result && r.result.result.value;
     };
+
+    /* 等这一轮 DOM 更新落地：连续两帧 + 一个宏任务。同步 render / 开弹窗 / 切菜单都在
+       一帧内画完，比固定 sleep 快；万一 rAF 不触发（后台标签页）还有兜底超时兜住。 */
+    const settle = (fallback = 1000) => ev(`new Promise(r => {
+      const done = () => setTimeout(r, 0);
+      requestAnimationFrame(() => requestAnimationFrame(done));
+      setTimeout(done, ${fallback});
+    })`);
     await send('Page.enable'); await send('Runtime.enable');
-    await waitFor(async () => {
-      try { return await ev(`document.readyState === 'complete' && !!(document.body && document.body.dataset.boot && document.body.dataset.db)`); }
-      catch (e) { return false; }
-    }, '页面 boot 完成');
+    /* boot 卡住时要能说清卡在哪：先把页面状态打出来，再报超时（脚本没加载完 /
+       数据库没连上都长一个样，只有这一步能把它们分开） */
+    try {
+      await waitFor(async () => {
+        try { return await ev(`document.readyState === 'complete' && !!(document.body && document.body.dataset.boot && document.body.dataset.db)`); }
+        catch (e) { return false; }
+      }, '页面 boot 完成', 60000);
+    } catch (error) {
+      const snap = await ev(`(() => ({
+        readyState: document.readyState,
+        boot: (document.body && document.body.dataset.boot) || '(空)',
+        dbMode: (document.body && document.body.dataset.db) || '(空)',
+        storageHint: (document.getElementById('storageHint') || {}).textContent || '(无)',
+        scriptTags: document.scripts.length,
+        lastLoaded: performance.getEntriesByType('resource').map(r => r.name.split('/').pop()).slice(-4)
+      }))()`).catch(() => ({ snapshotError: true }));
+      throw new Error(error.message + '。页面状态：' + JSON.stringify(snap));
+    }
 
     /* ---------------- 1. 旧数据兼容：normalize 补 nextAction ---------------- */
     const norm = await ev(`(() => {
@@ -98,7 +120,7 @@ function cleanup() {
 
     /* ---------------- 3. 卡片展示 nextAction ---------------- */
     await ev(`state.view = 'issues'; state.issueTab = 'todo'; state.todoFilter = 'open'; render(); true`);
-    await sleep(200);
+    await settle();
     const todoCell = await ev(`(() => {
       const btn = document.querySelector('.issue-table .issue-link[data-id="na_todo"]');
       return btn ? btn.closest('td').textContent : '';
@@ -106,7 +128,7 @@ function cleanup() {
     check(/联系王工要现网拓扑/.test(todoCell), '待办列表行显示下一步动作：' + todoCell.slice(0, 60));
 
     await ev(`state.view = 'ops'; state.opsTab = 'board'; state.issueProject = 'all'; render(); true`);
-    await sleep(200);
+    await settle();
     const kanban = await ev(`(() => {
       const c = document.querySelector('[data-issue-card="na_issue"]');
       return c ? c.textContent : '(no card)';
@@ -115,7 +137,7 @@ function cleanup() {
 
     /* ---------------- 4. 表单字段存在 ---------------- */
     await ev(`openLogModal('na_todo'); true`);
-    await sleep(200);
+    await settle();
     const editField = await ev(`(() => {
       const f = document.querySelector('#formLogEdit input[name="nextAction"]');
       return { exists: !!f, val: f && f.value };
@@ -124,7 +146,7 @@ function cleanup() {
     await ev(`closeModal(); true`);
 
     await ev(`openCaptureModal(); true`);
-    await sleep(200);
+    await settle();
     const captureField = await ev(`!!document.querySelector('#formCapture input[name="nextAction"]')`);
     check(captureField, '快记弹窗有下一步动作字段');
     await ev(`closeModal(); true`);

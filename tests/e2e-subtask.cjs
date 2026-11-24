@@ -63,11 +63,33 @@ function cleanup() {
       if (r.result && r.result.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails).slice(0, 600));
       return r.result && r.result.result && r.result.result.value;
     };
+
+    /* 等这一轮 DOM 更新落地：连续两帧 + 一个宏任务。同步 render / 开弹窗 / 切菜单都在
+       一帧内画完，比固定 sleep 快；万一 rAF 不触发（后台标签页）还有兜底超时兜住。 */
+    const settle = (fallback = 1000) => ev(`new Promise(r => {
+      const done = () => setTimeout(r, 0);
+      requestAnimationFrame(() => requestAnimationFrame(done));
+      setTimeout(done, ${fallback});
+    })`);
     await send('Page.enable'); await send('Runtime.enable');
-    await waitFor(async () => {
-      try { return await ev(`document.readyState === 'complete' && !!(document.body && document.body.dataset.boot && document.body.dataset.db)`); }
-      catch (e) { return false; }
-    }, '页面 boot 完成');
+    /* boot 卡住时要能说清卡在哪：先把页面状态打出来，再报超时（脚本没加载完 /
+       数据库没连上都长一个样，只有这一步能把它们分开） */
+    try {
+      await waitFor(async () => {
+        try { return await ev(`document.readyState === 'complete' && !!(document.body && document.body.dataset.boot && document.body.dataset.db)`); }
+        catch (e) { return false; }
+      }, '页面 boot 完成', 60000);
+    } catch (error) {
+      const snap = await ev(`(() => ({
+        readyState: document.readyState,
+        boot: (document.body && document.body.dataset.boot) || '(空)',
+        dbMode: (document.body && document.body.dataset.db) || '(空)',
+        storageHint: (document.getElementById('storageHint') || {}).textContent || '(无)',
+        scriptTags: document.scripts.length,
+        lastLoaded: performance.getEntriesByType('resource').map(r => r.name.split('/').pop()).slice(-4)
+      }))()`).catch(() => ({ snapshotError: true }));
+      throw new Error(error.message + '。页面状态：' + JSON.stringify(snap));
+    }
 
     /* 1. normalize：保留子任务、丢弃空标题、done 归一为布尔 */
     const norm = await ev(`(() => {
@@ -122,7 +144,7 @@ function cleanup() {
     check(!noDetail.hasBox && !noDetail.hasForm, '详情弹窗不再出现子任务清单与新增输入框：' + JSON.stringify(noDetail));
 
     await ev(`openLogModal('st_todo'); true`);
-    await sleep(200);
+    await settle();
     const detail = await ev(`(() => {
       const m = document.querySelector('.modal');
       const items = Array.from(document.querySelectorAll('.subtask-item'));
@@ -139,7 +161,7 @@ function cleanup() {
 
     /* 5. 打勾：1/2 → 2/2，列表徽章同步 */
     await ev(`document.querySelectorAll('.subtask-item [data-action="subtask-toggle"]')[1].click()`);
-    await sleep(300);
+    await settle();
     const toggled = await ev(`(() => {
       const l = DATA.logs[0];
       const m = document.querySelector('.modal');
@@ -155,7 +177,7 @@ function cleanup() {
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
       return true;
     })()`);
-    await sleep(400);
+    await settle();
     const added = await ev(`(() => {
       const l = DATA.logs[0];
       const items = Array.from(document.querySelectorAll('.subtask-item'));
@@ -172,7 +194,7 @@ function cleanup() {
       target.querySelector('[data-action="subtask-del"]').click();
       return true;
     })()`);
-    await sleep(300);
+    await settle();
     const removed = await ev(`(() => {
       const l = DATA.logs[0];
       return { n: subtasksOf(l).length, titles: subtasksOf(l).map(s => s.title) };
@@ -181,7 +203,7 @@ function cleanup() {
 
     /* 8. 关掉编辑弹窗后列表徽章仍是 2/2 */
     await ev(`closeModal()`);
-    await sleep(200);
+    await settle();
     const listAfter = await ev(`(() => {
       const b = document.querySelector('.st-badge');
       return { text: b ? b.textContent.trim() : '', allDone: !!(b && b.classList.contains('st-all-done')) };
@@ -212,7 +234,7 @@ function cleanup() {
       f.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
       return true;
     })()`);
-    await sleep(400);
+    await settle();
     const quickAdded = await ev(`(() => {
       const l = DATA.logs[0];
       const chip = document.querySelector('.st-badge');

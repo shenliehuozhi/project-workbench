@@ -75,20 +75,44 @@ function cleanup() {
       if (r.result && r.result.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails).slice(0, 600));
       return r.result && r.result.result && r.result.result.value;
     };
+
+    /* 等这一轮 DOM 更新落地：连续两帧 + 一个宏任务。同步 render / 开弹窗 / 切菜单都在
+       一帧内画完，比固定 sleep 快；万一 rAF 不触发（后台标签页）还有兜底超时兜住。 */
+    const settle = (fallback = 1000) => ev(`new Promise(r => {
+      const done = () => setTimeout(r, 0);
+      requestAnimationFrame(() => requestAnimationFrame(done));
+      setTimeout(done, ${fallback});
+    })`);
     await send('Page.enable'); await send('Runtime.enable');
-    await waitFor(async () => {
-      try { return await ev(`document.readyState === 'complete' && !!(document.body && document.body.dataset.boot && document.body.dataset.db)`); }
-      catch (e) { return false; }
-    }, '页面 boot 完成');
+    /* boot 卡住时要能说清卡在哪：先把页面状态打出来，再报超时（脚本没加载完 /
+       数据库没连上都长一个样，只有这一步能把它们分开） */
+    try {
+      await waitFor(async () => {
+        try { return await ev(`document.readyState === 'complete' && !!(document.body && document.body.dataset.boot && document.body.dataset.db)`); }
+        catch (e) { return false; }
+      }, '页面 boot 完成', 60000);
+    } catch (error) {
+      const snap = await ev(`(() => ({
+        readyState: document.readyState,
+        boot: (document.body && document.body.dataset.boot) || '(空)',
+        dbMode: (document.body && document.body.dataset.db) || '(空)',
+        storageHint: (document.getElementById('storageHint') || {}).textContent || '(无)',
+        scriptTags: document.scripts.length,
+        lastLoaded: performance.getEntriesByType('resource').map(r => r.name.split('/').pop()).slice(-4)
+      }))()`).catch(() => ({ snapshotError: true }));
+      throw new Error(error.message + '。页面状态：' + JSON.stringify(snap));
+    }
     check(await ev(`DB.mode()`) === 'server', '测试运行在服务端模式');
 
     /* 1. 数据管理页有配置卡 */
     const card = await ev(`(async () => {
       state.view = 'data'; render();
-      await new Promise(r => setTimeout(r, 250));
-      /* 配置卡是异步拉取各表状态后再渲染的，等标签出现（最多 3 秒） */
-      for (let i = 0; i < 30; i++) {
-        if (document.querySelector('[data-action="wecom-tab"]')) break;
+      /* 配置卡是异步拉取各表状态后才画全的：等两张标签、同步开关、表单都到位再断言。
+         只等第一个标签会撞上「卡画了一半」——标签有了，同步开关还没补上 */
+      for (let i = 0; i < 100; i++) {
+        if (document.querySelectorAll('[data-action="wecom-tab"]').length >= 2 &&
+            document.querySelector('[data-action="wecom-sync-toggle"]') &&
+            document.querySelector('.wecom-form')) break;
         await new Promise(r => setTimeout(r, 100));
       }
       const html = document.getElementById('content').innerHTML;

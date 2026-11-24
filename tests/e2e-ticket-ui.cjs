@@ -70,16 +70,23 @@ function cleanup() {
     await send('Page.enable'); await send('Runtime.enable');
     await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 960, deviceScaleFactor: 1, mobile: false });
     await send('Page.navigate', { url: 'http://127.0.0.1:' + PORT + '/' });
-    await sleep(1400);
     const ev = async expr => {
       const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
       if (r.exceptionDetails) throw new Error(r.exceptionDetails.text + ' ' + (r.exceptionDetails.exception || {}).description);
       return r.result.value;
     };
+
+    /* 等这一轮 DOM 更新落地：连续两帧 + 一个宏任务。同步 render / 开弹窗 / 切菜单都在
+       一帧内画完，比固定 sleep 快；万一 rAF 不触发（后台标签页）还有兜底超时兜住。 */
+    const settle = (fallback = 1000) => ev(`new Promise(r => {
+      const done = () => setTimeout(r, 0);
+      requestAnimationFrame(() => requestAnimationFrame(done));
+      setTimeout(done, ${fallback});
+    })`);
     await waitFor(async () => await ev(`typeof DATA !== 'undefined' && DATA.projects && DATA.projects.length`), '数据就绪');
 
     /* 数据比事件绑定早：不等 boot 完，表单提交 / 按钮点击会走原生行为 */
-    await waitFor(async () => await ev(`!!(document.body.dataset.boot && document.body.dataset.db)`), '页面 boot 完成');
+    await waitFor(async () => await ev(`!!(document.body.dataset.boot && document.body.dataset.db)`), '页面 boot 完成', 60000);
     /* 造一张未关闭、带群聊名称与工单号的支持单 */
     await ev(`(() => {
       DATA.projects = [{ id:'p1', name:'甲项目', code:'A-1', manager:'', status:'active',
@@ -93,7 +100,7 @@ function cleanup() {
       state.opsStatus='all'; state.opsProject='all'; state.opsKeyword='';
       render();
     })()`);
-    await sleep(250);
+    await settle();
 
     /* --- 列表：工单号高亮 + 群聊名称列 --- */
     const listInfo = await ev(`(() => {
@@ -131,7 +138,7 @@ function cleanup() {
       ta.dispatchEvent(new Event('input', { bubbles:true }));
       return true;
     })()`);
-    await sleep(1000);   // 等自动暂存落盘（800ms 防抖）
+    await waitFor(async () => await ev(`Object.keys(localStorage).filter(k => k.indexOf('wbModalDraft:formTicketUpdate') === 0).length > 0`), '跟进草稿落盘', 8000);
     const draftBefore = await ev(`Object.keys(localStorage).filter(k => k.indexOf('wbModalDraft:formTicketUpdate') === 0).length`);
     check(draftBefore > 0, '跟进内容输入后被暂存到本地');
     await ev(`(() => {
@@ -139,7 +146,7 @@ function cleanup() {
       f.dispatchEvent(new Event('submit', { bubbles:true, cancelable:true }));
       return true;
     })()`);
-    await sleep(300);
+    await settle();
     const afterFollow = await ev(`(() => ({
       text: (document.querySelector('#formTicketUpdate textarea[name="text"]') || {}).value || '',
       updates: (DATA.tickets.find(x => x.id==='tkU1').updates || []).length,
@@ -167,7 +174,7 @@ function cleanup() {
       f.dispatchEvent(new Event('submit', { bubbles:true, cancelable:true }));
       return true;
     })()`);
-    await sleep(300);
+    await settle();
     const closed = await ev(`(() => {
       const t = DATA.tickets.find(x => x.id==='tkU1');
       const m = document.getElementById('modal');

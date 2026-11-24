@@ -141,11 +141,15 @@ async function applicationServer() {
     cwd: ROOT, env: childEnv({ PORT: '0', WB_DATA_DIR: dataDir, WB_MDIMG_DIR: imageDir }),
     stdio: ['ignore', 'pipe', 'pipe', 'ipc']
   }), 'isolated-server');
+  /* 子进程要 require 整个服务端（本仓库在网络盘上，冷启动慢），失败时把 stderr 带出来，
+     否则「启动超时」根本看不出是慢还是 require 崩了 */
+  let childErr = '';
+  child.stderr.on('data', chunk => { childErr = (childErr + String(chunk)).slice(-4000); });
   const port = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('隔离服务启动超时')), 20000);
+    const timer = setTimeout(() => reject(new Error('隔离服务 60 秒内没有报出端口。子进程 stderr：\n' + (childErr || '(空)'))), 60000);
     child.once('message', msg => { clearTimeout(timer); resolve(msg.port); });
     child.once('error', error => { clearTimeout(timer); reject(error); });
-    child.once('exit', code => { clearTimeout(timer); reject(new Error('隔离服务退出：' + code)); });
+    child.once('exit', code => { clearTimeout(timer); reject(new Error('隔离服务退出：' + code + '\n' + (childErr || ''))); });
   });
   const origin = loopback(port);
   const health = await (await fetch(origin + '/api/health')).json();
@@ -253,11 +257,53 @@ async function startBrowser(label, origin, mode) {
   await ready(browser);
   return browser;
 }
+/* boot 卡住时唯一能拿到线索的地方就是页面自己的状态。以前这里只报「等待超时：
+   local-a app boot」，看不出是卡在连数据库、脚本没加载、还是 Fetch 拦截把资源挡了，
+   排查得手工开浏览器看。现在超时会把快照打出来、截图留档，并记进 diagnostics.json。 */
+async function bootSnapshot(browser) {
+  try {
+    return await browser.ev(`(() => {
+      const safe = fn => { try { return fn(); } catch (e) { return '抛错: ' + e.message; } };
+      const hint = document.getElementById('storageHint');
+      const db = typeof DB === 'undefined' ? null : DB;
+      const assets = performance.getEntriesByType('resource')
+        .filter(r => r.name.indexOf('.js') > 0 || r.name.indexOf('.wasm') > 0)
+        .map(r => r.name.split('/').pop() + ':' + Math.round(r.duration) + 'ms');
+      return {
+        readyState: document.readyState,
+        boot: (document.body && document.body.dataset.boot) || '(空)',
+        dbMode: (document.body && document.body.dataset.db) || '(空)',
+        storageHint: hint ? hint.textContent.trim().slice(0, 120) : '(没有 storageHint)',
+        dbDeclared: typeof DB,
+        dbStatus: db && db.status ? safe(() => JSON.stringify({ ready: db.status.ready, mode: db.status.mode,
+          boot: db.status.boot, error: db.status.error, writeLocked: db.status.writeLocked })) : '(无)',
+        dbModeFn: db && typeof db.mode === 'function' ? safe(() => db.mode()) : '(无)',
+        secure: window.isSecureContext,
+        hasIndexedDb: typeof indexedDB !== 'undefined',
+        loadedAssets: assets,
+        bodyText: ((document.body && document.body.textContent) || '').replace(/\\s+/g, ' ').trim().slice(0, 200)
+      };
+    })()`);
+  } catch (error) { return { snapshotError: error.message }; }
+}
+/* 页面要加载 40 多个脚本、且是经典 <script> 串行加载（本仓库在网络盘上，实测单个
+   xlsx.full.min.js 就要 47 秒，整体 boot 可能是分钟级）。这里给 3 分钟，超时也不猜：
+   直接把页面状态打出来，是慢还是挂了看快照就知道。 */
+async function waitBoot(browser, expr, label, timeout = 180000) {
+  try {
+    await waitFor(async () => { try { return await browser.ev(expr); } catch (_) { return false; } }, label, timeout);
+  } catch (error) {
+    const snapshot = await bootSnapshot(browser);
+    diagnostics.push({ source: label, snapshot, errors: browser.errors.slice(-8) });
+    try { await screenshot(browser, 'boot-timeout'); } catch (_) { /* 截图失败不影响报错 */ }
+    throw new Error(label + '：' + Math.round(timeout / 1000) + ' 秒内没完成 boot。页面状态：' + JSON.stringify(snapshot, null, 2) +
+      '\n页面错误：' + JSON.stringify(browser.errors.slice(-8), null, 2));
+  }
+}
 async function ready(browser) {
-  await waitFor(async () => {
-    try { return await browser.ev(`document.readyState === 'complete' && !!document.body.dataset.boot && !!document.body.dataset.db`); }
-    catch (_) { return false; }
-  }, browser.label + ' app boot');
+  await waitBoot(browser,
+    `document.readyState === 'complete' && !!document.body.dataset.boot && !!document.body.dataset.db`,
+    browser.label + ' app boot');
   const status = await browser.ev(`({ mode: DB.mode(), engine: DB.status.mode, missing:
     ['FullBackup','createFullBackup','importFullBackupFile','backupNow','backupWriteNow'].filter(n => globalThis.eval('typeof ' + n) === 'undefined') })`);
   assert.equal(status.mode, browser.mode, browser.label + ' 必须使用真实后端模式');
@@ -267,10 +313,9 @@ async function ready(browser) {
 }
 async function reload(browser) {
   await browser.cdp.send('Page.reload', { ignoreCache: true });
-  await waitFor(async () => {
-    try { return await browser.ev(`document.readyState === 'complete' && typeof window.__fb === 'undefined' && !!document.body.dataset.boot && !!document.body.dataset.db`); }
-    catch (_) { return false; }
-  }, browser.label + ' reload');
+  await waitBoot(browser,
+    `document.readyState === 'complete' && typeof window.__fb === 'undefined' && !!document.body.dataset.boot && !!document.body.dataset.db`,
+    browser.label + ' reload');
   await ready(browser);
 }
 async function screenshot(browser, suffix) {

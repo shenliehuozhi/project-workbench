@@ -56,12 +56,20 @@ function cleanup() {
       if (r.result && r.result.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails).slice(0, 600));
       return r.result && r.result.result && r.result.result.value;
     };
+
+    /* 等这一轮 DOM 更新落地：连续两帧 + 一个宏任务。同步 render / 开弹窗 / 切菜单都在
+       一帧内画完，比固定 sleep 快；万一 rAF 不触发（后台标签页）还有兜底超时兜住。 */
+    const settle = (fallback = 1000) => ev(`new Promise(r => {
+      const done = () => setTimeout(r, 0);
+      requestAnimationFrame(() => requestAnimationFrame(done));
+      setTimeout(done, ${fallback});
+    })`);
     await send('Page.enable'); await send('Runtime.enable');
     const booted = async () => {
       try { return await ev(`document.readyState==='complete' && !!(document.body && document.body.dataset.boot && document.body.dataset.db)`); }
       catch (e) { return false; }
     };
-    await waitFor(booted, '页面 boot 完成');
+    await waitFor(booted, '页面 boot 完成', 60000);
 
     /* 1. 默认主题：日光，浅色基调 */
     const def = await ev(`(() => {
@@ -135,8 +143,7 @@ function cleanup() {
 
     /* 5. 刷新后仍是午夜（记忆生效，且不闪回默认） */
     await send('Page.reload');
-    await sleep(600);
-    await waitFor(booted, '刷新后重新 boot');
+    await waitFor(booted, '刷新后重新 boot', 60000);
     const afterReload = await ev(`(() => {
       const el = document.documentElement;
       return { theme: el.dataset.theme, tone: el.dataset.tone, body: getComputedStyle(document.body).backgroundColor };

@@ -68,16 +68,23 @@ function cleanup() {
     await send('Page.enable'); await send('Runtime.enable');
     await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 960, deviceScaleFactor: 1, mobile: false });
     await send('Page.navigate', { url: 'http://127.0.0.1:' + PORT + '/' });
-    await sleep(1400);
     const ev = async expr => {
       const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
       if (r.exceptionDetails) throw new Error(r.exceptionDetails.text + ' ' + (r.exceptionDetails.exception || {}).description);
       return r.result.value;
     };
+
+    /* 等这一轮 DOM 更新落地：连续两帧 + 一个宏任务。同步 render / 开弹窗 / 切菜单都在
+       一帧内画完，比固定 sleep 快；万一 rAF 不触发（后台标签页）还有兜底超时兜住。 */
+    const settle = (fallback = 1000) => ev(`new Promise(r => {
+      const done = () => setTimeout(r, 0);
+      requestAnimationFrame(() => requestAnimationFrame(done));
+      setTimeout(done, ${fallback});
+    })`);
     await waitFor(async () => await ev(`typeof DATA !== 'undefined' && DATA.projects && DATA.projects.length`), '数据就绪');
 
     /* 数据比事件绑定早：不等 boot 完，表单提交 / 按钮点击会走原生行为 */
-    await waitFor(async () => await ev(`!!(document.body.dataset.boot && document.body.dataset.db)`), '页面 boot 完成');
+    await waitFor(async () => await ev(`!!(document.body.dataset.boot && document.body.dataset.db)`), '页面 boot 完成', 60000);
     await ev(`(() => {
       const cl = n => ({ company:n+'公司', contact:'', phone:'', email:'', address:'' });
       DATA.projects = [
@@ -92,7 +99,7 @@ function cleanup() {
       state.opsProject = 'all'; state.opsKeyword = '';
       render();
     })()`);
-    await sleep(300);
+    await settle();
 
     /* --- 表单初态 --- */
     await ev(`openTicketModal(null)`);
@@ -131,7 +138,7 @@ function cleanup() {
       i.value = '乙公司'; i.dispatchEvent(new Event('input', { bubbles: true }));
       return true;
     })()`);
-    await sleep(200);
+    await settle();
     const byCust = await ev(`(() => ({
       vals: Array.prototype.map.call(document.querySelectorAll('#uiSelectList .ui-select-opt'), o => o.dataset.val),
       head: (document.querySelector('#uiSelectList .ui-select-opt b') || {}).textContent || '',
@@ -148,14 +155,14 @@ function cleanup() {
       i.value = '甲项目'; i.dispatchEvent(new Event('input', { bubbles: true }));
       return true;
     })()`);
-    await sleep(150);
+    await settle();
     const byProj = await ev(`Array.prototype.map.call(document.querySelectorAll('#uiSelectList .ui-select-opt'), o => o.dataset.val)`);
     check(byProj.length === 1 && byProj[0] === 'a1', '按项目名「甲项目」搜设备只剩 a1：' + JSON.stringify(byProj));
     await ev(`uiCloseSelect(true)`);
 
     /* --- 添加多位对接人并保存 --- */
     await ev(`document.querySelector('#formTicket [data-action="ticket-contact-add"]').click()`);
-    await sleep(120);
+    await settle();
     await ev(`(() => {
       const f = document.getElementById('formTicket');
       f.querySelector('[name="title"]').value = '技术支持单 · 联调';
@@ -183,7 +190,7 @@ function cleanup() {
       document.getElementById('formTicket').requestSubmit(); return true;
     })()`);
     await waitFor(async () => await ev(`!document.getElementById('formTicket') || document.getElementById('modalLayer').hidden`), '保存后弹窗关闭');
-    await sleep(300);
+    await settle();
     const saved = await ev(`(() => {
       const t = (DATA.tickets || []).find(x => x.title === '技术支持单 · 联调') || {};
       return { type:t.type, vendor:t.vendor, chatName:t.chatName, contact:t.contact,

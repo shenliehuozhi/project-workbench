@@ -206,11 +206,19 @@ function cleanup() {
       if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails));
       return r.result && r.result.result && r.result.result.value;
     };
+
+    /* 等这一轮 DOM 更新落地：连续两帧 + 一个宏任务。同步 render / 开弹窗 / 切菜单都在
+       一帧内画完，比固定 sleep 快；万一 rAF 不触发（后台标签页）还有兜底超时兜住。 */
+    const settle = (fallback = 1000) => ev(`new Promise(r => {
+      const done = () => setTimeout(r, 0);
+      requestAnimationFrame(() => requestAnimationFrame(done));
+      setTimeout(done, ${fallback});
+    })`);
     await send('Page.enable'); await send('Runtime.enable');
     await waitFor(async () => {
       try { return await ev(`document.readyState === 'complete' && !!(document.body && document.body.dataset.db && document.body.dataset.boot)`); }
       catch (e) { return false; }
-    }, '页面 boot 完成');
+    }, '页面 boot 完成', 60000);
 
     const r1 = await ev(`(async () => {
       const bin = atob(${JSON.stringify(B64)});

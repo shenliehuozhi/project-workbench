@@ -66,11 +66,33 @@ function cleanup() {
       if (r.result && r.result.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails).slice(0, 600));
       return r.result && r.result.result && r.result.result.value;
     };
+
+    /* 等这一轮 DOM 更新落地：连续两帧 + 一个宏任务。同步 render / 开弹窗 / 切菜单都在
+       一帧内画完，比固定 sleep 快；万一 rAF 不触发（后台标签页）还有兜底超时兜住。 */
+    const settle = (fallback = 1000) => ev(`new Promise(r => {
+      const done = () => setTimeout(r, 0);
+      requestAnimationFrame(() => requestAnimationFrame(done));
+      setTimeout(done, ${fallback});
+    })`);
     await send('Page.enable'); await send('Runtime.enable');
-    await waitFor(async () => {
-      try { return await ev(`document.readyState === 'complete' && !!(document.body && document.body.dataset.boot && document.body.dataset.db)`); }
-      catch (e) { return false; }
-    }, '页面 boot 完成');
+    /* boot 卡住时要能说清卡在哪：先把页面状态打出来，再报超时（脚本没加载完 /
+       数据库没连上都长一个样，只有这一步能把它们分开） */
+    try {
+      await waitFor(async () => {
+        try { return await ev(`document.readyState === 'complete' && !!(document.body && document.body.dataset.boot && document.body.dataset.db)`); }
+        catch (e) { return false; }
+      }, '页面 boot 完成', 60000);
+    } catch (error) {
+      const snap = await ev(`(() => ({
+        readyState: document.readyState,
+        boot: (document.body && document.body.dataset.boot) || '(空)',
+        dbMode: (document.body && document.body.dataset.db) || '(空)',
+        storageHint: (document.getElementById('storageHint') || {}).textContent || '(无)',
+        scriptTags: document.scripts.length,
+        lastLoaded: performance.getEntriesByType('resource').map(r => r.name.split('/').pop()).slice(-4)
+      }))()`).catch(() => ({ snapshotError: true }));
+      throw new Error(error.message + '。页面状态：' + JSON.stringify(snap));
+    }
 
     /* ---------------- 1. 造一条问题、一条待办 ---------------- */
     const setup = await ev(`(() => {
@@ -102,7 +124,7 @@ function cleanup() {
 
     /* ---------------- 3. 点开菜单：内容与位置 ---------------- */
     await ev(`document.querySelector('[data-action="row-more"][data-id="rm_issue"]').click(); true`);
-    await sleep(250);
+    await settle();
     const menu = await ev(`(() => {
       const m = document.querySelector('.row-more-menu');
       if (!m) return null;
@@ -124,31 +146,31 @@ function cleanup() {
 
     /* ---------------- 4. 再点一次同按钮 → 收起 ---------------- */
     await ev(`document.querySelector('[data-action="row-more"][data-id="rm_issue"]').click(); true`);
-    await sleep(200);
+    await settle();
     check(await ev(`!document.querySelector('.row-more-menu')`), '再点一次⋯收起菜单');
 
     /* ---------------- 5. 点外面 / Esc 收起 ---------------- */
     await ev(`document.querySelector('[data-action="row-more"][data-id="rm_issue"]').click(); true`);
-    await sleep(200);
+    await settle();
     await ev(`document.querySelector('.page-title, h1, #pageTitle').click(); true`);
-    await sleep(200);
+    await settle();
     check(await ev(`!document.querySelector('.row-more-menu')`), '点页面其他地方收起菜单');
 
     await ev(`document.querySelector('[data-action="row-more"][data-id="rm_issue"]').click(); true`);
-    await sleep(200);
+    await settle();
     await ev(`(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return true; })()`);
-    await sleep(200);
+    await settle();
     check(await ev(`!document.querySelector('.row-more-menu')`), 'Esc 收起菜单，且不会顺手关掉别的弹窗');
 
     /* ---------------- 6. 菜单项真的能干活：编辑原始记录 ---------------- */
     await ev(`document.querySelector('[data-action="row-more"][data-id="rm_issue"]').click(); true`);
-    await sleep(200);
+    await settle();
     await ev(`(() => {
       const b = Array.from(document.querySelectorAll('.row-more-menu .row-more-item'))
         .find(x => /编辑原始记录/.test(x.textContent));
       b.click(); return true;
     })()`);
-    await sleep(400);
+    await settle();
     const after = await ev(`(() => {
       const layer = document.getElementById('modalLayer');
       const m = document.getElementById('modal');
@@ -158,11 +180,11 @@ function cleanup() {
     check(after.menuGone, '点菜单项后菜单立刻收起');
     check(after.modalOpen && /编辑/.test(after.txt), '「编辑原始记录」真的打开了编辑表单：' + after.txt.replace(/\s+/g, ' ').slice(0, 50));
     await ev(`closeModal(); render(); true`);
-    await sleep(200);
+    await settle();
 
     /* ---------------- 7. 待办列表：同一套⋯，但没有问题专属项 ---------------- */
     await ev(`(() => { state.view = 'issues'; state.issueTab = 'todo'; state.todoFilter = 'open'; state.todoView = 'list'; render(); return true; })()`);
-    await sleep(300);
+    await settle();
     const todoHas = await ev(`!!document.querySelector('[data-action="row-more"][data-id="rm_todo"]')`);
     check(todoHas, '待办列表每行也有⋯');
     const todoActs = await ev(`(() => {
@@ -172,7 +194,7 @@ function cleanup() {
     check(JSON.stringify(todoActs) === JSON.stringify(['resolve-log', 'row-more']),
       '待办行只留「完成 / ⋯」：' + JSON.stringify(todoActs));
     await ev(`document.querySelector('[data-action="row-more"][data-id="rm_todo"]').click(); true`);
-    await sleep(250);
+    await settle();
     const todoMenu = await ev(`(() => {
       const m = document.querySelector('.row-more-menu');
       return m ? Array.from(m.querySelectorAll('.row-more-item')).map(b => b.querySelector('.row-more-text').firstChild.textContent.trim()) : null;
@@ -183,7 +205,7 @@ function cleanup() {
 
     /* ---------------- 8. 详情底部与标题栏都不再有产出型动作 ---------------- */
     await ev(`(() => { state.view = 'ops'; state.opsTab = 'list'; state.issueFilter = 'all'; render(); openIssueModal('rm_issue'); return true; })()`);
-    await sleep(300);
+    await settle();
     const foot = await ev(`(() => {
       const m = document.getElementById('modal');
       return {
@@ -213,9 +235,9 @@ function cleanup() {
 
     /* 待办详情同理：底部没有「转为问题」，标题栏⋯里就得有 */
     await ev(`(() => { state.view = 'issues'; state.issueTab = 'todo'; state.todoFilter = 'open'; state.todoView = 'list'; render(); openIssueModal('rm_todo'); return true; })()`);
-    await sleep(300);
+    await settle();
     await ev(`document.querySelector('.modal-head-btns [data-action="row-more"]').click(); true`);
-    await sleep(250);
+    await settle();
     const todoHeadMenu = await ev(`(() => {
       const m = document.querySelector('.row-more-menu');
       return m ? Array.from(m.querySelectorAll('.row-more-item')).map(b => b.querySelector('.row-more-text').firstChild.textContent.trim()) : null;

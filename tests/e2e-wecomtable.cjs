@@ -84,18 +84,26 @@ function cleanup() {
     await send('Page.enable'); await send('Runtime.enable');
     await send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false });
     await send('Page.navigate', { url: 'http://127.0.0.1:' + PORT + '/' });
-    await sleep(1200);
     const ev = async expr => {
       const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
       if (r.exceptionDetails) throw new Error(r.exceptionDetails.text + ' ' + (r.exceptionDetails.exception || {}).description);
       return r.result.value;
     };
+
+    /* 等这一轮 DOM 更新落地：连续两帧 + 一个宏任务。同步 render / 开弹窗 / 切菜单都在
+       一帧内画完，比固定 sleep 快；万一 rAF 不触发（后台标签页）还有兜底超时兜住。 */
+    const settle = (fallback = 1000) => ev(`new Promise(r => {
+      const done = () => setTimeout(r, 0);
+      requestAnimationFrame(() => requestAnimationFrame(done));
+      setTimeout(done, ${fallback});
+    })`);
     await waitFor(async () => await ev(`typeof DATA !== 'undefined' && DATA.projects.length > 0`), '示例数据就绪');
     /* 数据比事件绑定早：不等 boot 完，表单提交 / 按钮点击会走原生行为 */
-    await waitFor(async () => await ev(`!!(document.body.dataset.boot && document.body.dataset.db)`), '页面 boot 完成');
+    await waitFor(async () => await ev(`!!(document.body.dataset.boot && document.body.dataset.db)`), '页面 boot 完成', 60000);
     await ev(`(() => { state.view = 'data'; render(); })()`);
-    /* 内置表是配置加载后才画出来的：等标签栏齐了再断言，别用固定 sleep 赌时序 */
-    await waitFor(async () => await ev(`document.querySelectorAll('.wecom-tab').length >= 3`), '企微表标签栏就绪', 8000);
+    /* 内置表是配置加载后才画出来的：等标签栏齐了再断言，别用固定 sleep 赌时序
+       （两个内置表 + 「＋ 新建表格」共 3 个按钮；本机首屏要拉配置，给足 30 秒） */
+    await waitFor(async () => await ev(`document.querySelectorAll('.wecom-tab').length >= 3`), '企微表标签栏就绪', 30000);
 
     /* 1. 默认两张内置表 + 新建入口 */
     const tabs0 = await ev(`Array.from(document.querySelectorAll('.wecom-tab')).map(b => b.textContent.trim())`);
@@ -139,7 +147,10 @@ function cleanup() {
       s.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     await ev(`document.querySelector('[data-action="wecom-save"]').click()`);
-    await sleep(1500);
+    /* 保存 = 请求 + loadWecomCfg + render 三步。等配置落定还不够，得等字段标签也重绘出来，
+       否则会读到重绘前的那一屏（列表里还是「未使用」） */
+    await waitFor(async () => await ev(`(wecomCfg && wecomCfg.map && wecomCfg.map.f3) === 'note' &&
+      Array.from(document.querySelectorAll('.wecom-field')).some(x => /备注/.test(x.textContent))`), '列映射保存并重绘', 10000);
     const mapVal = await ev(`document.querySelector('[data-wecom-map="f3"]').value`);
     check(mapVal === 'note', '手动映射已保存并回显：f3 → ' + mapVal);
     const chip2 = await ev(`Array.from(document.querySelectorAll('.wecom-field')).map(x => x.textContent.trim()).find(x => /巡检结论/.test(x))`);
@@ -161,7 +172,7 @@ function cleanup() {
 
     /* 6. 取消预览不影响任何状态 */
     await ev(`document.querySelector('.modal [data-action="close-modal"]').click()`);
-    await sleep(300);
+    await settle();
 
     /* 7. 删除自建表 → 回到两张内置表，且状态文件干净 */
     await ev(`document.querySelector('[data-action="wecom-table-remove"]').click()`);

@@ -63,11 +63,19 @@ function cleanup() {
       if (r.result && r.result.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails).slice(0, 600));
       return r.result && r.result.result && r.result.result.value;
     };
+
+    /* 等这一轮 DOM 更新落地：连续两帧 + 一个宏任务。同步 render / 开弹窗 / 切菜单都在
+       一帧内画完，比固定 sleep 快；万一 rAF 不触发（后台标签页）还有兜底超时兜住。 */
+    const settle = (fallback = 1000) => ev(`new Promise(r => {
+      const done = () => setTimeout(r, 0);
+      requestAnimationFrame(() => requestAnimationFrame(done));
+      setTimeout(done, ${fallback});
+    })`);
     await send('Page.enable'); await send('Runtime.enable');
     await waitFor(async () => {
       try { return await ev(`document.readyState === 'complete' && !!(document.body && document.body.dataset.boot)`); }
       catch (e) { return false; }
-    }, '页面 boot 完成');
+    }, '页面 boot 完成', 60000);
 
     /* ---------------- 坐标解析（纯函数） ---------------- */
     const parse = await ev(`(() => {
@@ -250,7 +258,7 @@ function cleanup() {
       return { key: mapKey(), mapBox: !!document.getElementById('geoMap') };
     })()`);
     check(keyed.key === 'test-key-abcd1234' && keyed.mapBox, '配了 key 后弹窗里出现地图容器');
-    await sleep(400);
+    await waitFor(async () => await ev(`/地图已就绪/.test((document.querySelector('[data-geo-mapstate]') || {}).textContent || '')`), '地图就绪');
     const mapInit = await ev(`({ maps: window.__tmap.maps, markers: window.__tmap.markers,
       tip: (document.querySelector('[data-geo-mapstate]') || {}).textContent || '',
       services: window.__tmap.searches + window.__tmap.geocodes })`);
@@ -339,7 +347,7 @@ function cleanup() {
     })()`);
     check(amapReady.prov === 'amap' && amapReady.key === 'amap-key-8888' && amapReady.box,
       '只配高德 key 时内嵌地图自动改用高德');
-    await sleep(400);
+    await waitFor(async () => await ev(`/高德地图已就绪/.test((document.querySelector('[data-geo-mapstate]') || {}).textContent || '')`), '高德地图就绪');
     const amapInit = await ev(`({ maps: window.__amap.maps, markers: window.__amap.markers,
       plugins: window.__amap.plugins, which: geoMapCtx && geoMapCtx.which,
       tip: (document.querySelector('[data-geo-mapstate]') || {}).textContent || '' })`);
@@ -485,7 +493,7 @@ function cleanup() {
     })()`);
     check(provChips.prov === 'amap', '两家都配了 key 时按上次选的图商走（高德）');
     check(provChips.chips.join(',') === 'tencent:false,amap:true', '弹窗里出现图商切换、高德为当前：' + provChips.chips.join(','));
-    await sleep(400);
+    await settle();
     const switched = await ev(`(async () => {
       document.querySelector('[data-action="geo-prov"][data-which="tencent"]').click();
       for (let i = 0; i < 60; i++) {
