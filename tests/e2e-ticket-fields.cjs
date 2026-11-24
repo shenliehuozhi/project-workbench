@@ -76,6 +76,8 @@ function cleanup() {
     };
     await waitFor(async () => await ev(`typeof DATA !== 'undefined' && DATA.projects && DATA.projects.length`), '数据就绪');
 
+    /* 数据比事件绑定早：不等 boot 完，表单提交 / 按钮点击会走原生行为 */
+    await waitFor(async () => await ev(`!!(document.body.dataset.boot && document.body.dataset.db)`), '页面 boot 完成');
     await ev(`(() => {
       const cl = n => ({ company:n+'公司', contact:'', phone:'', email:'', address:'' });
       DATA.projects = [

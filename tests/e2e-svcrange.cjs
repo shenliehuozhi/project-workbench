@@ -119,13 +119,20 @@ const CERT = [
     check(/维保服务期/.test(detail) && /2026-01-01 → 2028-12-31/.test(detail), '项目档案详情展示维保服务期：');
 
     /* ---------------- 选项目 → 自动带入设备 ---------------- */
+    /* 新建资产表单按规范不预选项目（见 e2e-project-preselect），所以这里模拟真人：
+       打开登记弹窗 → 在「关联项目」里选这个项目 → 服务期应当自动带进两个日期 */
     const autoFill = await ev(`(() => {
       state.view = 'assets'; state.selectedProjectId = ${JSON.stringify(savedProj.id)};
       render(); openAssetModal();
       const f = document.getElementById('formAsset');
+      const sel = f.elements.projectId;
+      sel.value = ${JSON.stringify(savedProj.id)};
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
       return { start: f.elements.warrantyStart.value, end: f.elements.warrantyEnd.value,
+        project: sel.value,
         hint: (document.getElementById('svcRangeHint') || {}).textContent || '' };
     })()`);
+    check(autoFill.project === savedProj.id, '登记设备时能选中项目：' + autoFill.project);
     check(autoFill.start === '2026-01-01' && autoFill.end === '2028-12-31',
       '登记设备选项目后自动带入项目服务期：' + autoFill.start + ' → ' + autoFill.end);
     check(/维保服务期一致/.test(autoFill.hint), '一致时给出绿色确认提示：' + autoFill.hint.replace(/\s+/g, ' ').trim());

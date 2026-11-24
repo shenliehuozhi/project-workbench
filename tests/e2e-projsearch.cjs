@@ -261,22 +261,25 @@ function cleanup() {
     check(pin && pin.first === 'p4', '已选项目即使没有活动也置顶（第一项 ' + (pin && pin.first) + '）');
     check(pin && /广东移动/.test(pin.firstText), '置顶的确实是当前选中的项目');
 
-    /* 另一套「关联项目」下拉（设备 / 账号 / 工单弹窗里那种带列头的浮层）走 projectOptions，
-       顺序口径要和上面完全一致，否则同一个字段在两处看到两种排法 */
+    /* 另一套「关联项目」下拉（设备 / 账号 / 工单弹窗里那种原生 select）走 projectOptions。
+       它和上面的搜索浮层刻意不同：原生下拉不重排候选（已选值本来就显示在框里，
+       顶到第一位会让人误以为是「默认项目」），只把已选项标成 selected。
+       依据见 e2e-project-preselect：编辑已有记录时候选仍按活动排序。 */
     const optOrd = await ev(`(() => {
       closeModal();
       const parse = sel => {
         const d = document.createElement('div');
         d.innerHTML = '<select>' + projectOptions(sel, false) + '</select>';
-        return Array.from(d.querySelector('select').options).map(o => o.value);
+        const opts = Array.from(d.querySelector('select').options);
+        return { order: opts.map(o => o.value), selected: (opts.find(o => o.selected) || {}).value || '' };
       };
       return { withSel: parse('p4'), noSel: parse('') };
     })()`);
-    check(optOrd && optOrd.withSel[0] === 'p4', '带列头的关联项目下拉：已选 p4 置顶（' + (optOrd && optOrd.withSel.join(',')) + '）');
-    check(optOrd && optOrd.withSel[1] === 'p3' && optOrd.withSel[2] === 'p1',
-      '带列头的下拉：其余按最近活动倒序（p3 今天 / p1 五天前）');
-    check(optOrd && optOrd.noSel[0] === 'p3' && optOrd.noSel[1] === 'p1',
-      '没有已选时同样按最近活动倒序（' + (optOrd && optOrd.noSel.join(',')) + '）');
+    check(optOrd && optOrd.withSel.order.join(',') === 'p3,p1,p4,p2',
+      '带列头的关联项目下拉：候选按活动排序，不把已选项顶到最前（' + (optOrd && optOrd.withSel.order.join(',')) + '）');
+    check(optOrd && optOrd.withSel.selected === 'p4', '已选项目仍标记为选中（' + (optOrd && optOrd.withSel.selected) + '）');
+    check(optOrd && optOrd.noSel.order[0] === 'p3' && optOrd.noSel.order[1] === 'p1',
+      '没有已选时同样按最近活动倒序（' + (optOrd && optOrd.noSel.order.join(',')) + '）');
 
     /* 人员选择器同样是 combo-opt，同一处样式修复要一起生效 */
     await ev(`(() => {

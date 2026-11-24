@@ -253,7 +253,10 @@ function cleanup() {
 
     /* 5c. 推送范围跟着「当前查看的周」走：切到上上周再点推送，推的就是上上周 */
     const prevWeek = await ev(`(async () => {
-      state.weekStart = fromKey('2026-11-02');
+      /* 「上上周」是按今天算出来的相对说法，所以日期也按今天推，不能写死某一天 */
+      const start = mondayOf(new Date(Date.now() - 14 * 86400000));
+      state.weekStart = start;
+      const keys = weekKeys();
       window.__weekBody = null;
       const orig = window.fetch;
       window.fetch = function(url, opts) {
@@ -262,22 +265,29 @@ function cleanup() {
           return Promise.resolve({ ok:true, json: () => Promise.resolve({ ok:true,
             week: window.__weekBody.week, total:2, added:0, updated:1, unchanged:1,
             records: [{ values: { fL6Bhi: '两周前那条' } }], planIds: ['old1'],
-            changed: [{ id:'old1', date:'2026-11-03', title:'两周前那条', kind:'update' }], skipped: [] }) });
+            changed: [{ id:'old1', title:'两周前那条', kind:'update' }], skipped: [] }) });
         }
         return orig.apply(this, arguments);
       };
       wecomPushPreview();                        /* 不带参数 = 当前查看的这一周 */
-      await new Promise(r => setTimeout(r, 400));
+      /* 预览是异步渲染的：等弹窗里出现「上上周」再读，别用固定 sleep 赌 */
+      let body = '';
+      const t0 = Date.now();
+      while (Date.now() - t0 < 4000) {
+        body = (document.getElementById('modal') || {}).textContent || '';
+        if (/上上周/.test(body)) break;
+        await new Promise(r => setTimeout(r, 100));
+      }
       window.fetch = orig;
-      const body = (document.getElementById('modal') || {}).textContent || '';
       return { week: window.__weekBody && window.__weekBody.week,
-        rel: /上上周/.test(body), range: /2026-11-02/.test(body) && /2026-11-08/.test(body),
-        body: body.slice(0, 160) };
+        rel: /上上周/.test(body), range: body.indexOf(keys[0]) >= 0 && body.indexOf(keys[6]) >= 0,
+        expect: keys[0] + ' ~ ' + keys[6], body: body.slice(0, 160) };
     })()`);
-    check(prevWeek.week && prevWeek.week[0] === '2026-11-02' && prevWeek.week[6] === '2026-11-08',
-      '切到上上周点推送，预览请求带的就是上上周（11-02 ~ 11-08）');
+    check(prevWeek.week && prevWeek.week[0] === prevWeek.expect.split(' ~ ')[0] &&
+      prevWeek.week[6] === prevWeek.expect.split(' ~ ')[1],
+      '切到上上周点推送，预览请求带的就是上上周（' + prevWeek.expect + '）');
     check(prevWeek.rel && prevWeek.range, '预览弹窗写明「上上周」与具体日期，不会误以为推本周');
-    await ev(`closeModal(); state.weekStart = fromKey('2026-11-16'); render()`);
+    await ev(`closeModal(); state.weekStart = mondayOf(new Date()); render()`);
 
     /* 5b. 预览弹窗标注「新建 / 更新」，不再提示重复会建行 */
     const previewLabel = await ev(`(async () => {

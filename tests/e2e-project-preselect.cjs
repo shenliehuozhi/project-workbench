@@ -75,6 +75,8 @@ function cleanup() {
       return r.result.value;
     };
     await waitFor(async () => await ev(`typeof DATA !== 'undefined' && DATA.projects && DATA.projects.length`), '数据就绪');
+    /* 数据比事件绑定早：不等 boot 完，表单提交会走原生提交（submit 监听还没挂上） */
+    await waitFor(async () => await ev(`!!(document.body.dataset.boot && document.body.dataset.db)`), '页面 boot 完成');
 
     /* 造三个项目：活动量 p2 > p3 > p1，验证顺序只看活动、不看建档顺序 */
     await ev(`(() => {

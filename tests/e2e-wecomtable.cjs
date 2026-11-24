@@ -91,7 +91,11 @@ function cleanup() {
       return r.result.value;
     };
     await waitFor(async () => await ev(`typeof DATA !== 'undefined' && DATA.projects.length > 0`), '示例数据就绪');
-    await ev(`(async () => { state.view = 'data'; render(); await new Promise(r => setTimeout(r, 1200)); })()`);
+    /* 数据比事件绑定早：不等 boot 完，表单提交 / 按钮点击会走原生行为 */
+    await waitFor(async () => await ev(`!!(document.body.dataset.boot && document.body.dataset.db)`), '页面 boot 完成');
+    await ev(`(() => { state.view = 'data'; render(); })()`);
+    /* 内置表是配置加载后才画出来的：等标签栏齐了再断言，别用固定 sleep 赌时序 */
+    await waitFor(async () => await ev(`document.querySelectorAll('.wecom-tab').length >= 3`), '企微表标签栏就绪', 8000);
 
     /* 1. 默认两张内置表 + 新建入口 */
     const tabs0 = await ev(`Array.from(document.querySelectorAll('.wecom-tab')).map(b => b.textContent.trim())`);

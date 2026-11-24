@@ -76,6 +76,8 @@ function cleanup() {
       return r.result.value;
     };
     await waitFor(async () => await ev(`typeof DATA !== 'undefined'`), '页面数据就绪');
+    /* 数据比事件绑定早：不等 boot 完，表单提交 / 按钮点击会走原生行为 */
+    await waitFor(async () => await ev(`!!(document.body.dataset.boot && document.body.dataset.db)`), '页面 boot 完成');
     await ev(`(async () => { state.view = 'data'; render(); await new Promise(r => setTimeout(r, 600)); })()`);
 
     /* 1. 分组标题 */

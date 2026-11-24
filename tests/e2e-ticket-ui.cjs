@@ -78,6 +78,8 @@ function cleanup() {
     };
     await waitFor(async () => await ev(`typeof DATA !== 'undefined' && DATA.projects && DATA.projects.length`), '数据就绪');
 
+    /* 数据比事件绑定早：不等 boot 完，表单提交 / 按钮点击会走原生行为 */
+    await waitFor(async () => await ev(`!!(document.body.dataset.boot && document.body.dataset.db)`), '页面 boot 完成');
     /* 造一张未关闭、带群聊名称与工单号的支持单 */
     await ev(`(() => {
       DATA.projects = [{ id:'p1', name:'甲项目', code:'A-1', manager:'', status:'active',

@@ -79,6 +79,8 @@ function cleanup() {
       return r.result.value;
     };
     await waitFor(async () => await ev(`typeof DATA !== 'undefined' && DATA.projects.length > 0`), '示例数据就绪');
+    /* 数据比事件绑定早：不等 boot 完，表单提交 / 按钮点击会走原生行为 */
+    await waitFor(async () => await ev(`!!(document.body.dataset.boot && document.body.dataset.db)`), '页面 boot 完成');
     await ev(`(async () => { state.view = 'data'; render(); await new Promise(r => setTimeout(r, 900)); })()`);
 
     /* 1. 没有备份：卡片上直接写清楚，且按钮点了也不动数据 */
