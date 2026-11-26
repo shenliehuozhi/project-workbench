@@ -24,6 +24,9 @@ const https = require('https');
 
 const HOST = 'qyapi.weixin.qq.com';
 const PATH = '/cgi-bin/wedoc/smartsheet/webhook';
+/* 群机器人（主动提醒）：与智能表格同一域名，但路径不同，且 key 形如 xxxxxxxx-xxxx-...。
+ * 智能表格 Webhook 只能写行，做不到把消息主动推给人；群机器人可以发 text/markdown 并 @手机号。 */
+const BOT_PATH = '/cgi-bin/webhook/send';
 const MAX_SCHEMA = 200 * 1024;
 
 function validateUrl(raw) {
@@ -44,7 +47,24 @@ function maskUrl(u) {
   if (!key) return '';
   const k = key[1];
   const head = k.slice(0, 4), tail = k.slice(-4);
-  return 'https://' + HOST + PATH + '?key=' + head + '…' + tail;
+  let path = PATH;
+  try { const p = new URL(u); if (p.pathname.indexOf('/webhook/send') >= 0) path = BOT_PATH; } catch (e) { /* 保留默认 */ }
+  return 'https://' + HOST + path + '?key=' + head + '…' + tail;
+}
+
+/* 群机器人地址校验：同域名 + 固定 /cgi-bin/webhook/send 路径 + 有效 key。
+ * 智能表格的 key 通常 ≥16 位十六进制，群机器人是带连字符的 UUID，两者都收。 */
+function validateBotUrl(raw) {
+  const u = String(raw == null ? '' : raw).trim();
+  if (!u) throw new Error('群机器人 Webhook 地址不能为空');
+  let p;
+  try { p = new URL(u); } catch (e) { throw new Error('群机器人地址格式不对'); }
+  if (p.protocol !== 'https:') throw new Error('Webhook 必须用 https');
+  if (p.hostname.toLowerCase() !== HOST) throw new Error('只接受企业微信官方地址 ' + HOST);
+  if (p.pathname !== BOT_PATH) throw new Error('群机器人 Webhook 路径必须是 ' + BOT_PATH);
+  const key = p.searchParams.get('key');
+  if (!key || key.length < 16) throw new Error('群机器人 Webhook 缺少有效的 key');
+  return u;
 }
 
 /* 解析「姓名 → 企微账号」多行文本：每行「张三=zhangsan」或「张三,zhangsan」或「张三 zhangsan」 */
@@ -398,13 +418,91 @@ function createWecom(dir, log) {
     return { ok: true, recordId: recordId, count: added.length, fields: Object.keys(values).length };
   }
 
+  /* ---- 群机器人（主动提醒通道）----
+   * 与智能表格分开存 data/wecom-bot.json：地址只落服务端，回显一律掩码。
+   * 只允许官方域名 + 固定路径 + 有效 key，避免变成外网转发代理（SSRF）。 */
+  const botFile = path.join(dir, 'wecom-bot.json');
+  function readBot() {
+    try { return JSON.parse(fs.readFileSync(botFile, 'utf8')) || {}; }
+    catch (e) { return {}; }
+  }
+  function writeBot(obj) {
+    const tmp = botFile + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n', 'utf8');
+    fs.renameSync(tmp, botFile);
+  }
+  function getBot() {
+    const b = readBot();
+    const url = b.url || '';
+    return {
+      configured: !!url,
+      url: url ? maskUrl(url) : '',
+      atMobiles: Array.isArray(b.atMobiles) ? b.atMobiles.slice(0, 20) : [],
+      updatedAt: b.updatedAt || 0
+    };
+  }
+  function setBot(patch) {
+    const p = patch && typeof patch === 'object' ? patch : {};
+    const b = readBot();
+    if (Object.prototype.hasOwnProperty.call(p, 'url')) {
+      b.url = (p.url === '' || p.url == null) ? '' : validateBotUrl(p.url);
+    }
+    if (Object.prototype.hasOwnProperty.call(p, 'atMobiles')) {
+      const raw = Array.isArray(p.atMobiles) ? p.atMobiles : String(p.atMobiles || '').split(/[\s,，;；]+/);
+      b.atMobiles = raw.map(function (x) { return String(x == null ? '' : x).trim(); })
+        .filter(function (x) { return /^1\d{10}$/.test(x); }).slice(0, 20);
+    }
+    if (!b.url) throw new Error('请先填写群机器人 Webhook 地址');
+    b.updatedAt = Date.now();
+    writeBot(b);
+    if (log) log('企业微信群机器人配置已更新：' + maskUrl(b.url));
+    return getBot();
+  }
+  function clearBot() {
+    try { fs.unlinkSync(botFile); } catch (e) { /* 本来就没有 */ }
+    if (log) log('企业微信群机器人配置已清空');
+    return getBot();
+  }
+  /* 发送群机器人消息。msg 支持：
+   *   { msgtype:'text', text:{ content, mentioned_list?, mentioned_mobile_list? } }
+   *   { msgtype:'markdown', markdown:{ content } }
+   * 直接透传 msg（交给调用方组装 content），只做类型白名单，杜绝乱塞字段。 */
+  async function sendBot(msg) {
+    const b = readBot();
+    if (!b.url) throw new Error('还没配置企业微信群机器人：请到数据管理 → 企业微信 → 到期提醒填写 Webhook');
+    const m = msg && typeof msg === 'object' ? msg : {};
+    const type = String(m.msgtype || '');
+    if (type !== 'text' && type !== 'markdown') throw new Error('群机器人消息类型只支持 text / markdown');
+    const body = {};
+    if (type === 'text') {
+      if (!m.text || typeof m.text !== 'object' || !m.text.content) throw new Error('text 消息缺少 content');
+      body.text = { content: String(m.text.content).slice(0, 4096) };
+      if (Array.isArray(m.text.mentioned_list)) body.text.mentioned_list = m.text.mentioned_list.slice(0, 30);
+      if (Array.isArray(m.text.mentioned_mobile_list)) body.text.mentioned_mobile_list = m.text.mentioned_mobile_list.slice(0, 30);
+    } else {
+      if (!m.markdown || typeof m.markdown !== 'object' || !m.markdown.content) throw new Error('markdown 消息缺少 content');
+      body.markdown = { content: String(m.markdown.content).slice(0, 4096) };
+    }
+    body.msgtype = type;
+    let out;
+    try { out = await postJson(b.url, body, 20000); }
+    catch (e) { throw new Error('连不上企业微信群机器人：' + e.message); }
+    const j = out.json || {};
+    if (j.errcode !== 0) throw new Error('群机器人推送失败（' + j.errcode + '）：' + (j.errmsg || '未知错误'));
+    if (log) log('企业微信群机器人推送成功：' + type);
+    return { ok: true, msgtype: type };
+  }
+
   return {
     get: get, set: set, clear: clear, push: push, update: update, test: test,
     /* 多表接口 */
     list: list, getTable: getTable, setTable: setTable, clearTable: clearTable,
     addTable: addTable, removeTable: removeTable, tableCfg: tableCfg,
-    maskUrl: maskUrl, file: file
+    /* 群机器人（主动提醒） */
+    getBot: getBot, setBot: setBot, clearBot: clearBot, sendBot: sendBot,
+    maskUrl: maskUrl, file: file, botFile: botFile
   };
 }
 
-module.exports = { createWecom: createWecom, validateUrl: validateUrl, maskUrl: maskUrl, KNOWN_TABLES: KNOWN_TABLES, SOURCES: SOURCES };
+module.exports = { createWecom: createWecom, validateUrl: validateUrl, validateBotUrl: validateBotUrl,
+  maskUrl: maskUrl, KNOWN_TABLES: KNOWN_TABLES, SOURCES: SOURCES };

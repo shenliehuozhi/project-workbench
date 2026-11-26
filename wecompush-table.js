@@ -13,6 +13,8 @@ let wecomSyncState = null;
 let wecomTables = [];          // 所有表的配置状态（来自 /api/wecom?table=all）
 let wecomActiveTable = 'task'; // 配置卡当前选中的表
 let wecomProjectState = null;  // 项目信息表同步状态
+let wecomBotCfg = null;        // 群机器人（主动提醒通道）配置
+let expiryRemindState = null;  // 到期提醒状态
 let wecomCustomState = null;   // 自建表状态（关联行数 / 上次推送）
 let wecomCustomMeta = null;    // 自建表本次预览结果
 function wecomTableCfg(name) {
@@ -31,6 +33,10 @@ async function loadWecomCfg() {
     if (s.ok) wecomSyncState = await s.json();
     const p = await fetch('/api/wecom/project', { credentials: 'same-origin', cache: 'no-store' });
     if (p.ok) wecomProjectState = await p.json();
+    const bot = await fetch('/api/wecom/bot', { credentials: 'same-origin', cache: 'no-store' });
+    if (bot.ok) wecomBotCfg = await bot.json();
+    const er = await fetch('/api/expiry-remind', { credentials: 'same-origin', cache: 'no-store' });
+    if (er.ok) expiryRemindState = await er.json();
     await loadWecomCustomState();
     return wecomCfg;
   } catch (e) { return null; }
@@ -210,21 +216,122 @@ function wecomCustomCardHtml() {
     '</div>' + statusHtml + '</div>';
 }
 
-/* 项目信息表同步状态小块（含已关联行数、清标记重建） */
+/* 项目信息表同步状态小块（自动同步开关 + 已关联行数 + 清标记重建）
+ * 与「工作安排表」的两套自动推送平行：保存后增量 / 每天 / 每周日定时。 */
 function wecomProjectCardHtml() {
   const s = wecomProjectState || {};
+  const st = s.settings || { auto: false, mode: 'save', time: '23:30' };
+  const mode = st.mode === 'daily' || st.mode === 'weekly' ? st.mode : 'save';
+  const autoOn = !!st.auto;
   const last = s.lastRun || null;
   let statusHtml = '';
   if (last) statusHtml = '<div class="wecom-sync-status wecom-sync-ok"><b>上次同步</b><span>' +
     esc(new Date(last.at).toLocaleString('zh-CN')) + ' · 新建 ' + Number(last.added || 0) + ' / 更新 ' + Number(last.updated || 0) + '</span></div>';
+  const lastAuto = s.lastAuto || null;
+  if (lastAuto) {
+    const amap = { ok: ['已自动同步', 'wecom-sync-ok'], skipped: ['无改动', 'wecom-sync-idle'], error: ['失败', 'wecom-sync-fail'] };
+    const am = amap[lastAuto.status] || [lastAuto.status, 'wecom-sync-idle'];
+    statusHtml += '<div class="wecom-sync-status ' + am[1] + '"><b>' + esc(am[0]) + '</b>' +
+      '<span>' + esc(new Date(lastAuto.at).toLocaleString('zh-CN')) + ' · ' + esc(lastAuto.detail || '') + '</span></div>';
+  }
   return '<div class="wecom-sync-block">' +
-    '<div class="wecom-sync-head">' + icon('folder') + ' 项目信息表同步' + '</div>' +
-    '<p class="wecom-sync-desc">在「项目档案」页点<b>「推送项目到企微」</b>，把项目逐条写进这张表。' +
-    '已关联的项目再次推送会<b>更新原行、不产生重复行</b>。项目编号 / 名称 / 客户 / 负责人 / 阶段 / 维保期 / 地址等按列名自动认。</p>' +
+    '<div class="wecom-sync-head">' + icon('folder') + ' 项目信息表同步' +
+      '<label class="wecom-switch"><input type="checkbox" data-action="wecom-project-auto-toggle"' + (autoOn ? ' checked' : '') + '><span></span></label>' +
+    '</div>' +
+    '<p class="wecom-sync-desc">在项目档案里改过的项目，可以自动写进这张表：项目编号 / 名称 / 客户 / 负责人 / 阶段 / 维保期 / 地址等按列名自动认。' +
+    '已关联的项目再次同步会<b>更新原行、不产生重复行</b>，没改的直接跳过。不需要开着浏览器。</p>' +
+    (autoOn ? '<div class="wecom-sync-when">' + (mode === 'save'
+      ? '保存项目后自动同步改动（连续保存合并，最多 15 秒一次）'
+      : (mode === 'daily' ? '每天 ' + esc(st.time || '23:30') : '每周日 ' + esc(st.time || '23:30')) + ' 自动检查' +
+        (s.nextRun ? ' · 下次约 ' + esc(new Date(s.nextRun).toLocaleString('zh-CN')) : '')) + '</div>' : '') +
     (s.linkedCount ? '<div class="wecom-sync-when">已关联企微行：<b>' + Number(s.linkedCount) + '</b> 条（再次推送会更新这些行）</div>' : '') +
+    (autoOn && mode !== 'save' ? '<div class="wecom-sync-actions" style="margin-top:6px">' +
+      '<label class="field-hint" style="display:flex;align-items:center;gap:6px">执行时间 <input type="time" id="wecomProjectSyncTime" value="' + esc(st.time || '23:30') + '"></label>' +
+      '<button class="btn btn-sm" data-action="wecom-project-sync-save-time">保存时间</button></div>' : '') +
     '<div class="wecom-sync-actions">' +
+      '<button class="btn btn-sm btn-primary" data-action="wecom-project-auto-run">' + icon('upload') + '立即同步一次</button>' +
       (s.linkedCount ? '<button class="btn btn-sm btn-ghost" data-action="wecom-project-clear">清除标记并重建（' + Number(s.linkedCount) + '）</button>' : '') +
-    '</div>' + statusHtml + '</div>';
+    '</div>' +
+    '<div class="wecom-sync-actions" style="margin-top:6px">' +
+      '<label class="field-hint" style="display:flex;align-items:center">自动方式</label>' +
+      '<select class="filter-select" id="wecomProjectSyncMode"' + (autoOn ? '' : ' disabled') + '>' +
+        '<option value="save"' + (mode === 'save' ? ' selected' : '') + '>保存后自动同步改动</option>' +
+        '<option value="daily"' + (mode === 'daily' ? ' selected' : '') + '>每天定时同步</option>' +
+        '<option value="weekly"' + (mode === 'weekly' ? ' selected' : '') + '>每周日定时同步</option>' +
+      '</select>' +
+    '</div>' +
+    statusHtml + '</div>';
+}
+
+/* 到期主动提醒卡：企业微信群机器人把 License 到期 / 待确认超时推到群里。
+ * 与智能表格写行是两条独立通道（bot 配置单独存），这里集中配置与手动触发。 */
+function expiryRemindCardHtml() {
+  const bot = wecomBotCfg || { configured: false, url: '', atMobiles: [] };
+  const s = expiryRemindState || {};
+  const st = s.settings || { enabled: false, time: '09:00', waitDays: 3, scope: { license: true, waiting: true } };
+  const scope = st.scope || {};
+  const on = !!st.enabled;
+  let statusHtml = '';
+  const last = s.lastAuto || null;
+  if (last) {
+    const amap = { ok: ['已推送', 'wecom-sync-ok'], skipped: ['无新档位', 'wecom-sync-idle'], error: ['推送失败', 'wecom-sync-fail'] };
+    const am = amap[last.status] || [last.status, 'wecom-sync-idle'];
+    statusHtml += '<div class="wecom-sync-status ' + am[1] + '"><b>' + esc(am[0]) + '</b>' +
+      '<span>' + esc(new Date(last.at).toLocaleString('zh-CN')) + ' · ' + esc(last.detail || '') + '</span></div>';
+  }
+  if (on && s.nextRun) statusHtml += '<div class="wecom-sync-when">下次检查约 ' + esc(new Date(s.nextRun).toLocaleString('zh-CN')) +
+    ' · 已记住 ' + Number(s.sentCount || 0) + ' 个去重档位</div>';
+  return '<div class="card data-card is-full"><h3>' + icon('chat') + ' 到期主动提醒 · 企业微信群机器人</h3>' +
+    '<p>License 授权到期、待确认事项超时，每天定时把清单推到群里，<b>不用再自己翻到期页</b>。' +
+    '同一档位只提醒一次，升级到更紧急的档位（30 天 → 7 天 → 已过期）才会再提醒，不会天天刷屏。' +
+    '智能表格通道只能写行、做不到主动推人，所以这里用独立的群机器人 Webhook。</p>' +
+    /* 群机器人 Webhook */
+    '<div class="wecom-sync-block">' +
+      '<div class="wecom-sync-head">' + icon('link') + ' 群机器人 Webhook ' +
+        (bot.configured ? '<span class="tag tag-green">已配置 ' + esc(bot.url || '') + '</span>' : '<span class="tag tag-orange">未配置</span>') + '</div>' +
+      '<p class="wecom-sync-desc">在企微群 → 右上角「…」→ 群机器人 → 添加，复制 Webhook 地址贴进来。地址只存服务端，页面只显示掩码。</p>' +
+      '<div class="wecom-sync-actions">' +
+        '<input type="text" id="expiryBotUrl" class="filter-input" style="flex:1;min-width:220px" placeholder="' +
+          (bot.configured ? '已配置，粘贴新地址可替换；留空不改' : 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...') + '" autocomplete="off">' +
+        '<button class="btn btn-sm btn-primary" data-action="expiry-bot-save">保存机器人</button>' +
+        (bot.configured ? '<button class="btn btn-sm btn-ghost" data-action="expiry-bot-clear">清除</button>' : '') +
+      '</div>' +
+      '<div class="wecom-sync-actions" style="margin-top:6px">' +
+        '<label class="field-hint" style="display:flex;align-items:center;gap:6px">@手机号（可选，逗号分隔；填了才会在群里 @ 到人）</label>' +
+        '<input type="text" id="expiryBotMobiles" class="filter-input" style="flex:1;min-width:220px" value="' +
+          esc((bot.atMobiles || []).join(',')) + '" placeholder="13800138000,13900139000">' +
+      '</div>' +
+    '</div>' +
+    /* 提醒规则 */
+    '<div class="wecom-sync-block" style="margin-top:10px">' +
+      '<div class="wecom-sync-head">' + icon('clock') + ' 提醒规则' +
+        '<label class="wecom-switch"><input type="checkbox" data-action="expiry-toggle"' + (on ? ' checked' : '') + '><span></span></label>' +
+      '</div>' +
+      '<div class="wecom-sync-actions">' +
+        '<label class="field-hint" style="display:flex;align-items:center;gap:6px">每天检查时间</label>' +
+        '<input type="time" id="expiryTime" class="filter-input" value="' + esc(st.time || '09:00') + '">' +
+        '<label class="field-hint" style="display:flex;align-items:center;gap:6px;margin-left:12px">待确认超时阈值</label>' +
+        '<input type="number" id="expiryWaitDays" class="filter-input" style="width:70px" min="1" max="365" value="' + Number(st.waitDays || 3) + '">' +
+        '<span class="field-hint">天未更新即提醒</span>' +
+      '</div>' +
+      '<div class="wecom-sync-actions" style="margin-top:6px">' +
+        '<label class="field-hint" style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="expiryScopeLic"' +
+          (scope.license !== false ? ' checked' : '') + '> License 授权到期</label>' +
+        '<label class="field-hint" style="display:flex;align-items:center;gap:6px;margin-left:12px"><input type="checkbox" id="expiryScopeWait"' +
+          (scope.waiting !== false ? ' checked' : '') + '> 待确认事项超时</label>' +
+        '<button class="btn btn-sm" data-action="expiry-settings-save" style="margin-left:auto">保存规则</button>' +
+      '</div>' +
+      (on ? '<div class="wecom-sync-when">已开启：每天到点自动检查并推送新档位' +
+        (s.nextRun ? ' · 下次约 ' + esc(new Date(s.nextRun).toLocaleString('zh-CN')) : '') + '</div>' : '') +
+      '<div class="wecom-sync-actions" style="margin-top:6px">' +
+        '<button class="btn btn-sm" data-action="expiry-preview">' + icon('search') + '预览当前到期项</button>' +
+        '<button class="btn btn-sm btn-primary" data-action="expiry-send">' + icon('upload') + '立即推送一次</button>' +
+        '<button class="btn btn-sm" data-action="expiry-test">' + icon('chat') + '发送测试消息</button>' +
+        (Number(s.sentCount || 0) ? '<button class="btn btn-sm btn-ghost" data-action="expiry-clear">重置去重（' + Number(s.sentCount) + '）</button>' : '') +
+      '</div>' +
+      statusHtml +
+    '</div>' +
+  '</div>';
 }
 
 async function wecomSave() {
