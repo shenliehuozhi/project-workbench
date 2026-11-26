@@ -799,7 +799,11 @@ function exportLogCsv(kind) {
   const heads = ['标题', '类型', '关联项目', '当前状态', '优先级四象限', '责任人', '登记日期', '当前下一步（GTD）', '最终结论',
     '跟进序号', '跟进时间', '跟进后状态', '进展 / 排查结论', '下一步动作', '记录人'];
   const rows = [];
-  (LOG_KIND[kind] ? DATA.logs.filter(l => l.kind === kind) : DATA.logs).forEach(l => {
+  /* 不指定 kind 的「导出明细」是问题/待办台账，不能把做完即闭环的小事混进去；
+     显式导出 work 时才包含（目前界面没有这个入口，留给排查用）。 */
+  const source = LOG_KIND[kind] ? DATA.logs.filter(l => l.kind === kind)
+    : DATA.logs.filter(l => l.kind !== 'work');
+  source.forEach(l => {
     const p = projectById(l.projectId);
     const base = [l.title, (LOG_KIND[l.kind] || {}).label, p ? p.name : '未关联项目',
       (LOG_STATUS[l.status] || {}).label,
@@ -877,7 +881,8 @@ function exportWeekCsv() {
 }
 function exportReviewCsv() {
   const heads = ['日期', '星期', '时段', '项目编号', '项目名称', '项目经理', '实施人员', '工作内容',
-    '关联问题', '安排状态', '打卡', '时段工时(h)', '同段', '派单', '结算状态', '复核确认', '确认时间', '申请批次', '批次状态', '复核备注', '复核时间'];
+    '关联问题', '安排状态', '打卡', '时段工时(h)', '同段', '派单', '加班档位', '加班申请', '加班单号',
+    '结算状态', '复核确认', '确认时间', '申请批次', '批次状态', '复核备注', '复核时间'];
   const slotSeq = {};
   const lines = reviewScopeList().map(p => {
     const proj = projectById(p.projectId);
@@ -892,8 +897,11 @@ function exportReviewCsv() {
       rvLabel('checkin', reviewStateOf(p, 'checkin')),
       nth === 1 && slotHours(p) > 0 ? slotHours(p) : '', n > 1 ? nth + '/' + n : '',
       reviewStateText(p, 'dispatch'),
+      isOt(p) ? otKindLabel(p) : '',
+      isOt(p) ? (OT_APPLY[otApplyOf(p)] || OT_APPLY.pending).label : '',
+      isOt(p) ? (p.otNo || '') : '',
       (SETTLE_STATE[settleOf(p).key] || {}).label,
-      isConfirmed(p) ? '已确认' : (canConfirm(p) ? '待确认' : '三项未齐'),
+      isConfirmed(p) ? '已确认' : (canConfirm(p) ? '待确认' : '未齐'),
       isConfirmed(p) ? fmtTime(p.confirmedAt) : '',
       b ? settleMonthLabel(b.month) + ' 批次' : '', b ? (BATCH_STATUS[b.status] || {}).label : '',
       p.reviewNote || '', p.reviewedAt ? fmtTime(p.reviewedAt) : ''];
@@ -918,7 +926,27 @@ function exportArchiveCsv() {
   exportTableXlsx('问题归档_' + todayKey(), '问题归档', heads, lines);
   toast('已导出归档留档 ' + lines.length + ' 条');
 }
-function exportPeopleCsv() {
+function exportTodoArchiveCsv() {
+  const heads = ['标题', '关联项目', '项目编号', '优先级四象限', '责任人', '截止日期', '完成日期', '历时（天）',
+    '子任务进度', '跟进次数', '重开次数', '当前下一步（GTD）', '事项说明', '完整跟进流水'];
+  const lines = archivedTodos().map(l => {
+    const p = projectById(l.projectId);
+    const subAll = subtasksOf(l);
+    const flow = updatesOf(l).map((u, i) => '#' + (i + 1) + ' ' + fmtTime(u.at) + ' [' +
+      (LOG_STATUS[u.status] || LOG_STATUS.open).label + '] ' + mdText(u.text) +
+      (u.next ? '（下一步：' + u.next + '）' : '') + (authorLabel(u) ? ' - ' + authorLabel(u) : '')).join(' | ');
+    return [l.title, p ? p.name : '未关联项目', p ? p.code : '',
+      PRIORITY[priorityOf(l)] ? PRIORITY[l.priority].label : '',
+      ownerLabel(l), l.date, l.resolvedAt ? toKey(new Date(l.resolvedAt)) : '', logDurationDays(l),
+      subAll.length ? subAll.filter(s => s.done).length + '/' + subAll.length : '',
+      followCount(l), l.reopenCount || 0, mdText(l.nextAction), mdText(l.detail), flow];
+  });
+  exportTableXlsx('待办归档_' + todayKey(), '待办归档', heads, lines);
+  toast('已导出待办归档留档 ' + lines.length + ' 条');
+}
+/* 表格数据组装：导出 Excel 与「复制当前列表」共用同一份字段，避免两边漂移。
+   都取当前筛选后的结果——列表看到什么，导出 / 复制就是什么。 */
+function peopleTableData() {
   const heads = ['姓名', '工号 / 编号', '类型', '部门 / 团队', '岗位 / 角色', '联系电话', '电子邮箱', '状态',
     '参与项目数', '参与项目', '计划安排数', '问题数', '备注'];
   const lines = filteredPeople().map(p => {
@@ -927,8 +955,128 @@ function exportPeopleCsv() {
       (PERSON_STATUS[p.status] || {}).label, links.length,
       links.map(x => x.project.name).join('、'), personPlansOf(p.id).length, personLogsOf(p.id).length, p.note];
   });
+  return { heads, lines };
+}
+function exportPeopleCsv() {
+  const { heads, lines } = peopleTableData();
   exportTableXlsx('人员档案_' + todayKey(), '人员档案', heads, lines);
   toast('已导出 ' + lines.length + ' 位人员');
+}
+/* 把整张表按 TSV（制表符分列、换行分行）复制到剪贴板：粘到 Excel / WPS / 表格里会自动分列。
+   引号、换行、制表符按 TSV 规则转义，避免一个电话里的空格把列撑歪。 */
+function copyTableTsv(heads, lines, what) {
+  const cell = v => String(v == null ? '' : v)
+    .replace(/\t/g, ' ').replace(/\r?\n/g, ' ').trim();
+  const tsv = [heads].concat(lines || []).map(r => r.map(cell).join('\t')).join('\r\n');
+  if (!lines || !lines.length) { toast('当前列表没有可复制的记录'); return; }
+  copyText(tsv, '已复制 ' + lines.length + ' 条' + (what || '记录') + '，粘贴到表格会自动分列');
+}
+function copyPeopleList() {
+  const { heads, lines } = peopleTableData();
+  copyTableTsv(heads, lines, '位人员');
+}
+
+/* ============ 复制单条记录：整理成可直接发给同事的可读文本 ============
+ * 与「复制当前列表」不同——那条是整表 TSV 进 Excel；这里是某一个人的名片、
+ * 某一个项目的概要，纯文本分行分栏，粘到微信/钉钉就能看。
+ * 账号凭据一律不进文本（和导出、TSV 同一脱敏口径）。 */
+function shareLines(title, pairs) {
+  const out = ['【' + title + '】'];
+  pairs.forEach(([k, v]) => {
+    const s = String(v == null ? '' : v).replace(/\s*\n\s*/g, ' ').trim();
+    if (s) out.push(k + '：' + s);
+  });
+  return out.join('\n');
+}
+function personShareText(p) {
+  if (!p) return '';
+  return shareLines((PERSON_TYPE[p.type] || {}).label || '人员' + ' · ' + p.name, [
+    ['姓名', p.name], ['工号 / 编号', p.code],
+    ['类型', (PERSON_TYPE[p.type] || {}).label],
+    ['部门 / 团队', p.department], ['岗位 / 角色', p.role],
+    ['联系电话', p.phone], ['电子邮箱', p.email],
+    ['状态', (PERSON_STATUS[p.status] || {}).label], ['备注', p.note]
+  ]);
+}
+function projectShareText(p) {
+  if (!p) return '';
+  /* 只留对外沟通要用的档案信息：状态 / 进度 / 安排 / 参与人员 / 备注是内部管理口径，
+     发同事时用不上（参与人员名单和「备注：实施人员…」重复），已从复制文本里去掉。 */
+  return shareLines('项目 · ' + p.name, [
+    ['项目名称', p.name], ['项目编号', p.code],
+    ['项目经理', managerLabel(p)], ['经理电话', p.managerPhone],
+    ['客户名称', p.client.company], ['客户联系人', p.client.contact],
+    ['客户电话', p.client.phone], ['客户邮箱', p.client.email],
+    ['项目地址', projectAddressesText(p)]
+  ]);
+}
+function accountShareText(c) {
+  if (!c) return '';
+  const p = projectById(c.projectId);
+  const a = c.assetId ? assetById(c.assetId) : null;
+  return shareLines('账号 · ' + (c.platform || c.username || '未命名'), [
+    ['平台 / 系统', c.platform], ['账号类型', c.accountType],
+    ['账号', c.username],
+    ['权限 / 角色', c.role],
+    ['登录地址', c.url], ['状态', (ACCOUNT_STATUS[c.status] || {}).label],
+    ['有效期至', c.expireDate],
+    ['关联项目', p ? p.name : ''], ['关联设备', a ? (a.sn || a.model) : ''],
+    ['责任人', ownerLabel(c)], ['备注', c.note]
+  ]);
+}
+function assetShareText(a) {
+  if (!a) return '';
+  const p = projectById(a.projectId);
+  const lics = assetLicList(a);
+  /* 产品类别 / 品牌 / 实施阶段 / 维保状态是内部管理字段，发同事用不上，已去掉；
+     保留 SN、HASH、型号、维保起止、关联项目、License、备注。 */
+  const lines = [
+    ['序列号 SN', a.sn], ['设备指纹 HASH', a.hash],
+    ['设备型号', a.model], ['资产编号', a.assetNo],
+    ['软件版本', a.swVersion], ['特征库版本', a.sigVersion], ['授权类型', a.licType],
+    ['维保服务等级', a.svcLevel],
+    ['维保开始', a.warrantyStart || a.acceptedAt || ''],
+    ['维保到期', a.warrantyEnd], ['安装位置', a.location], ['IP', a.ip],
+    ['关联项目', p ? p.name : ''], ['责任人', ownerLabel(a)],
+    ['License', lics.map(l => l.name).join('、')], ['备注', a.note]
+  ];
+  const text = shareLines('设备 · ' + (a.sn || a.model || '未命名'), lines);
+  /* 附上这台设备上已有的账号 + 明文密码（用户要连账号密码一起发给工程师）。
+     credDisplayOf 在未解锁时 text 为空——那种情况由 copyEntityInfo 先引导解锁，
+     这里只拼能拿到的明文，避免发出一串空密码。 */
+  const accts = DATA.accounts.filter(x => x.assetId === a.id);
+  if (!accts.length) return text;
+  const acctBlocks = accts.map(c => {
+    const cd = credDisplayOf(c);
+    return shareLines('账号 · ' + (c.platform || c.username || '未命名'), [
+      ['平台 / 系统', c.platform], ['账号', c.username],
+      ['密码', cd.text], ['登录地址', c.url], ['权限 / 角色', c.role]
+    ]);
+  });
+  return text + '\n\n' + acctBlocks.join('\n\n');
+}
+/* 设备上有加密且本次会话未解锁的账号：先引导解锁，解锁后再复制，
+   否则会粘出去一串空密码。返回 true 表示已接管（弹了框），调用方不要再复制。 */
+function assetNeedsUnlock(a) {
+  if (!a || !credVaultOn() || cred.unlocked) return false;
+  return DATA.accounts.some(x => x.assetId === a.id && x.credEnc === 1 && x.credential);
+}
+function copyEntityInfo(kind, id) {
+  if (kind === 'asset') {
+    const a = assetById(id);
+    if (assetNeedsUnlock(a)) {
+      toast('这台设备有加密账号，先解锁口令才能带上密码');
+      openCredUnlockModal({ onDone: () => copyEntityInfo('asset', id) });
+      return;
+    }
+  }
+  let text = '';
+  if (kind === 'person') text = personShareText(personById(id));
+  else if (kind === 'project') text = projectShareText(projectById(id));
+  else if (kind === 'asset') text = assetShareText(assetById(id));
+  else if (kind === 'account') text = accountShareText(accountById(id));
+  if (text) copyText(text, '已复制这一条信息，可直接发给同事');
+  else toast('没找到这条记录');
 }
 /* failMsg：失败提示按场景给。派单那种是弹窗，说「请手动选择文本复制」合适；
    项目资料路径在页面上是一行 code，同样的话就不贴切了。 */
@@ -948,6 +1096,10 @@ function copyText(text, okMsg, onDone, failMsg) {
     document.body.removeChild(ta);
     if (ok) done(); else toast(failMsg || '复制失败，请在弹窗里手动选择文本复制');
   };
+  /* 局域网 http://内网IP 访问时页面不是「安全上下文」，剪贴板 API 要么不存在、
+     要么异步失败；异步失败后再补同步方案已经错过了用户点击，浏览器会拒绝。
+     所以非安全上下文直接用同步兜底，保住这次点击的手势。 */
+  if (typeof window !== 'undefined' && window.isSecureContext === false) { fallback(); return; }
   if (navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(text).then(done).catch(fallback);
   } else fallback();
@@ -1041,8 +1193,13 @@ function downloadDispatchTxt(key, monthArg) {
 function importData(file) {
   return backupOperation('正在检查 JSON 记录', async () => {
     if (file.size > FullBackup.MAX_BYTES) throw new Error('记录文件超过 512 MB 上限');
-    const data = JSON.parse(await file.text());
-    if (!data || !Array.isArray(data.projects) || !Array.isArray(data.plans) || !Array.isArray(data.logs)) throw new Error('不是工作台 JSON 记录文件');
+    let data;
+    try { data = JSON.parse(await file.text()); }
+    catch (e) { throw new Error('不是合法 JSON 文件：' + (e && e.message ? e.message : '解析失败')); }
+    if (!data || typeof data !== 'object' || Array.isArray(data) ||
+        !Array.isArray(data.projects) || !Array.isArray(data.plans) || !Array.isArray(data.logs)) {
+      throw new Error('不是工作台 JSON 记录文件：缺少项目 / 安排 / 记录这三张表');
+    }
     const restored = finalizeData(normalize(data));
     const bytes = DB.encodeData(restored);
     document.getElementById('backupProgress').hidden = true;
@@ -1050,14 +1207,33 @@ function importData(file) {
       (DB.mode() === 'server' ? '服务端全部业务数据，影响所有使用者' : '本机全部业务数据') +
       '。请先做完整备份，确定继续吗？')) return false;
     document.getElementById('backupProgress').hidden = false;
-    await DB.restoreFile(bytes);
-    DATA = restored;
-    cred.unlocked = false; cred.key = null; cred.plain = {}; cred.onDone = null;
-    state.selectedProjectId = (DATA.projects[0] || {}).id || null;
-    state.assetProject = 'all'; state.assetCustomer = 'all'; state.assetStatus = 'all'; state.assetKeyword = ''; state.credentialShown = {};
-    state.projectKeyword = ''; state.issueFilter = 'all';
-    state.personType = 'all'; state.personStatus = 'all'; state.personKeyword = '';
-    closeModal(); render();
+    /* 落盘成功后才切换内存数据；万一切换/重绘出错，把内存退回旧数据，
+       别让页面上显示的和磁盘里存的变成两份。 */
+    const prevData = DATA;
+    const prevState = {
+      selectedProjectId: state.selectedProjectId,
+      assetProject: state.assetProject, assetCustomer: state.assetCustomer,
+      assetStatus: state.assetStatus, assetKeyword: state.assetKeyword,
+      credentialShown: state.credentialShown, projectKeyword: state.projectKeyword,
+      issueFilter: state.issueFilter, personType: state.personType,
+      personStatus: state.personStatus, personKeyword: state.personKeyword,
+      reviewFilter: state.reviewFilter, reviewDim: state.reviewDim
+    };
+    try {
+      await DB.restoreFile(bytes);
+      DATA = restored;
+      cred.unlocked = false; cred.key = null; cred.plain = {}; cred.onDone = null;
+      state.selectedProjectId = (DATA.projects[0] || {}).id || null;
+      state.assetProject = 'all'; state.assetCustomer = 'all'; state.assetStatus = 'all'; state.assetKeyword = ''; state.credentialShown = {};
+      state.projectKeyword = ''; state.issueFilter = 'all';
+      state.personType = 'all'; state.personStatus = 'all'; state.personKeyword = '';
+      state.reviewFilter = 'all'; state.reviewDim = 'time';
+      closeModal(); render();
+    } catch (e) {
+      DATA = prevData;
+      Object.assign(state, prevState);
+      throw e;
+    }
     toast('JSON 记录已校验落盘；外置文件需另行恢复，加密凭据仍需原口令解锁', '', 7000);
     return true;
   });

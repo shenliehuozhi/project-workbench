@@ -186,12 +186,31 @@ function cleanup() {
     check(rendered.src === '/api/mdimg/file/' + id, '渲染后 src 指向服务端文件接口');
     check(rendered.done, 'hydrate 后打标，不会重复处理');
 
-    // 旧的按项目归类列表接口：新存储不再按项目分目录，仍要返回合法结构不报错
+    // 再造一张走旧 uploads 链的图，确保列表能同时展示两条链
+    const legacyUp = await fetch('http://127.0.0.1:' + PORT + '/api/mdimg/upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'image/png', 'X-WB-Protocol': '2',
+        'X-Md-Project': 'legacy-probe-project',
+        'X-Md-Name': encodeURIComponent('旧链截图'), 'X-Md-Label': encodeURIComponent('旧链') },
+      body: Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489' +
+        '0000000a49444154789c6360000002000100' + '00000049454e44ae426082', 'hex')
+    });
+    const legacyUpBody = await legacyUp.json();
+    check(legacyUp.status === 200 && !!legacyUpBody.id, '旧 uploads 链也能上传一张图');
+
+    // 列表接口：粘贴截图(uploads) 与 图片资源(files) 两条链都要列出来
     const list = await (await fetch('http://127.0.0.1:' + PORT + '/api/mdimg/list')).json();
     check(Array.isArray(list.groups) && typeof list.total === 'number' && typeof list.root === 'string',
-      '截图列表接口仍返回合法结构（旧按项目分组，新存储扁平）');
+      '截图列表接口返回合法结构');
+    check(list.resourceTotal === 1 && list.uploadTotal >= 1,
+      '列表同时含两条链的计数（图片资源 ' + list.resourceTotal + ' / 粘贴截图 ' + list.uploadTotal + '）');
+    const resGroup = list.groups.find(g => g.source === 'resource');
+    check(!!resGroup && resGroup.files.some(f => f.fileId === id),
+      '图片资源链的那张图出现在 files 分组里');
+    check(list.groups.some(g => g.source === 'upload'),
+      '粘贴截图链的项目分组仍在列表里');
 
-    // 数据管理页的管理入口
+    // 数据管理页的管理入口：两条链都能看到，来源标签齐全
     const mgmt = await ev(`(async () => {
       state.view = 'data'; render();
       const btn = document.querySelector('[data-action="open-mdimgs"]');
@@ -202,11 +221,20 @@ function cleanup() {
         btn: true,
         groups: document.querySelectorAll('.mdimg-group').length,
         files: document.querySelectorAll('.mdimg-file').length,
+        srcTags: Array.from(document.querySelectorAll('.mdimg-src')).map(x => x.textContent),
+        links: Array.from(document.querySelectorAll('.mdimg-file a')).map(a => a.getAttribute('href')),
+        summary: (document.querySelector('.mdimg-summary') || {}).textContent || '',
         head: (document.querySelector('.modal-head') || {}).textContent || ''
       };
     })()`);
     check(mgmt.btn, '数据管理页有「查看截图文件」入口');
     check(/截图文件/.test(mgmt.head), '打开的是截图文件弹窗');
+    check(mgmt.groups >= 2 && mgmt.files >= 2, '弹窗同时列出两个分组、两张以上的图');
+    check(mgmt.srcTags.includes('图片资源') && mgmt.srcTags.includes('粘贴截图'),
+      '每张图带来源标签（粘贴截图 / 图片资源）');
+    check(mgmt.links.some(h => h === '/api/mdimg/file/' + id), '图片资源里的图可点开原图');
+    check(/粘贴截图\s*\d+\s*张/.test(mgmt.summary) && /图片资源\s*\d+\s*张/.test(mgmt.summary),
+      '汇总行分别显示两条链的张数');
     await ev(`closeModal && closeModal()`);
 
     // 本地 file:// 模式退回 IndexedDB（把 mode 临时改成 local 模拟无服务）

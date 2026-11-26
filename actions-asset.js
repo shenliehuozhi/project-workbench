@@ -110,7 +110,9 @@
     state.expiryKind = el.dataset.value; render(); return;
   });
 
-  def(['expiry-clear'], async (__ctx) => {
+  /* 到期页的「清除筛选」：只复位本地筛选，不碰服务端的推送去重记录。
+     名字必须和企微设置里的「重置去重」（expiry-clear）分开，两者语义完全不同。 */
+  def(['expiry-filter-clear'], async (__ctx) => {
     state.expiryKind = 'all'; state.expiryLevel = 'all'; state.assetProject = 'all';
     state.assetCustomer = 'all'; state.assetKeyword = '';
     render();
@@ -124,6 +126,10 @@
 
   def(['export-expiry-csv'], async (__ctx) => {
     exportExpiryCsv(); return;
+  });
+
+  def(['copy-asset-list'], async (__ctx) => {
+    copyAssetList(); return;
   });
 
   def(['new-asset'], async (__ctx) => {
@@ -187,9 +193,14 @@
     const { id } = __ctx;
     if (await askConfirm('确定删除这台设备吗？关联的账号与问题记录会保留，已上传的 License 文件也会一并删除。')) {
       const gone = assetById(id);
-      if (gone) assetLicList(gone).forEach(x => licDrop(x.id));
+      /* 等文件真正删完再落库 / 重绘：以前 forEach 不 await，弹窗关掉后
+         IndexedDB 还在删，刷新时偶尔能看到已经不属于任何设备的残留 License。 */
+      const licIds = gone ? assetLicList(gone).map(x => x.id) : [];
+      const dropped = await Promise.all(licIds.map(x => licDrop(x)));
       DATA.assets = DATA.assets.filter(x => x.id !== id);
       closeModal(); commit('设备已删除');
+      const failed = dropped.filter(ok => !ok).length;
+      if (failed) toast('设备已删除，但有 ' + failed + ' 份 License 文件没删掉，可到数据管理里检查', 'warn', 5000);
     }
     return;
   });

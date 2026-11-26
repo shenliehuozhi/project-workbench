@@ -17,6 +17,7 @@ const ICONS = {
   trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5"/></svg>',
   check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 13 4 4L19 7"/></svg>',
   clipboard: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6a1 1 0 0 1 1 1v1H8V5a1 1 0 0 1 1-1z"/><path d="M16 5h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2"/><path d="m8.5 13 2 2 4-4"/></svg>',
+  copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3"/></svg>',
   download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v3h16v-3"/></svg>',
   upload: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0 4 4m-4-4L8 8M4 17v3h16v-3"/></svg>',
   x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>',
@@ -90,6 +91,57 @@ const leaveLabel = p => LEAVE_TYPE[leaveTypeOf(p)];
    用青色：日历里红 / 绿 / 紫已经专门表示「未来 / 已完成 / 非完成」，
    请假不是工作安排，不能再挤进这三色里 */
 const LEAVE_COLOR = '#0f8fa0';
+/* 加班：和请假同构，也是 plan 上的一个标记 —— 区别是请假「不在岗」，加班「在岗但超时」。
+   加班照样挂项目、照样要派单 / 打卡 / 工时，只是复核时多确认一项「这次加班有没有走申请」。
+   分三档跟日期性质走（法定节假日 / 休息日 / 工作日），与考勤计薪口径一致。 */
+const OT_KIND = {
+  workday: { label: '工作日加班', short: '工作日', cls: 'tag-orange' },
+  restday: { label: '休息日加班', short: '休息日', cls: 'tag-orange' },
+  holiday: { label: '法定节假日加班', short: '节假日', cls: 'tag-red' }
+};
+/* 加班申请这一项的四种结论。默认「待确认」—— 不预设已申请，也不预设未申请，
+   必须由复核人看过之后落一个结论（这是这套流程存在的意义）。 */
+const OT_APPLY = {
+  yes: { label: '已申请', cls: 'rv-yes' },
+  no: { label: '未申请', cls: 'rv-no' },
+  none: { label: '无需申请', cls: 'rv-na' },
+  pending: { label: '待确认', cls: 'rv-no' }
+};
+const OT_KIND_LABEL = { workday: OT_KIND.workday.label, restday: OT_KIND.restday.label, holiday: OT_KIND.holiday.label };
+const isOt = p => SettleCore.isOt(p);
+const otKindOf = p => SettleCore.otKindOf(p);
+const otKindLabel = p => OT_KIND[otKindOf(p)].label;
+const otApplyOf = p => SettleCore.otApplyStateOf(p);
+/* 按日期性质给一个建议档位：新增安排勾上「加班」时自动带出，人也可以改。
+   调休补班的周六算工作日；法定节假日优先；周末无假期安排算休息日。 */
+function suggestOtKind(dateKey) {
+  const h = HOL(dateKey);
+  if (h && h.kind === 'holiday') return 'holiday';
+  if (h && h.kind === 'weekend' && h.rest !== false) return 'restday';
+  return 'workday';
+}
+/* 疑似加班但没有标记：复核时给软提醒，不拦操作。
+   口径与排班一致 —— 晚上时段、或落在周末 / 法定节假日的安排，本来就是加班高发区。 */
+function looksLikeOt(p) {
+  if (!p || isOt(p) || isLeave(p) || isRetired(p)) return false;
+  if (periodOf(p) === 'evening') return true;
+  const h = HOL(p.date);
+  return !!(h && (h.kind === 'holiday' || (h.kind === 'weekend' && h.rest !== false)));
+}
+/* 加班小签：表格 / 复核 / 台账统一用它。title 里带上档位与申请结论，
+   鼠标悬停就能看到「这算哪种加班、审没审」。 */
+function otTagHtml(p, opt) {
+  opt = opt || {};
+  if (!isOt(p)) return '';
+  const k = OT_KIND[otKindOf(p)];
+  const ap = OT_APPLY[otApplyOf(p)] || OT_APPLY.pending;
+  if (opt.dot) {
+    return '<span class="ot-dot" title="' + esc(k.label + ' · 加班申请：' + ap.label) + '">加班</span>';
+  }
+  return '<span class="tag ' + k.cls + ' ot-tag" title="' +
+    esc(k.label + ' · 加班申请：' + ap.label) + '">' + esc(opt.short ? '加班' : k.short + '加班') + '</span>';
+}
+
 /* 退场：取消 / 顺延。这两种状态意味着「当天这条已经不是待办了」——
    取消是不做了（或转成了待办），顺延是把活挪到了别的日期（目标日另有新条）。
    数据要留（对账、连续顺延次数），但日历上不再占格子、复核里不再算一条。 */
@@ -118,16 +170,20 @@ const retiredName = p => {
   if (p && p.status === 'carry') return '已顺延';
   return f.cause === 'handoff' ? '已转待办' : '已取消';
 };
-/* 复核三项：派单 → 打卡 → 工时。
+/* 复核四项：派单 → 打卡 → 工时 → 加班（仅加班安排）。
  * 顺序即业务顺序：先派单，再确认打卡，最后才填工时 —— 没派单、没打卡的工时不算有效工时。
- * 每项是互斥单选：只有「已」算通过，其余（未 / 未申请 / 待确认）都算未满足、界面标红。 */
+ * 「加班是否已申请」排在工时之后：先确认干了多少，再确认这次加班有没有走申请。
+ * 每项是互斥单选：只有「已」算通过，其余（未 / 未申请 / 待确认）都算未满足、界面标红；
+ * 例外是加班的「无需申请」，它本身就是一个明确的结论，算通过。 */
 const REVIEW_ITEMS = [
   { key: 'dispatch', label: '派单', full: '是否派单' },
   { key: 'checkin', label: '打卡', full: '是否打卡' },
-  { key: 'hours', label: '工时', full: '是否填写工时' }
+  { key: 'hours', label: '工时', full: '是否填写工时' },
+  { key: 'ot', label: '加班', full: '这次加班是否已申请' }
 ];
-/* 每项能选的状态，三选一，只能占其中一个：
- *   派单多一个「未申请」（还没走派单流程）；打卡多一个初始态「待确认」（还没核对考勤）。 */
+/* 每项能选的状态，互斥单选，只能占其中一个：
+ *   派单多一个「未申请」（还没走派单流程）；打卡多一个初始态「待确认」（还没核对考勤）；
+ *   加班四态：已申请 / 未申请 / 无需申请 / 待确认（还没核对，默认）。 */
 const REVIEW_OPTIONS = {
   dispatch: [
     { key: 'yes', label: '已派单' },
@@ -142,26 +198,37 @@ const REVIEW_OPTIONS = {
   hours: [
     { key: 'yes', label: '已填写' },
     { key: 'no', label: '未填写' }
+  ],
+  ot: [
+    { key: 'yes', label: '已申请' },
+    { key: 'no', label: '未申请' },
+    { key: 'none', label: '无需申请' },
+    { key: 'pending', label: '待确认' }
   ]
 };
-/* 非「已」一律标红：明确否定的「未…」和还没走的「未申请 / 待确认」都算未满足 */
+/* 非「已」一律标红：明确否定的「未…」和还没走的「未申请 / 待确认」都算未满足。
+ * 「无需申请」是中性结论：不是「已」，也不算缺口，用灰色标。 */
 const REVIEW_STATE = {
   yes: { label: '已', cls: 'rv-yes' },
   no: { label: '未', cls: 'rv-no' },
   unapplied: { label: '未申请', cls: 'rv-no' },
-  pending: { label: '待确认', cls: 'rv-no' }
+  pending: { label: '待确认', cls: 'rv-no' },
+  none: { label: '无需申请', cls: 'rv-na' }
 };
 const reviewOptions = key => REVIEW_OPTIONS[key] || REVIEW_OPTIONS.hours;
 const reviewInitialOf = key => SettleCore.reviewInitialOf(key);
 const reviewStateCls = v => (REVIEW_STATE[v] || REVIEW_STATE.no).cls;
-/* 存进 plan 的合法取值：yes / no / unapplied / pending 是人的结论；'auto' 表示还没表态 */
-const RV_SET = ['yes', 'no', 'unapplied', 'pending', 'auto'];
+/* 这条安排要过几项：普通安排三项，加班安排多一项 */
+const reviewKeysOf = p => SettleCore.reviewKeysOf(p);
+const reviewOkOf = (key, v) => SettleCore.rvOk(key, v);
+/* 存进 plan 的合法取值：yes / no / unapplied / pending / none 是人的结论；'auto' 表示还没表态 */
+const RV_SET = ['yes', 'no', 'unapplied', 'pending', 'none', 'auto'];
 /* 老数据归一：'na'（不适用 / 不派单）并入「已」；'' / 非法值回到自动推断（显示初始态） */
 const rvNorm = v => (v === 'yes' || v === 'na') ? 'yes' : (v === 'no') ? 'no'
-  : (v === 'unapplied' || v === 'pending') ? v : 'auto';
-/* 复核确认 = 签字。签字后派单 / 打卡 / 工时 三项全部冻结，
+  : (v === 'unapplied' || v === 'pending' || v === 'none') ? v : 'auto';
+/* 复核确认 = 签字。签字后派单 / 打卡 / 工时 / 加班 全部冻结，
  * 只有把复核状态改回「未确认」（撤销确认）才能再改；批量派单 / 补工时的旁路也要遵守。 */
-const REVIEW_LOCK_TIP = '已复核确认：派单 / 打卡 / 工时 已锁定；请先在「复核确认」里撤销确认，再修改';
+const REVIEW_LOCK_TIP = '已复核确认：派单 / 打卡 / 工时 / 加班 已锁定；请先在「复核确认」里撤销确认，再修改';
 const HOURS_LOCK_TIP = '工时按「日期 + 时段」共用：这一时段里还有已复核确认的安排，整段工时已锁定；请到「复核确认」把这一时段已确认的行都撤销，再修改';
 const reviewLocked = p => SettleCore.reviewLocked(p);
 /* 工时按「日期 + 时段」共用一格：同段只要有一条已确认，这一格工时也一起锁 */
@@ -249,13 +316,23 @@ const SETTLE_STATE = {
 const LOG_KIND = {
   issue: { label: '问题', cls: 'tag-red' },
   todo: { label: '待办', cls: 'tag-orange' },
-  note: { label: '备忘', cls: 'tag-gray' }
+  note: { label: '备忘', cls: 'tag-gray' },
+  /* 小事：做完即记的流水，不进待办队列、不催办、不参与复核，只在项目时间线里留痕 */
+  work: { label: '小事', cls: 'tag-blue' }
 };
 const LOG_STATUS = {
   open: { label: '待处理', cls: 'tag-orange' },
   doing: { label: '处理中', cls: 'tag-blue' },
   waiting: { label: '待确认', cls: 'tag-purple' },
   resolved: { label: '已解决', cls: 'tag-green' }
+};
+/* 问题看板四态的口径：待确认不是「已解决」，是方案给出后等客户 / 责任人点头。
+   标签和列头挂 title，鼠标停一下就知道该不该继续跟。 */
+const LOG_STATUS_TIP = {
+  open: '刚登记，还没开始处理',
+  doing: '正在处理，还没有闭环',
+  waiting: '处理完成或方案已给出，等客户 / 责任人确认；确认OK后再移到「已解决」',
+  resolved: '已闭环，结论已记录'
 };
 /* 待办四象限优先级（艾森豪威尔矩阵）：重要 × 紧急。空值表示未分类，兼容旧数据。 */
 const PRIORITY = {
@@ -1159,6 +1236,14 @@ function normalize(o) {
     /* kind='leave' = 请假（不挂项目、不进复核结算）；leaveType 是事假 / 病假 / 年假 / 调休 / 其他 */
     kind: p.kind === 'leave' ? 'leave' : '',
     leaveType: p.kind === 'leave' && LEAVE_TYPE[p.leaveType] ? p.leaveType : '',
+    /* 加班标记：和请假同构，也是 plan 上的一个布尔 + 档位。
+       otKind 决定结算口径（工作日 / 休息日 / 法定节假日）；申请与否是复核结论（otRv），
+       申请单号 / 审批说明只是证据，不参与判定。老数据没有这些字段 → 一律按非加班处理。 */
+    ot: !!p.ot,
+    otKind: p.ot && OT_KIND[p.otKind] ? p.otKind : '',
+    otNo: p.ot ? String(p.otNo || '') : '',          // 加班申请单号 / 审批依据
+    otNote: p.ot ? String(p.otNote || '') : '',      // 审批人、口头批准之类
+    otRv: p.ot ? rvNorm(p.otRv) : '',                // 复核结论（已申请 / 未申请 / 无需申请 / 待确认）
     status,
     feedback,
     carryTo: p.carryTo || '', carryFrom: p.carryFrom || '', carryReason: p.carryReason || '',
@@ -1316,6 +1401,24 @@ function normalize(o) {
       if (p.period === 'evening' && Math.abs(Number(p.hours) - 3) < 0.01) p.hours = 4;
     });
   }
+  /* 小事是「做完即闭环」的流水，不参与问题/待办的双向关联，也不进周报。
+     老数据里如果已经挂上，借这次 normalize 一次清掉；不在这里删记录本身。
+     状态也一并归位：曾经被「重新打开」的小事会变成未完成，但它没有待办队列可回，
+     留着只会让「已完成 N 件」的统计和实际对不上。 */
+  o.logs.forEach(l => {
+    if (!l || l.kind !== 'work') return;
+    l.planIds = [];
+    l.planId = null;
+    l.status = 'resolved';
+    l.reopenCount = 0;
+    l.resolvedAt = l.resolvedAt || l.updatedAt || l.createdAt || Date.now();
+  });
+  o.plans.forEach(p => {
+    p.issueIds = (p.issueIds || []).filter(id => {
+      const l = o.logs.find(x => x.id === id);
+      return !l || l.kind !== 'work';
+    });
+  });
   // 双向关联对齐：以 log.planIds 为准，plan.issueIds 作为镜像；两边并集都能恢复
   const planIssue = {};
   o.plans.forEach(p => { planIssue[p.id] = {}; (p.issueIds || []).forEach(i => { planIssue[p.id][i] = 1; }); });
@@ -1543,11 +1646,18 @@ const state = {
   planYear: new Date().getFullYear(),
   selectedProjectId: (DATA.projects[0] || {}).id || null,
   issueFilter: 'all',            // 问题列表：all | open | doing | waiting | stale | resolved
-  issueTab: 'todo',              // 待办备忘：todo 待办 | memo 备忘
+  issueTab: 'todo',              // 待办备忘：todo 待办 | memo 备忘 | archive 待办归档
   todoFilter: 'open',            // 待办：open | done | all
+  todoArchiveYear: 'all',        // 待办归档筛选，独立于问题归档（archiveYear）
+  todoArchiveProject: 'all',
+  todoArchiveKeyword: '',
   todoView: 'list',              // 待办视图：list 列表 | board 状态分组看板
   todoPriority: 'all',           // 待办按四象限筛选：all | q1 | q2 | q3 | q4
   itemProject: 'all',            // 待办 / 备忘按项目过滤
+  memoDoneFull: false,           // 备忘页「已处理」列表是否展开全部（默认只列最近 12 条）
+  workMonth: todayKey().slice(0, 7),  // 小事流水：按月回看，all = 全部月份
+  workProject: 'all',
+  workKeyword: '',
   opsTab: 'board',               // 问题跟进：board 看板 | list 列表 | tickets 外部支持单 | archive 归档
   issueProject: 'all',           // 问题看板 / 列表按项目过滤
   issueKeyword: '',
@@ -1562,9 +1672,12 @@ const state = {
   reviewFilter: 'all',          // all | pending | late | noCheckin | noHours | noDispatch | applied | settled
   settleMonth: todayKey().slice(0, 7),   // YYYY-MM：按项目经理归集申请派单的归属月
   settleIncludeFuture: false,   // 归集口径默认只看已到期（或已完成）的工作
-  leaveMonth: todayKey().slice(0, 7),   // 请假记录：按月查看
+  leaveMonth: todayKey().slice(0, 7),   // 考勤记录：按月查看（请假 / 加班共用）
+  leaveTab: 'leave',            // leave 请假 | ot 加班：两种考勤例外合成一页
   leaveDim: 'person',           // person 按人汇总 | list 明细
   leaveType: 'all',             // all | personal | sick | annual | comp | other
+  otKind: 'all',                // 加班档位筛选：all | workday | restday | holiday
+  otApplyFilter: 'all',         // 加班申请筛选：all | yes | no | none | pending
   leaveKeyword: '',
   projectKeyword: '',
   projectView: 'table',          // table 表格总览 | detail 单个项目完整档案
@@ -1591,7 +1704,12 @@ const state = {
   opsStatus: 'all',               // all 全部状态 | unclosed 未关闭 | waiting 待厂商回复 | open/doing/waiting/closed 具体状态
   opsProject: 'all',
   opsKeyword: '',
-  opsMonth: todayKey().slice(0, 7)
+  opsMonth: todayKey().slice(0, 7),
+  filesFilter: 'all',           // 文件中心：all | local 有本地目录 | att 有归档文件 | empty 三处都空
+  filesKeyword: '',
+  filesOpen: {},                // 文件中心里各项目「本地目录 / 附件 / License」的显式展开状态
+  filesBrowse: {},              // 文件中心里每个项目当前深入到的子目录（只在内存，不落库）
+  dayActivityFull: {}           // 「看今天」当天时间线是否展开全部（按日期记，只在内存）
 };
 
 /* ============ 查询 ============ */
@@ -1729,7 +1847,8 @@ function reviewSelectHtml(p, item, cls) {
 function applyReview(planId, key, value) {
   const p = DATA.plans.find(x => x.id === planId);
   if (!p || !REVIEW_ITEMS.some(i => i.key === key)) return null;
-  if (reviewLocked(p)) return null;              // 已复核确认：三项结论一律拒绝改动
+  if (key === 'ot' && !isOt(p)) return null;      // 不是加班安排，这一项根本不参与
+  if (reviewLocked(p)) return null;              // 已复核确认：结论一律拒绝改动
   if (!reviewOptions(key).some(o => o.key === value)) return null;   // 非法状态 / 串项一律不收
   // 标「已填写」要顺手补工时，但这格工时被同段已确认的安排锁着，补不了 → 别制造「说已填、实际没填」的两本账
   if (key === 'hours' && value === 'yes' && !hoursFilled(p) && slotReviewLocked(p)) return null;
@@ -1768,7 +1887,7 @@ function autoConfirm(p) {
 }
 /* 改工时 / 补数据之后给一句统一的提示：三项又齐了就说已自动确认，否则提醒要重新确认 */
 function autoTip(reConfirmed, hadConfirmed) {
-  if (reConfirmed) return '，三项已齐，已自动确认';
+  if (reConfirmed) return '，各项已齐，已自动确认';
   return hadConfirmed ? '，复核确认已撤销，请重新确认' : '';
 }
 /* 批量兜底：给一批安排补自动确认，返回新签的条数 */
@@ -1809,7 +1928,8 @@ const reviewMissingKeys = p => SettleCore.confirmMissing(DATA, p);
 const REVIEW_TODO = {
   dispatch: '督促项目经理派单',
   checkin: '处理打卡异常 / 补卡',
-  hours: '跟进工时填写'
+  hours: '跟进工时填写',
+  ot: '补加班申请 / 说明未申请原因'
 };
 function reviewTodoText(p) {
   return reviewMissingKeys(p).map(k => (reviewItem(k) || {}).label + '：' + (REVIEW_TODO[k] || '核实处置情况')).join('；');
@@ -2031,6 +2151,9 @@ function paintCopyBtns(month, key) {
 
 /* ============ 问题跟进 ============ */
 const logOpen = l => l.status !== 'resolved';
+/* 已解决 = 终态：跟进 / 排期 / 上传交付物这些「继续推进」的动作一律不再出现，
+   只留看、下载、重新打开。入口按钮的文案也跟着变，别写着「跟进」点进去却是只读。 */
+const logActLabel = l => (logOpen(l) ? '跟进' : '查看');
 const openIssues = () => DATA.logs.filter(logOpen);
 const updatesOf = l => l.updates || [];
 const followCount = l => updatesOf(l).length;
@@ -2040,8 +2163,9 @@ const staleDaysOf = l => daysSince(lastFollowAt(l));
 /* 只有「问题」需要持续跟进；待办按日期执行、备忘只是先存着，都不该被催办 */
 const isStale = l => !!l && l.kind === 'issue' && logOpen(l) && staleDaysOf(l) >= STALE_DAYS;
 function logStatusTag(l) {
-  const s = LOG_STATUS[l.status] || LOG_STATUS.open;
-  return '<span class="tag ' + s.cls + '">' + s.label + '</span>';
+  const k = LOG_STATUS[l.status] ? l.status : 'open';
+  const s = LOG_STATUS[k];
+  return '<span class="tag ' + s.cls + '" title="' + esc(LOG_STATUS_TIP[k]) + '">' + s.label + '</span>';
 }
 function logDurationDays(l) {
   const end = l.status === 'resolved' && l.resolvedAt ? l.resolvedAt : Date.now();
@@ -3269,31 +3393,38 @@ function attRowHtml(a, ctxType, ctxId) {
       '<button class="icon-btn" data-action="att-delete" data-id="' + esc(a.id) + '" title="删除">' + icon('trash') + '</button>' +
     '</div></div>';
 }
-function attBoxInner(type, id) {
+/* ro = 只读：已解决 / 已交代的对象上不再给「上传交付物」入口，
+   已有的文件照样能预览、下载、改备注、删掉传错的，只是不能继续往里加。
+   以前文档已归档了还摆着上传按钮，等于告诉用户「这条还没完」。 */
+function attBoxInner(type, id, ro) {
   const list = attachmentsOf(type, id);
-  return '<div class="att-bar">' +
+  return (ro ? '' : '<div class="att-bar">' +
       '<label class="lic-upload">' + icon('upload') + '上传交付物' +
         '<input type="file" multiple data-att-upload data-att-type="' + esc(type) + '" data-att-id="' + esc(id) + '" hidden></label>' +
       '<span class="lic-hint">拓扑 / 方案 / 配置备份 / 截图 / 验收材料都可放这里；上传后在文件行上直接写备注；单个不超过 ' +
         fmtBytes(ATT_MAX_BYTES) + (DB.mode() === 'server' ? '，原文件校验后存服务器' : '，文件存本机浏览器') + '，.sqlite 导出只含清单</span>' +
-    '</div>' +
+    '</div>') +
     (list.length ? '<div class="att-list">' + list.map(a => attRowHtml(a, type, id)).join('') + '</div>'
-      : '<div class="att-empty">还没有交付物。把拓扑、方案、配置备份或验收材料传上来，项目里就能一处找齐。</div>');
+      : (ro ? '' : '<div class="att-empty">还没有交付物。把拓扑、方案、配置备份或验收材料传上来，项目里就能一处找齐。</div>'));
 }
-function attBoxHtml(type, id) {
-  return '<div class="att-box" data-att-box data-att-type="' + esc(type) + '" data-att-id="' + esc(id) + '">' +
-    attBoxInner(type, id) + '</div>';
+function attBoxHtml(type, id, opts) {
+  const ro = !!(opts && opts.readonly);
+  return '<div class="att-box" data-att-box data-att-type="' + esc(type) + '" data-att-id="' + esc(id) + '"' +
+    (ro ? ' data-att-ro="1"' : '') + '>' +
+    attBoxInner(type, id, ro) + '</div>';
 }
 /* 上传 / 删除后只刷新附件容器和计数，不整页重绘，避免滚动位置跳走 */
 function attRefreshUi() {
   document.querySelectorAll('[data-att-box]').forEach(box => {
     const t = box.dataset.attType, id = box.dataset.attId;
     if (!t || !id) return;
-    box.innerHTML = attBoxInner(t, id);
+    box.innerHTML = attBoxInner(t, id, box.dataset.attRo === '1');
   });
   document.querySelectorAll('[data-att-count-type][data-att-count-id]').forEach(el => {
     el.textContent = attachmentsOf(el.dataset.attCountType, el.dataset.attCountId).length;
   });
+  /* 文件中心不是 att-box 结构，但同样要跟着刷新；否则刚传完的文件在列表里看不到 */
+  if (state.view === 'files') fcRefreshList();
 }
 async function handleAttUpload(input) {
   const files = Array.prototype.slice.call(input.files || []);
@@ -4687,7 +4818,7 @@ function dashboardBody() {
   }).join('') : emptyBox(me ? '我还没有当项目经理的项目' : '暂无项目', '');
 
   return settleReminderHtml() + followupCardHtml() + '<div class="stat-grid">' + stats + '</div>' +
-    todayAgendaHtml() +
+    todayAgendaHtml() + todaySiteCardHtml() +
     '<div class="two-col">' +
       '<div class="card panel"><div class="panel-head"><div class="panel-title">各项目任务完成进度</div><span class="section-desc">按有效安排计算 · 部分完成折半 · 不含请假与退场' + mineTip + '</span></div>' + projBars + '</div>' +
       '<div class="card panel"><div class="panel-head"><div class="panel-title">本周每日安排</div><span class="section-desc">只算有效安排 · 深色为已完成</span></div>' + dayChart + '</div>' +
@@ -4706,6 +4837,87 @@ function dashboardBody() {
           (attentionTotal() ? '查看全部 ' + attentionTotal() + ' 项' : '实施进度') + '</button></div>' + attentionRows + '</div>' +
       '<div class="card panel"><div class="panel-head"><div class="panel-title">各项目资产分布</div><span class="section-desc">设备数 / 账号数' + mineTip + '</span></div>' + assetBars + '</div>' +
     '</div>';
+}
+
+/* 今日现场卡：工程师出门前最需要的一屏——今天去哪些项目、地址、要带的设备、要登的账号。
+ * 与「今日议程」互补：议程回答「今天做什么」，现场卡回答「去哪、带什么、登什么」。
+ * 只聚合今天有安排且挂了项目的条目；一个项目一张小卡，按项目去重。 */
+function todaySiteCardHtml() {
+  const today = todayKey();
+  /* 请假/退场/取消不算现场；必须挂了项目才有地址与设备可看 */
+  const todayPlans = DATA.plans.filter(p => p.date === today && agendaOpen(p) && p.projectId);
+  if (!todayPlans.length) return '';
+
+  const byProj = new Map();
+  todayPlans.forEach(p => {
+    if (!byProj.has(p.projectId)) byProj.set(p.projectId, []);
+    byProj.get(p.projectId).push(p);
+  });
+
+  const periodsOf = list => Array.from(new Set(list.map(p => periodOf(p))))
+    .sort((a, b) => (PLAN_PERIOD[a] || {}).order - (PLAN_PERIOD[b] || {}).order)
+    .map(k => (PLAN_PERIOD[k] || {}).label).filter(Boolean);
+
+  const cards = Array.from(byProj.keys()).map(pid => {
+    const p = projectById(pid);
+    if (!p) return '';
+    const ps = byProj.get(pid);
+    const periods = periodsOf(ps);
+    const addr = projectAddressesText(p);
+    const pa = assetsOf(pid);
+    const ca = accountsOf(pid);
+    const client = p.client || {};
+    /* 设备：型号 + SN，超过 3 台折叠；账号：平台 + 用户名，密码一律不带（要看得走解锁） */
+    const devNames = pa.slice(0, 3).map(a => esc(a.model || '未填型号') + (a.sn ? ' <span class="mono">' + esc(a.sn) + '</span>' : '')).join('、');
+    const accNames = ca.slice(0, 3).map(c => esc(c.platform || '未填平台') + (c.username ? ' <span class="mono">' + esc(c.username) + '</span>' : '')).join('、');
+    return '<div class="site-card">' +
+      '<div class="site-head">' +
+        '<span class="dot" style="background:' + esc(p.color) + '"></span>' +
+        '<button class="link-btn site-name" data-action="select-project" data-id="' + esc(pid) + '" title="' + esc(p.name) + '">' + esc(p.name) + '</button>' +
+        '<button class="btn btn-sm btn-ghost site-copy" data-action="copy-site" data-id="' + esc(pid) + '" title="把今天这个项目的地址 / 设备 / 账号复制成一段，发给自己或同事">' + icon('copy') + '复制</button>' +
+      '</div>' +
+      '<div class="site-sub">' +
+        periods.map(x => '<span class="tag tag-blue">' + esc(x) + '</span>').join('') +
+        (client.contact ? '<span class="site-client">' + esc(client.contact) + (client.phone ? ' · ' + esc(client.phone) : '') + '</span>' : '') +
+      '</div>' +
+      '<div class="site-line' + (addr ? '' : ' is-empty') + '">' + icon('pin') +
+        '<span>' + (addr ? esc(addr) : '还没填项目地址') + '</span></div>' +
+      (pa.length ? '<div class="site-line">' + icon('box') + '<span>设备 ' + pa.length + ' 台' +
+        (devNames ? '：' + devNames + (pa.length > 3 ? ' 等' : '') : '') + '</span></div>'
+        : '<div class="site-line is-empty">' + icon('box') + '<span>这个项目还没有挂设备</span></div>') +
+      '<div class="site-line">' + icon('key') + '<span>' +
+        (ca.length ? '账号 ' + ca.length + ' 个' + (accNames ? '：' + accNames + (ca.length > 3 ? ' 等' : '') : '') : '没有关联账号') +
+        '</span></div>' +
+    '</div>';
+  }).join('');
+
+  const totalDev = Array.from(byProj.keys()).reduce((n, pid) => n + assetsOf(pid).length, 0);
+  return '<div class="card panel" style="grid-column:1/-1;margin-bottom:16px"><div class="panel-head">' +
+    '<div class="panel-title">今日现场</div>' +
+    '<span class="section-desc">' + byProj.size + ' 个项目 · ' + todayPlans.length + ' 项安排 · 需带 ' + totalDev + ' 台设备</span>' +
+    '<div class="panel-acts"><button class="btn btn-sm btn-ghost" data-action="goto" data-view="projects">项目档案</button>' +
+    '<button class="btn btn-sm btn-ghost" data-action="goto" data-view="assets">资产信息</button></div></div>' +
+    '<div class="site-grid">' + cards + '</div></div>';
+}
+
+/* 现场信息纯文本：今天这个项目去哪、带什么、登什么，直接发给自己/同事 */
+function siteInfoText(pid) {
+  const p = projectById(pid);
+  if (!p) return '';
+  const today = todayKey();
+  const ps = DATA.plans.filter(x => x.date === today && agendaOpen(x) && x.projectId === pid);
+  const periods = Array.from(new Set(ps.map(x => periodOf(x))))
+    .sort((a, b) => (PLAN_PERIOD[a] || {}).order - (PLAN_PERIOD[b] || {}).order)
+    .map(k => (PLAN_PERIOD[k] || {}).label).filter(Boolean).join('、');
+  const c = p.client || {};
+  const lines = ['【今日现场 · ' + p.name + '】',
+    '日期：' + fmtCN(today) + (periods ? '（' + periods + '）' : ''),
+    '客户：' + [c.company, c.contact, c.phone].filter(Boolean).join(' · '),
+    '地址：' + (projectAddressesText(p) || '未填'),
+    '设备：' + (assetsOf(pid).length ? assetsOf(pid).map(a => [a.model, a.sn].filter(Boolean).join(' ')).join('；') : '无'),
+    '账号：' + (accountsOf(pid).length ? accountsOf(pid).map(x => [x.platform, x.username].filter(Boolean).join(' ')).join('；') : '无'),
+    '安排：' + (ps.length ? ps.map(x => mdText(x.title)).join('；') : '无')];
+  return lines.filter(x => !/：$/.test(x)).join('\n');
 }
 
 /* ============ 视图：工作安排（表格 / 日历双视图） ============ */
@@ -5160,7 +5372,8 @@ function planTableBody(keys, opt) {
             '<td class="wk-mono" data-col="code">' + esc(proj ? proj.code : '') + '</td>' +
             '<td class="wk-proj" data-col="proj">' + (isLeave(p)
               ? '<span class="tag tag-purple">请假 · ' + esc(leaveLabel(p)) + '</span>'
-              : '<i class="dot" style="background:' + esc(proj ? proj.color : '#b9c2d0') + '"></i>' + esc(proj ? proj.name : '未关联项目档案')) + '</td>' +
+              : '<i class="dot" style="background:' + esc(proj ? proj.color : '#b9c2d0') + '"></i>' + esc(proj ? proj.name : '未关联项目档案')) +
+              (isOt(p) ? otTagHtml(p, { short: true }) : '') + '</td>' +
             '<td data-col="manager">' + esc(proj ? managerLabel(proj) : '') + '</td>' +
             '<td class="wk-staff" data-col="staff">' + staffChips(p) + '</td>' +
             '<td class="wk-work"><button class="wk-link" data-action="edit-plan" data-id="' + esc(p.id) + '" title="点击编辑这条安排">' + esc(mdText(p.title)) + '</button>' + issueBadgeHtml(p) + '</td>' +
@@ -5174,13 +5387,15 @@ function planTableBody(keys, opt) {
             '<td class="wk-text wk-fb" data-action="plan-feedback" data-id="' + esc(p.id) + '"' +
               ' title="点击编辑备注 / 交付说明（与工作反馈同一处）">' +
               (p.note ? '<span class="wk-clamp">' + nl(cellText(p.note)) + '</span>' : '<span class="muted">—</span>') + '</td>' +
-            /* 请假不参与派单 / 打卡 / 工时复核，这一列直接说明，别摆三个红点唬人 */
+            /* 请假不参与派单 / 打卡 / 工时复核，这一列直接说明，别摆三个红点唬人。
+               加班安排多一枚「加」：这一项常常是整列里唯一红的，单独看出来才不会被漏掉 */
             '<td class="wk-review">' + (isLeave(p)
               ? '<span class="cell-sub">请假 · 不参与复核</span>'
               : '<span class="review-pills">' +
-                  REVIEW_ITEMS.map(it => {
-                    const st = reviewStateOf(p, it.key);
-                    return '<span class="rv-pill ' + reviewStateCls(st) + '" title="' + it.full + ' ' + rvLabel(it.key, st) + '">' +
+                  reviewKeysOf(p).map(k => {
+                    const it = reviewItem(k);
+                    const st = reviewStateOf(p, k);
+                    return '<span class="rv-pill ' + reviewStateCls(st) + '" title="' + it.full + ' ' + rvLabel(k, st) + '">' +
                       it.label.charAt(0) + '</span>';
                   }).join('') + '</span>' +
                   '<span class="cell-sub">' + (reviewComplete(p) ? '已复核' : '未复核') + '</span>') + '</td>' +
@@ -5263,7 +5478,10 @@ function pendingReviewBadgeHtml() {
 function leaveCountBadgeHtml() {
   const m = todayKey().slice(0, 7);
   const n = DATA.plans.filter(p => isLeave(p) && String(p.date).slice(0, 7) === m).length;
-  return n ? '<span class="mode-count">' + n + ' 条</span>' : '';
+  /* 加班也挂在这个入口下：角标只报「今天这个月有考勤例外」，两种分开点进去看 */
+  const o = DATA.plans.filter(p => isOt(p) && String(p.date).slice(0, 7) === m).length;
+  const txt = [n ? '请假 ' + n : '', o ? '加班 ' + o : ''].filter(Boolean).join(' · ');
+  return txt ? '<span class="mode-count">' + txt + '</span>' : '';
 }
 /* ============ 工作安排右侧的待办栏 ============ */
 /* 折叠状态单独存 localStorage：跟「列显示」一样只是界面习惯，清业务数据不该顺带把它重置 */
@@ -5497,9 +5715,12 @@ function projectsTableBody() {
     return '<tr>' +
       '<td><div class="person-cell"><span class="dot" style="background:' + esc(p.color) + '"></span><div>' +
         '<button class="link-btn proj-open" data-action="select-project" data-id="' + esc(p.id) + '" title="打开完整档案">' + esc(p.name) + '</button>' +
-        '<div class="cell-sub mono">' + esc(p.code || '无编号') + '</div></div></div></td>' +
-      '<td>' + esc(p.client.company || '—') + (p.client.contact ? '<div class="cell-sub">' + esc(p.client.contact) + '</div>' : '') + '</td>' +
-      '<td>' + esc(managerLabel(p) || '—') + (p.managerPhone ? '<div class="cell-sub">' + esc(p.managerPhone) + '</div>' : '') + '</td>' +
+        copyBtn(p.name, '项目名称') +
+        '<div class="cell-sub mono">' + esc(p.code || '无编号') + copyBtn(p.code, '项目编号') + '</div></div></div></td>' +
+      '<td>' + esc(p.client.company || '—') + (p.client.contact ? '<div class="cell-sub">' + esc(p.client.contact) + '</div>' : '') +
+        copyBtn([p.client.company, p.client.contact].filter(Boolean).join(' · '), '客户名称') + '</td>' +
+      '<td>' + esc(managerLabel(p) || '—') + (p.managerPhone ? '<div class="cell-sub">' + esc(p.managerPhone) + '</div>' : '') +
+        copyBtn([managerLabel(p), p.managerPhone].filter(Boolean).join(' · '), '项目经理') + '</td>' +
       '<td>' + tagOf(PROJ_STATUS, p.status) + '</td>' +
       '<td><div class="proj-progress"><div class="mini-track"><i style="width:' + pc + '%;background:' + esc(p.color) + '"></i></div><span>' + pc + '%</span></div></td>' +
       '<td>' + ps.length + ' 安排' + (openIssueN ? '<div class="cell-sub">' + openIssueN + ' 个未结问题</div>' : '') +
@@ -5511,13 +5732,16 @@ function projectsTableBody() {
         if (!at) return '<span class="muted">暂无</span>';
         return '<span title="' + esc(fmtTime(at)) + '">' + esc(fmtAgo(at)) + '</span>';
       })() + '</td>' +
-      '<td class="nowrap"><button class="icon-btn" data-action="edit-project" data-id="' + esc(p.id) + '" title="编辑">' + icon('edit') + '</button>' +
+      '<td class="nowrap"><button class="icon-btn" data-action="copy-info" data-kind="project" data-id="' + esc(p.id) + '" title="复制这一条，直接发给同事">' + icon('copy') + '</button>' +
+        '<button class="icon-btn" data-action="edit-project" data-id="' + esc(p.id) + '" title="编辑">' + icon('edit') + '</button>' +
         '<button class="icon-btn" data-action="project-report" data-id="' + esc(p.id) + '" data-value="cutover" title="生成报告">' + icon('clipboard') + '</button></td>' +
       '</tr>';
   }).join('') : '<tr><td colspan="10">' + emptyBox(DATA.projects.length ? '没有匹配的项目' : '还没有项目档案',
       DATA.projects.length ? '换个关键词或筛选条件试试' : '点击右上角「新建项目档案」，或从 Excel 导入') + '</td></tr>';
   return stats + '<div class="filter-bar">' + seg + search +
-    '<span class="muted" style="font-size:12px">共 ' + shown.length + ' 个项目</span></div>' +
+    '<span class="muted" style="font-size:12px">共 ' + shown.length + ' 个项目</span>' +
+    '<button class="btn btn-sm" style="margin-left:auto" data-action="copy-project-list" title="把当前筛选的项目复制到剪贴板，粘贴到表格自动分列">' +
+      icon('copy') + '复制当前列表</button></div>' +
     '<div class="card" style="overflow-x:auto"><table class="issue-table project-table"><thead><tr>' +
     '<th>项目名称 / 编号</th><th>客户名称</th><th>项目经理</th><th>状态</th><th>整体进度</th><th>安排 / 问题</th><th>资产</th><th>日期</th>' +
     '<th title="最近一次有动作的时间，默认按它倒序">最近活动</th><th>操作</th>' +
@@ -5616,10 +5840,12 @@ function projectsDetailBody() {
     ['资料文件夹', null, 'docpath']
   ].map(([k, v, special]) => {
     if (special === 'addr') {
+      const ah = projectAddrDetailHtml(p);
       return '<div class="info-item"><span class="info-label">' + k + '</span><span class="info-value">' +
-        projectAddrDetailHtml(p) + '</span></div>';
+        ah + copyBtn(projectAddressesText(p), k) + '</span></div>';
     }
     if (special === 'docpath') {
+      /* 资料文件夹自己已有「复制路径」按钮，不再叠一个 */
       return '<div class="info-item info-item-full"><span class="info-label">' + k + '</span><span class="info-value">' +
         docPathHtml(p) + '</span></div>';
     }
@@ -5627,7 +5853,8 @@ function projectsDetailBody() {
     const val = k === '电子邮箱' && v
       ? String(v).split('、').filter(Boolean).map(e => '<div>' + esc(e) + '</div>').join('')
       : (v ? esc(v) : '<span class="muted">未填写</span>');
-    return '<div class="info-item"><span class="info-label">' + k + '</span><span class="info-value">' + val + '</span></div>';
+    return '<div class="info-item"><span class="info-label">' + k + '</span><span class="info-value">' +
+      val + copyBtn(v, k) + '</span></div>';
   }).join('');
 
   const pa = assetsOf(p.id);
@@ -5658,7 +5885,8 @@ function projectsDetailBody() {
   const head = '<div class="card detail-head"><div class="detail-title-row"><div>' +
     '<div class="detail-name"><span class="dot" style="background:' + esc(p.color) + ';width:10px;height:10px"></span>' + esc(p.name) + '</div>' +
     '<div class="detail-code">' + esc(p.code || '无编号') + ' · 项目经理 ' + esc(managerLabel(p) || '未填写') + ' · 客户 ' + esc(p.client.company || '未填写客户名称') + '</div></div>' +
-    '<div class="detail-actions"><button class="btn btn-sm" data-action="switch-project" title="搜索并切换到另一个项目档案（不用返回表格）">' + icon('search') + '切换项目</button>' +
+    '<div class="detail-actions"><button class="btn btn-sm" data-action="copy-info" data-kind="project" data-id="' + esc(p.id) + '" title="复制这一条，直接发给同事">' + icon('copy') + '复制这一条</button>' +
+    '<button class="btn btn-sm" data-action="switch-project" title="搜索并切换到另一个项目档案（不用返回表格）">' + icon('search') + '切换项目</button>' +
     '<button class="btn btn-sm" data-action="project-back-table" title="返回项目表格">' + icon('left') + '返回表格</button>' +
     '<button class="btn btn-sm" data-action="edit-project" data-id="' + esc(p.id) + '">' + icon('edit') + '编辑</button>' +
     '<button class="btn btn-sm" data-action="project-report" data-id="' + esc(p.id) + '" data-value="cutover">' + icon('clipboard') + '生成报告</button>' +
@@ -5686,9 +5914,12 @@ function projectsDetailBody() {
 
   const tlCount = projectTimeline(p.id).length;
   const projectEv = '<div class="card panel" style="margin-top:16px"><div class="panel-head">' +
-    '<div class="panel-title">项目时间线</div>' +
-    '<span class="section-desc">安排 · 问题 · 设备 · 授权 · 交付物 · 知识，共 ' + tlCount + ' 条</span>' +
-    '<button class="btn btn-sm btn-ghost" data-action="project-timeline" data-id="' + esc(p.id) + '">查看全部</button></div>' +
+    '<div class="panel-title">项目时间线<span class="panel-acts wl-head-acts">' +
+      '<button class="btn btn-sm" data-action="worklog-new" data-project="' + esc(p.id) + '" title="刚做完的零碎工作随手记一笔">' +
+        icon('check') + '记小事</button>' +
+      '<button class="btn btn-sm btn-ghost" data-action="project-timeline" data-id="' + esc(p.id) + '">查看全部</button>' +
+    '</span></div>' +
+    '<span class="section-desc">安排 · 小事 · 问题 · 设备 · 授权 · 交付物 · 知识，共 ' + tlCount + ' 条</span></div>' +
     timelineListHtml(p.id, 3) + '</div>';
 
   const planProgressCard = '<div class="card panel" id="projectProgressCard"><div class="mini-head">' +
@@ -5712,7 +5943,7 @@ function projectsDetailBody() {
       (l.detail ? '<div class="issue-detail">' + leftoverRegDetailHtml(l) + '</div>' : '') +
       (last && last.text ? lastUpdateLine(last, esc(mdText(last.text))) : '') +
       (l.solution ? '<div class="solution-box">最终结论：' + esc(mdText(l.solution)) + '</div>' : '') + '</div>' +
-      '<div class="list-row-side"><button class="btn btn-sm" data-action="open-issue" data-id="' + esc(l.id) + '">跟进</button>' +
+      '<div class="list-row-side"><button class="btn btn-sm" data-action="open-issue" data-id="' + esc(l.id) + '">' + logActLabel(l) + '</button>' +
       '<button class="icon-btn" data-action="edit-log" data-id="' + esc(l.id) + '" title="编辑">' + icon('edit') + '</button></div></div>';
   }).join('') : emptyBox('暂无关联事项', '在当天安排中记录问题、待办与备忘；问题也可以在「问题跟进」里新建');
 
@@ -5800,8 +6031,15 @@ function projectsDetailBody() {
         '<div class="acc-under acc-under-flat">' + orphanAccs.map(accLine).join('') + '</div></div>' : '')
     : emptyBox('暂无设备与账号', '登记设备型号、序列号与保修信息；账号直接挂在对应设备下面');
 
+  /* 结了项的项目档案以回看为主：补录历史资料仍然允许（结项后补交付物是常事），
+     但页面第一屏就要说清楚它已经不是「在推进的项目」，否则看起来和进行中的一模一样 */
+  const doneTip = p.status === 'done'
+    ? '<div class="closed-note" style="margin-bottom:14px">' + icon('check') +
+      '<span>这个项目<strong>已结项</strong>：档案以回看为主，仍可补录安排、交付物与知识，但不再计入在办项目统计。要重新推进，把项目状态改回「进行中」。</span></div>'
+    : '';
+
   /* 进了某个项目就不再摆左侧项目列表（太占地方、也没必要）：改成单列，靠标题区「切换项目」搜索切换 */
-  return '<div class="project-layout project-layout-single"><div>' + head + infoCard + projectEv + memberCard +
+  return '<div class="project-layout project-layout-single"><div>' + head + doneTip + infoCard + projectEv + memberCard +
     planProgressCard +
     /* 问题 / 待办 / 备忘 与 设备与账号 并排：一个是「项目还剩哪些事」，一个是「现场有哪些设备和账号」，
        两栏一起看才像一张项目全景，也省掉一屏的纵向滚动 */
@@ -5832,7 +6070,9 @@ function projectsDetailBody() {
                 '<span class="tag ' + cat.cls + '">' + cat.label + '</span>' +
                 '<b>' + esc(k.title) + '</b>' +
                 '<span>' + esc(k.summary || tlClip(k.body, 70)) + '</span></button>';
-            }).join('') + '</div>'
+            }).join('') +
+            (knowledgeOfProject(p.id).length > 6
+              ? '<div class="fc-more">共 ' + knowledgeOfProject(p.id).length + ' 条，这里只列最近 6 条；全部可在「知识库」搜到</div>' : '') + '</div>'
           : '<div class="att-empty">还没有沉淀知识。点右上角「新建知识」或在知识库页添加，项目里就能查到。</div>') +
       '</div>' +
     '</div>' +
@@ -5949,6 +6189,7 @@ function reviewFilterMatch(p, f) {
   if (f === 'noCheckin') return !checkinOk(p);
   if (f === 'noHours') return !hoursFilled(p);
   if (f === 'noDispatch') return dispatchNeeded(p) && !dispatchOk(p);
+  if (f === 'otPending') return isOt(p) && !reviewOkOf('ot', reviewStateOf(p, 'ot'));
   if (f === 'applied') return settleOf(p).key === 'applied';
   if (f === 'settled') return settleOf(p).key === 'settled';
   return true;
@@ -6053,18 +6294,18 @@ function confirmCellHtml(p) {
     const manual = p.confirmMode === 'manual';
     const miss = (p.confirmMiss || []).map(k => (reviewItem(k) || {}).label).filter(Boolean);
     return '<button class="confirm-btn done' + (manual ? ' is-manual' : '') + '" data-action="review-confirm" data-id="' + esc(p.id) + '" data-value="off" ' +
-      'title="' + esc(fmtTime(p.confirmedAt) + (manual ? ' 手动确认（未满足：' + miss.join('、') + '，已确认处置）' : ' 三项已齐，自动确认')) +
+      'title="' + esc(fmtTime(p.confirmedAt) + (manual ? ' 手动确认（未满足：' + miss.join('、') + '，已确认处置）'  : ' 各项已齐，自动确认')) +
         '；派单 / 打卡 / 工时 已锁定，点这里撤销确认后可修改">' +
       icon('check') + '<span>' + (manual ? '手动确认' : '已确认') + '</span><em>' + esc(fmtTime(p.confirmedAt).split(' ')[0]) + '</em></button>';
   }
   const miss = confirmMissing(p);
   if (!miss.length) {
     return '<button class="confirm-btn ready" data-action="review-confirm" data-id="' + esc(p.id) + '" data-value="on" ' +
-      'title="三项已齐，点击确认">确认复核</button>';
+      'title="各项已齐，点击确认">确认复核</button>';
   }
   if (reviewInitial(p)) {
     return '<button class="confirm-btn onekey" data-action="review-row-all-yes" data-id="' + esc(p.id) + '" ' +
-      'title="三项都还是初始状态，还没开始核对：一键把派单 / 打卡 / 工时 全设为「已」，补上时段预估工时并自动复核确认。' +
+      'title="各项都还是初始状态，还没开始核对：一键把派单 / 打卡 / 工时（加班安排含「已申请」）全设为「已」，补上时段预估工时并自动复核确认。' +
       '若实际有缺口，请逐项改状态后再手动确认">' +
       icon('check') + '<span>一键设为已</span></button>';
   }
@@ -6075,6 +6316,16 @@ function confirmCellHtml(p) {
 }
 /* 复核行里的状态小签：只为「看得见」，不参与任何校验 —— 软提醒，不拦操作 */
 function resultBadgeHtml(p) { return planStatusMiniHtml(p); }
+/* 复核行里的加班格：只有打了加班标记的安排才有内容，
+   不是加班的整行留一个「—」，让「这一列对我是空的」也有个明确说法。 */
+function otCellHtml(p) {
+  if (!isOt(p)) return '<td class="rv-cell ot-cell is-none"><span class="muted">—</span></td>';
+  const k = OT_KIND[otKindOf(p)];
+  return '<td class="rv-cell ot-cell">' + reviewSelectHtml(p, reviewItem('ot'), 'review-select-sm') +
+    '<div class="cell-sub" title="' + esc(k.label + (p.otNo ? ' · 单号 ' + p.otNo : '') +
+      (p.otNote ? ' · ' + p.otNote : '')) + '">' +
+    esc(k.short + '加班') + (p.otNo ? ' · ' + esc(p.otNo) : '') + '</div></td>';
+}
 function reviewRowHtml(p, opt) {
   opt = opt || {};
   const proj = projectById(p.projectId);
@@ -6095,6 +6346,7 @@ function reviewRowHtml(p, opt) {
     '<td class="rv-cell">' + reviewSelectHtml(p, reviewItem('checkin'), 'review-select-sm') + '</td>' +
     '<td class="rv-cell"><div class="rv-row rv-hours">' + hoursCellHtml(p, opt) +
       reviewSelectHtml(p, reviewItem('hours'), 'review-select-sm') + '</div></td>' +
+    (opt.withOt ? otCellHtml(p) : '') +
     '<td class="wk-confirm">' + confirmCellHtml(p) + '</td>' +
     '<td><input class="review-note" data-review-note="' + esc(p.id) + '" value="' +
       esc(p.reviewNote || '') + '" placeholder="复核备注（选填）"></td>' +
@@ -6139,7 +6391,7 @@ function reviewNavHtml() {
       '<button class="btn btn-sm" data-action="settle-help">工作复核规则</button>' +
       '<button class="btn btn-sm' + (editableN ? ' btn-primary' : '') + '" data-action="review-all-yes"' +
         (editableN ? '' : ' disabled') + ' title="' + (editableN
-          ? '把当前范围未锁定的 ' + editableN + ' 条安排，派单 / 打卡 / 工时 一键全设为「已」；工时空缺按时段预估补录，三项齐后自动复核确认'
+          ? '把当前范围未锁定的 ' + editableN + ' 条安排，派单 / 打卡 / 工时（加班安排含「加班已申请」）一键全设为「已」；工时空缺按时段预估补录，各项齐后自动复核确认'
           : '当前范围没有可修改的安排（都已复核确认或同段已锁定）') + '">' +
         icon('check') + '一键确认</button>' +
       '<button class="btn btn-sm" data-action="review-bulk" title="打卡记为已打卡，并按时段预估补工时">' + icon('check') + '一键补齐</button>' +
@@ -6154,7 +6406,8 @@ function reviewKpiHtml(list) {
   return '<div class="stat-grid stat-grid-4">' +
     '<div class="stat-card"><div class="stat-top"><span>复核完成率</span><span class="stat-ico bg-blue">' + icon('clipboard') + '</span></div>' +
       '<div class="stat-value">' + st.rate + '%</div><div class="stat-foot">已确认 ' + st.confirmed + ' / ' + st.total +
-      ' 条 · 待确认 ' + st.ready + ' 条 · 三项未齐 ' + (st.total - st.complete) + ' 条' +
+      ' 条 · 待确认 ' + st.ready + ' 条 · 未齐 ' + (st.total - st.complete) + ' 条' +
+      (st.ot && st.ot.total ? ' · 加班 ' + st.ot.total + ' 条（已申请 ' + st.ot.yes + '）' : '') +
       (st.retired ? ' · 退场 ' + st.retired + ' 条不计入' : '') + '</div></div>' +
     '<div class="stat-card"><div class="stat-top"><span>缺打卡</span><span class="stat-ico ' + (sst.miss.checkin ? 'bg-red' : 'bg-green') + '">' + icon('alert') + '</span></div>' +
       '<div class="stat-value">' + sst.miss.checkin + '<small>条</small></div>' +
@@ -6179,10 +6432,11 @@ function reviewAlertHtml(list) {
   }
   const facts = [
     late.length ? '超 ' + STALE_DAYS + ' 天未复核 ' + late.length + ' 条' : '',
-    st.ready ? '三项已齐待确认 ' + st.ready + ' 条' : '',
+    st.ready ? '各项已齐待确认 ' + st.ready + ' 条' : '',
     sst.miss.checkin ? '缺打卡 ' + sst.miss.checkin : '',
     sst.miss.hours ? '缺工时 ' + sst.miss.hours : '',
-    sst.miss.dispatch ? '派单未满足 ' + sst.miss.dispatch : ''
+    sst.miss.dispatch ? '派单未满足 ' + sst.miss.dispatch : '',
+    st.ot && st.ot.no ? '加班未申请 ' + st.ot.no : ''
   ].filter(Boolean).join(' · ');
   return '<div class="review-alert ' + (late.length ? 'warn' : '') + '">' +
     '<span class="ra-ico">' + (late.length ? icon('alert') : icon('clipboard')) + '</span>' +
@@ -6220,6 +6474,8 @@ function reviewFilterHtml(list) {
   opts.push(['noCheckin', '缺打卡 ' + sst.miss.checkin]);
   opts.push(['noHours', '缺工时 ' + sst.miss.hours]);
   opts.push(['noDispatch', '派单未满足 ' + sst.miss.dispatch]);
+  const otBad = list.filter(p => isOt(p) && !reviewOkOf('ot', reviewStateOf(p, 'ot'))).length;
+  if (otBad) opts.push(['otPending', '加班未申请 / 待确认 ' + otBad]);
   opts.push(['applied', '已申请 ' + sst.applied]);
   opts.push(['settled', '已结算 ' + sst.settled]);
   return '<div class="filter-bar"><div class="seg seg-soft">' +
@@ -6230,19 +6486,24 @@ function reviewFilterHtml(list) {
 /* ---- 按时间：逐条复核 ---- */
 function reviewTimeTable(list) {
   const rows = list.filter(p => reviewFilterMatch(p, state.reviewFilter));
+  /* 加班列只在这个范围真的有加班安排时才出现：没有加班的人不必为它让出宽度 */
+  const withOt = rows.some(isOt);
   const body = rows.length ? rows.map(p => reviewRowHtml(p, {
-    slotLeader: isSlotLeader(rows, p), slotCount: slotPlans(p).length
+    slotLeader: isSlotLeader(rows, p), slotCount: slotPlans(p).length, withOt: withOt
   })).join('')
-    : '<tr><td colspan="11">' + emptyBox('没有符合条件的安排', '换个范围或筛选条件看看') + '</td></tr>';
+    : '<tr><td colspan="' + (withOt ? 12 : 11) + '">' + emptyBox('没有符合条件的安排', '换个范围或筛选条件看看') + '</td></tr>';
   return '<div class="card" style="overflow-x:auto"><table class="issue-table review-table"><thead><tr>' +
     '<th>日期</th><th>时段</th><th>项目档案</th><th>工作内容</th><th>实施人员</th>' +
-    '<th>派单</th><th>打卡</th><th>工时</th><th>复核确认</th><th>复核备注</th><th>操作</th>' +
+    '<th>派单</th><th>打卡</th><th>工时</th>' + (withOt ? '<th>加班</th>' : '') +
+    '<th>复核确认</th><th>复核备注</th><th>操作</th>' +
     '</tr></thead><tbody>' + body + '</tbody></table></div>' +
     '<div class="hint-bar">复核顺序：<b>先派单 → 再确认打卡 → 最后填工时</b>，没派单、没打卡的工时不算有效工时。' +
     '每项<b>互斥单选</b>：派单「已派单 / 未派单 / 未申请」、打卡「已打卡 / 未打卡 / 待确认」、工时「已填写 / 未填写」；除「已」外都<b>标红</b>并算未满足。' +
-    '三项都是「已」→ <b>自动复核确认</b>；<b>三项全初始</b>（未申请 / 待确认 / 未填写）时，复核确认格给蓝色「<b>一键设为已</b>」，点一下把三项全设已、补时段预估工时并自动确认；' +
-    '只要动过任一项，除「已确认」外都算非正常状态，未齐一律<b>手动确认</b>并二次确认处置（督促项目经理派单 / 处理打卡异常 / 跟进工时填写），也可用工具栏「一键确认」批量处理。' +
-    '<b>已复核确认后，派单 / 打卡 / 工时 全部锁定</b>（带锁图标），需先点「已确认」把复核状态改回未确认，才能再改。' +
+    '<b>加班</b>的安排多一项「<b>这次加班是否已申请</b>」（已申请 / 未申请 / 无需申请 / 待确认）：' +
+    '这只是<b>提醒</b>加过班要记得提交申请，结论会记下来并出现在加班台账里，<b>不阻止自动确认、不算签字缺口</b>。' +
+    '派单 / 打卡 / 工时三项都是「已」→ <b>自动复核确认</b>；三项<b>全初始</b>（未申请 / 待确认 / 未填写）时，复核确认格给蓝色「<b>一键设为已</b>」；' +
+    '只要动过任一项，除「已确认」外都算非正常状态，未齐一律<b>手动确认</b>并二次确认处置（督促项目经理派单 / 处理打卡异常 / 跟进工时填写）。' +
+    '<b>已复核确认后，派单 / 打卡 / 工时 / 加班 全部锁定</b>（带锁图标），需先点「已确认」把复核状态改回未确认，才能再改。' +
     '工时按<b>日期 + 时段</b>合计：同一时段有多条安排时只填一个数，其余行显示「同段 N 条」，不会重复计。' +
     '超 ' + STALE_DAYS + ' 天没确认的行会标红提醒。</div>';
 }
@@ -6267,10 +6528,11 @@ function managerGroupsHtml(month) {
         esc(proj.name) + '<em>' + esc(proj.code || '') + '</em></span>' : '';
     }).join('');
     const rows = g.plans.filter(p => reviewFilterMatch(p, f));
+    const withOt = rows.some(isOt);
     const tbody = rows.length ? rows.map(p => reviewRowHtml(p, {
-      noPeriod: true, slotLeader: isSlotLeader(rows, p), slotCount: slotPlans(p).length
+      noPeriod: true, slotLeader: isSlotLeader(rows, p), slotCount: slotPlans(p).length, withOt: withOt
     })).join('')
-      : '<tr><td colspan="10">' + emptyBox('这条筛选下没有工作', '切换到「全部」看看') + '</td></tr>';
+      : '<tr><td colspan="' + (withOt ? 11 : 10) + '">' + emptyBox('这条筛选下没有工作', '切换到「全部」看看') + '</td></tr>';
     return '<div class="card settle-group">' +
       '<div class="sg-head"><div class="sg-who">' +
         (g.managerId ? personAvatar(personById(g.managerId), 'large') : '<span class="person-avatar large" style="background:#c3cbd9">?</span>') +
@@ -6290,7 +6552,7 @@ function managerGroupsHtml(month) {
           '<button class="btn btn-sm ' + (cpy ? 'btn-copied' : 'btn-primary') + '" data-action="dispatch-modal" data-key="' + esc(g.key) + '" data-month="' + esc(month) + '">' +
             icon('clipboard') + (gst.miss.dispatch ? '申请派单（' + gst.miss.dispatch + ' 条）' : '派单申请单') + copyBadgeHtml(cpy) + '</button>' +
           '<button class="btn btn-sm' + (rst.ready ? ' btn-primary' : '') + '" data-action="review-confirm-group" data-key="' + esc(g.key) + '"' +
-            (g.plans.length - rst.confirmed ? '' : ' disabled') + ' title="' + (rst.ready ? '把这位经理名下三项已齐的 ' + rst.ready + ' 条批量确认' : '还有未满足项时会先问一次「是否已处置」') + '">' +
+            (g.plans.length - rst.confirmed ? '' : ' disabled') + ' title="' + (rst.ready ? '把这位经理名下各项已齐的 ' + rst.ready + ' 条批量确认' : '还有未满足项时会先问一次「是否已处置」') + '">' +
             icon('check') + (rst.ready ? '整组确认 ' + rst.ready + ' 条'
               : (g.plans.length - rst.confirmed ? '整组确认 ' + (g.plans.length - rst.confirmed) + ' 条' : '整组已确认')) + '</button>' +
           '<button class="btn btn-sm" data-action="settle-fill-hours" data-key="' + esc(g.key) + '">按预估补工时</button>' +
@@ -6300,6 +6562,7 @@ function managerGroupsHtml(month) {
         '<span class="sg-progress"><i style="width:' + gst.rate + '%"></i><em>' + gst.rate + '% 可结算</em></span></div>' +
       '<div class="sg-table-wrap"><table class="issue-table settle-table"><thead><tr>' +
         '<th>日期</th><th>项目档案</th><th>工作内容</th><th>实施人员</th><th>派单</th><th>打卡</th><th>工时</th>' +
+        (withOt ? '<th>加班</th>' : '') +
         '<th>复核确认</th><th>复核备注</th><th></th>' +
       '</tr></thead><tbody>' + tbody + '</tbody></table></div></div>';
   }).join('') + batchLogHtml(month) +
@@ -6354,7 +6617,7 @@ function leaveSummaryHtml(month) {
     '<div class="ls-main"><b>' + settleMonthLabel(month) + '请假 ' + st.total + ' 条 · ' + st.hours + ' 小时</b>' +
     '<span>' + esc(types) + (people ? ' · ' + esc(people) : '') +
       '。请假不挂项目、不走派单与复核，也不进下面的工时结算。</span></div>' +
-    '<button class="btn btn-sm" data-action="goto" data-view="leave" data-leave-month="' + month + '">查看请假记录</button></div>';
+    '<button class="btn btn-sm" data-action="goto" data-view="leave" data-leave-month="' + month + '">查看考勤记录</button></div>';
 }
 
 /* 取消 / 顺延条：这两种当天已经退场，不进复核分母。
@@ -6459,11 +6722,13 @@ function leaveKpiHtml(month, list) {
         : '本月无请假') + '</div></div>' +
     '</div>';
 }
-function leaveTypeMini(byType) {
+function leaveTypeMini(byType, dict) {
+  const D = dict || LEAVE_TYPE;
+  const cls = dict ? 'ot' : 'lt';
   const keys = Object.keys(byType || {}).sort((a, b) => byType[b] - byType[a]);
   if (!keys.length) return '<span class="muted">—</span>';
   return '<span class="leave-tags">' + keys.map(k =>
-    '<span class="leave-tag lt-' + k + '">' + esc(LEAVE_TYPE[k] || k) +
+    '<span class="leave-tag ' + cls + '-' + k + '">' + esc(D[k] || k) +
       (byType[k] > 1 ? ' ×' + byType[k] : '') + '</span>').join('') + '</span>';
 }
 function leaveDatesText(plans) {
@@ -6517,8 +6782,28 @@ function leaveListTableHtml(list) {
     '<th>日期</th><th>时段</th><th>人员</th><th>假别</th><th>说明</th><th>折合工时</th><th>操作</th>' +
     '</tr></thead><tbody>' + rows + '</tbody></table></div>';
 }
+/* ============ 考勤记录：请假 / 加班 ============
+ * 两者是同一套「这条安排是不是正常上班」的例外，数据和界面都同构：
+ *   · 都是 plan 上的一个标记（kind=leave / ot=true），都占「日期 + 时段」
+ *   · 请假不进复核；加班照常复核，只是多一项「是否已申请」
+ * 所以台账合成一页两个页签，共用月份、按人 / 明细两个视角、导出。
+ * 分开的只是统计口径：请假看假别，加班看档位与申请结论。 */
+function attendanceTab() { return state.leaveTab === 'ot' ? 'ot' : 'leave'; }
+function attendanceTabsHtml(month) {
+  const tab = attendanceTab();
+  const nLeave = leaveScopePlans(month).length;
+  const nOt = otScopePlans(month).length;
+  const btn = (k, label, n) => '<button class="att-tab' + (tab === k ? ' active' : '') +
+    '" data-action="leave-tab" data-value="' + k + '">' + label + '<b>' + n + '</b>' +
+    '<span class="att-tab-note">' + (k === 'leave' ? '不在岗' : '超时在岗') + '</span></button>';
+  return '<div class="att-tabs">' + btn('leave', '请假', nLeave) + btn('ot', '加班', nOt) + '</div>';
+}
 function leaveBody() {
   const month = state.leaveMonth;
+  const tab = attendanceTab();
+  return attendanceTabsHtml(month) + (tab === 'ot' ? otBodyInner(month) : leaveBodyInner(month));
+}
+function leaveBodyInner(month) {
   const monthPlans = leaveScopePlans(month);
   const tail = '<div class="hint-bar">折合工时按上午 / 下午 4h、晚上 4h、全天 8h 折算，同一天同一时段只算一次。' +
     '请假就是一条特殊的<b>工作安排</b>（类型 = 请假），所以占用「日期 + 时段」，' +
@@ -6536,6 +6821,193 @@ function leaveBody() {
   const list = leaveFilteredPlans(month);
   return leaveBarHtml(month) + leaveKpiHtml(month, list) + leaveTypeChipsHtml(month) +
     (state.leaveDim === 'person' ? leavePersonTableHtml(list) : leaveListTableHtml(list)) + tail;
+}
+
+/* ---- 加班台账 ---- */
+function otScopePlans(month) {
+  return DATA.plans.filter(p => isOt(p) && String(p.date).slice(0, 7) === month);
+}
+function otFilteredPlans(month) {
+  const kw = state.leaveKeyword.trim().toLowerCase();
+  return otScopePlans(month).filter(p => {
+    if (state.otKind !== 'all' && otKindOf(p) !== state.otKind) return false;
+    if (state.otApplyFilter !== 'all' && otApplyOf(p) !== state.otApplyFilter) return false;
+    if (!kw) return true;
+    return [mdText(p.title), mdText(p.note), otKindLabel(p), (OT_APPLY[otApplyOf(p)] || {}).label || '',
+      staffLabel(p), p.date, p.otNo, p.otNote].join(' ').toLowerCase().includes(kw);
+  }).sort((a, b) => a.date.localeCompare(b.date) ||
+    (PLAN_PERIOD[periodOf(a)].order - PLAN_PERIOD[periodOf(b)].order));
+}
+/* 按人汇总：一条加班挂了两个人，两个人各算一次（两个人都加了） */
+function otPersonGroups(plans) {
+  const map = new Map();
+  plans.forEach(p => {
+    const ids = staffIdsOf(p);
+    (ids.length ? ids : ['']).forEach(id => {
+      const k = id || '__none';
+      if (!map.has(k)) map.set(k, { id: id, plans: [] });
+      map.get(k).plans.push(p);
+    });
+  });
+  return Array.from(map.values()).map(g => {
+    const m = SettleCore.otStats(DATA, g.plans);
+    return { id: g.id, plans: g.plans, total: m.total, hours: m.hours, days: m.dayCount,
+      byKind: m.byKind, byApply: m.byApply };
+  }).sort((a, b) => b.hours - a.hours || b.total - a.total);
+}
+function otBarHtml(month) {
+  /* 年度累计按「同一年」直接算，不跨年 */
+  const yst = SettleCore.otStats(DATA,
+    DATA.plans.filter(p => isOt(p) && String(p.date).slice(0, 4) === month.slice(0, 4)));
+  /* 与请假页共用 leaveDim：同一个人看两种台账，视角切换要跟着走 */
+  const dimSeg = '<div class="seg">' +
+    [['person', '按人汇总'], ['list', '明细列表']].map(([k, label]) =>
+      '<button class="' + (state.leaveDim === k ? 'active' : '') + '" data-action="leave-dim" data-value="' + k + '">' + label + '</button>').join('') +
+    '</div>';
+  return '<div class="filter-bar leave-bar">' +
+    '<button class="btn btn-icon" data-action="leave-prev" title="上个月">' + icon('left') + '</button>' +
+    '<input type="month" id="leaveMonth" class="month-input" value="' + esc(month) + '">' +
+    '<button class="btn btn-icon" data-action="leave-next" title="下个月">' + icon('right') + '</button>' +
+    '<button class="btn btn-sm" data-action="leave-now">回到本月</button>' +
+    dimSeg +
+    '<span class="muted leave-year-note">' + month.slice(0, 4) + ' 年累计 ' + yst.total + ' 条 · ' + yst.hours + ' 小时 · ' +
+      '已申请 ' + yst.appliedTotal + ' 条 · 未申请 ' + yst.unapplied + ' 条</span>' +
+    '</div>';
+}
+function otKpiHtml(month, list) {
+  const st = SettleCore.otStats(DATA, list);
+  const people = Object.keys(st.byPerson).length;
+  const kinds = Object.keys(st.byKind).length;
+  const kindKeys = Object.keys(st.byKind).sort((a, b) => st.byKind[b] - st.byKind[a]);
+  const topKind = kindKeys[0];
+  /* 两种档位打平时不硬说「最多」，免得误导 */
+  const topTie = kindKeys.length > 1 && st.byKind[kindKeys[0]] === st.byKind[kindKeys[1]];
+  const bad = st.unapplied + st.needConfirm;
+  return '<div class="stat-grid stat-grid-4">' +
+    '<div class="stat-card"><div class="stat-top"><span>加班条数</span><span class="stat-ico bg-orange">' + icon('clock') + '</span></div>' +
+      '<div class="stat-value">' + st.total + '<small>条</small></div>' +
+      '<div class="stat-foot">涉及 ' + kinds + ' 种档位' +
+        (topKind && !topTie ? ' · ' + esc(OT_KIND[topKind].short) + '最多' : '') + '</div></div>' +
+    '<div class="stat-card"><div class="stat-top"><span>加班工时</span><span class="stat-ico bg-purple">' + icon('clock') + '</span></div>' +
+      '<div class="stat-value">' + st.hours + '<small>小时</small></div>' +
+      '<div class="stat-foot">同一天同一时段只算一次</div></div>' +
+    '<div class="stat-card"><div class="stat-top"><span>加班人数</span><span class="stat-ico bg-blue">' + icon('users') + '</span></div>' +
+      '<div class="stat-value">' + people + '<small>人</small></div>' +
+      '<div class="stat-foot">' + (people ? '人均 ' + Math.round(st.hours / people * 10) / 10 + ' 小时'
+        : (st.total ? st.noStaff + ' 条还没指定人员' : '本月没有人加班')) + '</div></div>' +
+    '<div class="stat-card"><div class="stat-top"><span>未申请 / 待确认</span><span class="stat-ico ' + (bad ? 'bg-red' : 'bg-green') + '">' + icon('alert') + '</span></div>' +
+      '<div class="stat-value">' + bad + '<small>条</small></div>' +
+      '<div class="stat-foot">已申请 ' + st.appliedTotal + ' · 无需申请 ' + (st.byApply.none || 0) + '</div></div>' +
+    '</div>';
+}
+function otKindChipsHtml(month) {
+  const all = otScopePlans(month);
+  const st = SettleCore.otStats(DATA, all);
+  const item = (k, label, n, act) => '<button class="leave-chip' + (state.otKind === k ? ' is-on' : '') +
+    '" data-action="ot-kind" data-value="' + k + '">' + esc(label) + (n ? '<b>' + n + '</b>' : '') + '</button>';
+  const applyItem = (k, label, n) => '<button class="leave-chip' + (state.otApplyFilter === k ? ' is-on' : '') +
+    '" data-action="ot-apply-filter" data-value="' + k + '">' + esc(label) + (n ? '<b>' + n + '</b>' : '') + '</button>';
+  return '<div class="leave-types">' +
+    '<span class="leave-chips-label">档位</span>' +
+    item('all', '全部', st.total) +
+    Object.keys(OT_KIND).filter(k => (st.byKind[k] || 0) > 0)
+      .map(k => item(k, OT_KIND[k].short, st.byKind[k])).join('') +
+    '<span class="leave-chips-divider"></span>' +
+    '<span class="leave-chips-label">申请</span>' +
+    applyItem('all', '全部', st.total) +
+    Object.keys(OT_APPLY).filter(k => (st.byApply[k] || 0) > 0)
+      .map(k => applyItem(k, OT_APPLY[k].label, st.byApply[k])).join('') +
+    '</div>';
+}
+function otDatesText(plans) {
+  const list = plans.slice().sort((a, b) => a.date.localeCompare(b.date));
+  const shown = list.slice(0, 4).map(p => fmtCN(p.date).replace('月', '/').replace('日', '') +
+    (periodOf(p) === 'allday' ? '' : ' ' + PLAN_PERIOD[periodOf(p)].label.charAt(0)));
+  return esc(shown.join('、')) + (list.length > 4 ? ' 等 ' + list.length + ' 条' : '');
+}
+function otPersonTableHtml(list) {
+  const groups = otPersonGroups(list);
+  if (!groups.length) return '<div class="card">' +
+    emptyBox('这个月没有加班记录', '在「工作安排」里勾上「这条算加班」，或换个筛选条件看看') + '</div>';
+  const rows = groups.map(g => {
+    const p = g.id ? personById(g.id) : null;
+    const bad = (g.byApply.no || 0) + (g.byApply.pending || 0);
+    return '<tr>' +
+      '<td><div class="person-cell">' + (p ? personAvatar(p) : '<span class="acct-ava">?</span>') +
+        '<div><b>' + (p ? esc(p.name) : '未指定人员') + '</b>' +
+        '<div class="cell-sub">' + esc((p && [p.department, p.role].filter(Boolean).join(' · ')) || '—') + '</div></div></div></td>' +
+      '<td class="wk-mono">' + g.total + ' 条</td>' +
+      '<td><b>' + g.hours + '</b> 小时</td>' +
+      '<td>' + g.days + ' 天</td>' +
+      '<td>' + leaveTypeMini(g.byKind, OT_KIND_LABEL) + '</td>' +
+      '<td>' + (bad ? '<span class="tag tag-red">待补 ' + bad + ' 条</span>' : '<span class="tag tag-green">均已确认</span>') + '</td>' +
+      '<td class="leave-dates">' + otDatesText(g.plans) + '</td>' +
+      '<td class="nowrap"><button class="link-btn" data-action="leave-person" data-id="' + esc(g.id) + '" ' +
+        'data-name="' + esc(p ? p.name : '') + '">看明细</button></td></tr>';
+  }).join('');
+  return '<div class="card" style="overflow-x:auto"><table class="issue-table leave-table"><thead><tr>' +
+    '<th>人员</th><th>条数</th><th>加班工时</th><th>涉及天数</th><th>档位构成</th><th>申请情况</th><th>加班日期</th><th>操作</th>' +
+    '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
+    '<div class="hint-bar">按人汇总：一条加班挂了两个人，两个人各算一次。点「看明细」跳到明细列表并自动筛这个人。</div>';
+}
+function otListTableHtml(list) {
+  if (!list.length) return '<div class="card">' +
+    emptyBox('这个月没有符合条件的加班记录', '换个月份、清零筛选条件，或到「工作安排」里把某条安排勾成加班') + '</div>';
+  const rows = list.map(p => {
+    const ap = OT_APPLY[otApplyOf(p)] || OT_APPLY.pending;
+    return '<tr>' +
+      '<td class="wk-mono nowrap">' + esc(fmtCN(p.date)) + '<div class="cell-sub">' + WEEK_FULL_NAMES[dowOf(p.date)] + '</div></td>' +
+      '<td><span class="tag ' + (PLAN_PERIOD[periodOf(p)] || PLAN_PERIOD.allday).cls + '">' +
+        (PLAN_PERIOD[periodOf(p)] || PLAN_PERIOD.allday).label + '</span></td>' +
+      '<td>' + esc(staffLabel(p) || '未指定人员') + '</td>' +
+      '<td>' + leaveTypeMini({ [otKindOf(p)]: 1 }, OT_KIND_LABEL) + '</td>' +
+      '<td>' + esc(mdText(p.title) || '—') + (p.note ? '<div class="cell-sub">' + esc(mdText(p.note)) + '</div>' : '') + '</td>' +
+      '<td><span class="rv-pill ' + ap.cls + '">' + esc(ap.label) + '</span>' +
+        (p.otNo ? '<div class="cell-sub">' + esc(p.otNo) + '</div>' : '') + '</td>' +
+      '<td class="wk-mono">' + (SettleCore.hoursOf(DATA, p) || 0) + ' h</td>' +
+      '<td class="nowrap">' +
+        '<button class="icon-btn" data-action="review-plan" data-id="' + esc(p.id) + '" title="去复核这条加班">' + icon('clipboard') + '</button>' +
+        '<button class="icon-btn" data-action="edit-plan" data-id="' + esc(p.id) + '" title="编辑这条安排">' + icon('edit') + '</button>' +
+      '</td></tr>';
+  }).join('');
+  return '<div class="card" style="overflow-x:auto"><table class="issue-table leave-table"><thead><tr>' +
+    '<th>日期</th><th>时段</th><th>人员</th><th>加班档位</th><th>工作内容</th><th>加班申请</th><th>工时</th><th>操作</th>' +
+    '</tr></thead><tbody>' + rows + '</tbody></table></div>';
+}
+function otBodyInner(month) {
+  const monthPlans = otScopePlans(month);
+  const tail = '<div class="hint-bar">加班就是<b>正常的工作安排加一个标记</b>：挂的项目、派单、打卡、工时都不变，' +
+    '只是复核时多确认一项「这次加班是否已申请」。工时沿用「日期 + 时段」那一格，<b>不另记一份</b>，' +
+    '所以加班台账里的工时和结算里的是同一份。档位按日期性质建议（工作日 / 休息日 / 法定节假日），可以手动改；' +
+    '改档位或取消加班会让已签的复核确认作废，避免出现「签过字但口径变了」。</div>';
+  if (!monthPlans.length) {
+    return otBarHtml(month) +
+      '<div class="card leave-empty">' +
+        emptyBox(settleMonthLabel(month) + '还没有加班记录', '加班不是一种假：排一条正常工作安排，勾上「这条算加班」，复核时就会多一项「是否已申请」') +
+        '<div class="leave-empty-act"><button class="btn btn-primary" data-action="new-plan">' +
+          icon('plus') + '新增一条安排</button></div>' +
+      '</div>' + tail;
+  }
+  const list = otFilteredPlans(month);
+  return otBarHtml(month) + otKpiHtml(month, list) + otKindChipsHtml(month) +
+    (state.leaveDim === 'person' ? otPersonTableHtml(list) : otListTableHtml(list)) + tail;
+}
+function exportOtCsv() {
+  const month = state.leaveMonth;
+  const heads = ['日期', '星期', '时段', '人员', '加班档位', '工作内容', '加班申请', '申请单号', '审批说明',
+    '工时(h)', '复核确认', '项目', '备注'];
+  const lines = otFilteredPlans(month).map(p => {
+    const proj = projectById(p.projectId);
+    return [
+      fmtFullCN(p.date), WEEK_FULL_NAMES[dowOf(p.date)], (PLAN_PERIOD[periodOf(p)] || PLAN_PERIOD.allday).label,
+      staffLabel(p), otKindLabel(p), mdText(p.title) || '', (OT_APPLY[otApplyOf(p)] || OT_APPLY.pending).label,
+      p.otNo || '', p.otNote || '', SettleCore.hoursOf(DATA, p) || 0,
+      isConfirmed(p) ? '已确认 ' + fmtTime(p.confirmedAt) : (reviewComplete(p) ? '待确认' : '未齐'),
+      proj ? proj.name : '', p.note || ''
+    ];
+  });
+  exportTableXlsx('加班记录_' + month, '加班记录', heads, lines);
+  toast('已导出 ' + lines.length + ' 条加班记录');
 }
 function exportLeaveCsv() {
   const month = state.leaveMonth;
@@ -6675,15 +7147,19 @@ function openSettleHelpModal() {
       '<div class="rule-item"><b>① 是否派单 → 已派单</b><span>下拉三选一：<b>已派单 / 未派单 / 未申请</b>，只能占一个状态。没表态时按批次推断：同一项目经理名下的工作合成一张申请单发出后即算「已派单」，还没走流程的显示「未申请」；手选或「一键确认」则以人选的为准。<b>不需要回填工单号</b>，派单格旁的小图标可打开批次申请。</span></div>' +
       '<div class="rule-item"><b>② 是否打卡 → 已打卡</b><span>下拉三选一：<b>已打卡 / 未打卡 / 待确认</b>。新安排初始是「待确认」，核对考勤后再改成已 / 未打卡。除「已」外都标红，缺打卡的工时不算有效工时。</span></div>' +
       '<div class="rule-item"><b>③ 是否填写工时 → 已填写</b><span>下拉二选一：<b>已填写 / 未填写</b>，和工时数值并排显示。工时按「日期 + 时段」记一格：同一时段放多条安排也只算一份合计，不会重复。填了小时数会自动记为「已填写」；反过来标「已填写」而工时是空的，会按「上午 / 下午 / 晚上 4h、全天 8h」自动补上。</span></div>' +
-      '<div class="rule-item"><b>④ 确认复核：先看有没有开始核对</b><span>三项都是「已」→ <b>自动确认</b>，不用手点。<b>三项全初始</b>（派单未申请 / 打卡待确认 / 工时未填写，且没填过工时、没进批次）→ 复核确认格给蓝色「<b>一键设为已</b>」，点一下把三项一次全设为「已」、补时段预估工时、自动确认并锁定。<b>只要动过任意一项</b>，就说明已进入处理流程：除「已确认」外都算非正常状态，未齐一律<b>手动确认</b>，并二次确认这些项是否已处置 —— 派单：' + REVIEW_TODO.dispatch + '；打卡：' + REVIEW_TODO.checkin + '；工时：' + REVIEW_TODO.hours + '。确认后缺口会留在复核记录里。工具栏「<b>一键确认</b>」可把当前范围未锁定行批量全设为「已」。</span></div>' +
-      '<div class="rule-item"><b>⑤ 确认即锁定</b><span>已复核确认之后，<b>派单 / 打卡 / 工时（含工时数值、日期 / 时段）全部锁定</b>，界面上显示锁图标；批量派单、一键补齐、一键确认、按预估补工时也会自动跳过。要改只有一条路：先把复核状态改回「未确认」（点「已确认」撤销确认），改完再重新确认。</span></div>' +
-      '<div class="rule-item"><b>⑥ 反馈是另一层</b><span>每条安排的状态就是它的反馈结果（未开始 / 已完成 / 部分 / 顺延 / 取消），改状态时弹窗交代产出与原因；复核判的是这份工时能不能结算 —— <b>两层各管各的，不互相覆盖</b>。顺延 / 取消的安排在工时旁标黄提醒，不拦操作，「按预估补工时」也会跳过这些时段；已复核确认的安排仍可改状态，但会留一条事件痕迹供月底对账。</span></div>' +
+      '<div class="rule-item"><b>④ 加班是否已申请（只有加班安排才有）</b><span>排期时勾了「这条算加班」，复核表里就多一列：<b>已申请 / 未申请 / 无需申请 / 待确认</b>。' +
+        '这一项<b>只是提醒</b>：提醒复核人加过班要记得提交申请，选了什么都记下来、进加班台账，<b>不影响签字</b> —— 不阻止自动确认，也不算手动确认的缺口。' +
+        '加班时数沿用上面的时段工时，<b>不另记一份</b>；加班档位（工作日 / 休息日 / 法定节假日）由日期自动建议，可在「编辑安排」里改。' +
+        '没打加班标记、却排在晚上或周末节假日的安排，复核详情里会给一条黄色提醒，点「去标记」补上即可。</span></div>' +
+      '<div class="rule-item"><b>⑤ 确认复核：先看有没有开始核对</b><span>派单 / 打卡 / 工时三项都是「已」→ <b>自动确认</b>，不用手点（加班的申请结论只是提醒，不参与判定）。<b>三项全初始</b>（派单未申请 / 打卡待确认 / 工时未填写，且没填过工时、没进批次）→ 复核确认格给蓝色「<b>一键设为已</b>」，点一下把三项一次全设为「已」、补时段预估工时、自动确认并锁定。<b>只要动过任意一项</b>，就说明已进入处理流程：除「已确认」外都算非正常状态，未齐一律<b>手动确认</b>，并二次确认这些项是否已处置 —— 派单：' + REVIEW_TODO.dispatch + '；打卡：' + REVIEW_TODO.checkin + '；工时：' + REVIEW_TODO.hours + '。确认后缺口会留在复核记录里。工具栏「<b>一键确认</b>」可把当前范围未锁定行批量全设为「已」。</span></div>' +
+      '<div class="rule-item"><b>⑥ 确认即锁定</b><span>已复核确认之后，<b>派单 / 打卡 / 工时 / 加班（含工时数值、日期 / 时段）全部锁定</b>，界面上显示锁图标；批量派单、一键补齐、一键确认、按预估补工时也会自动跳过。要改只有一条路：先把复核状态改回「未确认」（点「已确认」撤销确认），改完再重新确认。</span></div>' +
+      '<div class="rule-item"><b>⑦ 反馈是另一层</b><span>每条安排的状态就是它的反馈结果（未开始 / 已完成 / 部分 / 顺延 / 取消），改状态时弹窗交代产出与原因；复核判的是这份工时能不能结算 —— <b>两层各管各的，不互相覆盖</b>。顺延 / 取消的安排在工时旁标黄提醒，不拦操作，「按预估补工时」也会跳过这些时段；已复核确认的安排仍可改状态，但会留一条事件痕迹供月底对账。</span></div>' +
 
     '</div>' +
     '<div class="sub-head" style="margin-top:14px">两种复核视角</div>' +
     '<div class="hint-bar" style="margin:0">按时间：按天 / 周 / 月逐条过一遍，适合日常收尾。<br>按项目经理：先归集申请派单，再逐条确认或整组确认，适合月底。<br>两种视角看的是同一批数据，改哪边都同步，确认也同步。</div>' +
     '<div class="sub-head" style="margin-top:14px">状态流转</div>' +
-    '<div class="hint-bar" style="margin:0">批次流程：未申请 →（点「标记已发给经理」）→ 已申请，批次只记「什么时候发出去」；<b>经理到底派没派，以工作复核里的派单结论为准</b>，不再单独做「经理已派单」的标记。撤回批次会让这批工作回到未申请，可重新归集。<br><b>批次进度 ≠ 派单结论</b>：派单申请单、安排表单、导出的 Excel / TXT 里的「派单 / 考勤」列一律显示工作复核的结论，手选「已派单」或「一键确认」不会生成批次，也不会因此显示「未申请」。表里不再单列「结算状态」：三项结论 + 复核确认就是全部口径。</div>' +
+    '<div class="hint-bar" style="margin:0">批次流程：未申请 →（点「标记已发给经理」）→ 已申请，批次只记「什么时候发出去」；<b>经理到底派没派，以工作复核里的派单结论为准</b>，不再单独做「经理已派单」的标记。撤回批次会让这批工作回到未申请，可重新归集。<br><b>批次进度 ≠ 派单结论</b>：派单申请单、安排表单、导出的 Excel / TXT 里的「派单 / 考勤」列一律显示工作复核的结论，手选「已派单」或「一键确认」不会生成批次，也不会因此显示「未申请」。表里不再单列「结算状态」：各项结论 + 复核确认就是全部口径。</div>' +
     '<div class="sub-head" style="margin-top:14px">提醒规则</div>' +
     '<div class="hint-bar" style="margin:0">超过 ' + STALE_DAYS + ' 天还没「确认复核」的工作会标红，并在页面顶部与工作概览提示；本月待确认、派单未满足的条数会显示在左侧栏。</div>' +
     '</div>' +
@@ -6762,7 +7238,7 @@ function archiveBody() {
         '<span>责任人 ' + esc(ownerLabel(l) || '未指派') + '</span></div>' +
       (l.solution ? '<div class="solution-box">最终结论：' + mdHtml(l.solution) + '</div>' : '<div class="muted" style="font-size:12px">未填写最终结论</div>') +
       '<details class="archive-details"><summary>查看完整跟进留档（' + followCount(l) + ' 次）</summary>' + archiveTimelineHtml(l) + '</details>' +
-      '<div class="archive-foot"><button class="btn btn-sm" data-action="open-issue" data-id="' + esc(l.id) + '">查看 / 追加留档</button>' +
+      '<div class="archive-foot"><button class="btn btn-sm" data-action="open-issue" data-id="' + esc(l.id) + '">查看留档</button>' +
         '<button class="btn btn-sm" data-action="reopen-log" data-id="' + esc(l.id) + '">重新打开</button>' +
         '<button class="btn btn-sm btn-ghost" data-action="edit-log" data-id="' + esc(l.id) + '">编辑原始记录</button></div>' +
       '</div>';
@@ -6785,6 +7261,105 @@ function archiveBody() {
     '<div class="archive-list">' + cards + '</div>';
 }
 
+/* ============ 视图：待办归档 ============
+ * 待办完成后和「问题归档」一样进归档留档：按年份 / 项目筛选、看完成耗时与跟进流水，
+ * 随时能重新打开。用独立的 todoArchive* 筛选状态，不跟问题归档串值。 */
+function archivedTodos() {
+  const kw = state.todoArchiveKeyword.trim().toLowerCase();
+  return DATA.logs.filter(l => l.kind === 'todo' && !logOpen(l)).filter(l => {
+    if (state.todoArchiveProject !== 'all' && l.projectId !== state.todoArchiveProject) return false;
+    if (state.todoArchiveYear !== 'all') {
+      const y = String(new Date(l.resolvedAt || l.updatedAt || l.createdAt).getFullYear());
+      if (y !== String(state.todoArchiveYear)) return false;
+    }
+    if (!kw) return true;
+    const p = projectById(l.projectId);
+    const hay = [l.title, l.detail, l.nextAction, ownerLabel(l), p ? p.name : '', p ? p.code : '',
+      PRIORITY[priorityOf(l)] ? PRIORITY[l.priority].label : '',
+      subtasksOf(l).map(s => s.title).join(' '),
+      updatesOf(l).map(u => u.text + ' ' + u.next).join(' ')].join(' ').toLowerCase();
+    return hay.indexOf(kw) >= 0;
+  }).sort((a, b) => (b.resolvedAt || b.updatedAt || 0) - (a.resolvedAt || a.updatedAt || 0));
+}
+function todoArchiveTimelineHtml(l) {
+  const ups = updatesOf(l);
+  return '<div class="timeline tl-compact">' +
+    '<div class="tl-item"><div class="tl-dot start"></div><div class="tl-body">' +
+      '<div class="tl-meta"><b>待办登记</b><span>' + fmtFullCN(l.date) + '</span>' + tagOf(LOG_KIND, l.kind) + '</div>' +
+      (l.detail ? '<div class="tl-text">' + leftoverRegDetailHtml(l) + '</div>' : '') + '</div></div>' +
+    ups.map((u, i) => {
+      const us = LOG_STATUS[u.status] || LOG_STATUS.open;
+      return '<div class="tl-item"><div class="tl-dot' + (u.status === 'resolved' ? ' done' : '') + '"></div><div class="tl-body">' +
+        '<div class="tl-meta"><b>第 ' + (i + 1) + ' 次跟进</b><span>' + fmtTime(u.at) + '</span>' +
+        '<span class="tag ' + us.cls + '">' + us.label + '</span>' +
+        (authorLabel(u) ? '<span>· ' + esc(authorLabel(u)) + '</span>' : '') + '</div>' +
+        (u.text ? '<div class="tl-text">' + mdHtml(u.text) + '</div>' : '') +
+        (u.next ? '<div class="tl-next">下一步：' + nl(u.next) + '</div>' : '') + '</div></div>';
+    }).join('') + '</div>';
+}
+function todoArchiveBody() {
+  const doneAll = DATA.logs.filter(l => l.kind === 'todo' && !logOpen(l));
+  const list = archivedTodos();
+  const avgDays = doneAll.length
+    ? Math.round(doneAll.reduce((n, l) => n + logDurationDays(l), 0) / doneAll.length) : 0;
+  const thisMonth = doneAll.filter(l => {
+    const d = new Date(l.resolvedAt || l.updatedAt || l.createdAt);
+    const now = new Date();
+    return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
+  }).length;
+  const reopened = doneAll.filter(l => (l.reopenCount || 0) > 0).length;
+
+  const years = Array.from(new Set(doneAll.map(l =>
+    String(new Date(l.resolvedAt || l.updatedAt || l.createdAt).getFullYear())))).sort().reverse();
+  const yearSel = '<select class="filter-select" id="todoArchiveYear"><option value="all">全部年份</option>' +
+    years.map(y => '<option value="' + y + '"' + (state.todoArchiveYear === y ? ' selected' : '') + '>' + y + ' 年</option>').join('') + '</select>';
+  const projSel = '<select class="filter-select" id="todoArchiveProject"><option value="all">全部项目</option>' +
+    DATA.projects.map(p => projectOptionHtml(p, state.todoArchiveProject === p.id)).join('') + '</select>';
+
+  const cards = list.length ? list.map(l => {
+    const p = projectById(l.projectId);
+    const days = logDurationDays(l);
+    const subAll = subtasksOf(l), subDone = subAll.filter(s => s.done).length;
+    return '<div class="archive-card">' +
+      '<div class="archive-head">' + tagOf(LOG_KIND, l.kind) +
+        '<button class="issue-link archive-title" data-action="open-issue" data-id="' + esc(l.id) + '">' + esc(l.title) + '</button>' +
+        '<span class="tag tag-green">已完成</span>' +
+        (priorityOf(l) ? priorityTagHtml(l, '四象限优先级') : '') +
+        (subAll.length ? '<span class="link-badge" title="子任务完成 ' + subDone + '/' + subAll.length + '">' + icon('check') + subDone + '/' + subAll.length + '</span>' : '') +
+        ((l.reopenCount || 0) > 0 ? '<span class="tag tag-orange">重开 ' + l.reopenCount + ' 次</span>' : '') +
+        '<span class="archive-proj">' + esc(p ? p.name : '未关联项目') + (p && p.code ? ' · ' + esc(p.code) : '') + '</span></div>' +
+      '<div class="archive-stats">' +
+        '<span>登记 ' + fmtCN(l.date) + '</span>' +
+        '<span>完成 ' + (l.resolvedAt ? toKey(new Date(l.resolvedAt)) : '—') + '</span>' +
+        '<span>历时 ' + days + ' 天</span>' +
+        '<span>跟进 ' + followCount(l) + ' 次</span>' +
+        '<span>责任人 ' + esc(ownerLabel(l) || '未指派') + '</span></div>' +
+      (l.detail ? '<div class="solution-box">事项说明：' + leftoverRegDetailHtml(l, { clip: 200 }) + '</div>' : '') +
+      (l.nextAction ? '<div class="tl-next">下一步：' + nl(l.nextAction) + '</div>' : '') +
+      '<details class="archive-details"><summary>查看完整跟进留档（' + followCount(l) + ' 次）</summary>' + todoArchiveTimelineHtml(l) + '</details>' +
+      '<div class="archive-foot"><button class="btn btn-sm" data-action="open-issue" data-id="' + esc(l.id) + '">查看留档</button>' +
+        '<button class="btn btn-sm" data-action="reopen-log" data-id="' + esc(l.id) + '">重新打开</button>' +
+        '<button class="btn btn-sm btn-ghost" data-action="edit-log" data-id="' + esc(l.id) + '">编辑原始记录</button></div>' +
+      '</div>';
+  }).join('') : emptyBox('还没有归档的待办', '待办状态改为「已完成」后会自动进入归档，全过程随时可查');
+
+  return '<div class="stat-grid stat-grid-4">' +
+      '<div class="stat-card"><div class="stat-top"><span>归档总数</span><span class="stat-ico bg-green">' + icon('check') + '</span></div>' +
+        '<div class="stat-value">' + doneAll.length + '</div><div class="stat-foot">未完成 ' + openTodos().length + ' 条仍在推进</div></div>' +
+      '<div class="stat-card"><div class="stat-top"><span>平均完成耗时</span><span class="stat-ico bg-blue">' + icon('clock') + '</span></div>' +
+        '<div class="stat-value">' + avgDays + ' 天</div><div class="stat-foot">从登记到完成</div></div>' +
+      '<div class="stat-card"><div class="stat-top"><span>本月完成</span><span class="stat-ico bg-blue">' + icon('calendar') + '</span></div>' +
+        '<div class="stat-value">' + thisMonth + '</div><div class="stat-foot">可按年份 / 项目筛选留档</div></div>' +
+      '<div class="stat-card"><div class="stat-top"><span>完成后又重开</span><span class="stat-ico ' + (reopened ? 'bg-orange' : 'bg-green') + '">' + icon('alert') + '</span></div>' +
+        '<div class="stat-value">' + reopened + '</div><div class="stat-foot">重开记录完整保留在时间线中</div></div>' +
+    '</div>' +
+    '<div class="filter-bar">' + yearSel + projSel +
+      '<input class="search-input" id="todoArchiveSearch" value="' + esc(state.todoArchiveKeyword) + '" placeholder="搜索标题 / 说明 / 跟进内容 / 责任人">' +
+      '<span class="muted" style="font-size:12px">共 ' + list.length + ' 条留档</span>' +
+      '<button class="btn btn-sm" style="margin-left:auto" data-action="export-todo-archive-csv">' + icon('download') + '导出归档 Excel</button></div>' +
+    '<div class="archive-list">' + cards + '</div>';
+}
+
 /* ============ 视图：待办备忘 ============
  * 待办 = 某天要做的一件事，落到日历与当天安排里按日期执行；
  * 备忘 = 先记下来，不排期也不催办，之后再决定转待办、转问题或直接排期。
@@ -6794,12 +7369,18 @@ function itemProjectOptions(sel) {
     DATA.projects.map(p => '<option value="' + esc(p.id) + '"' + (sel === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('');
 }
 function issuesBody() {
-  const tab = state.issueTab === 'memo' ? 'memo' : 'todo';
+  const tab = state.issueTab === 'memo' ? 'memo'
+    : state.issueTab === 'archive' ? 'archive'
+      : state.issueTab === 'work' ? 'work' : 'todo';
+  const archivedN = DATA.logs.filter(l => l.kind === 'todo' && !logOpen(l)).length;
+  const workN = DATA.logs.filter(l => l.kind === 'work').length;
   const tabs = '<div class="tabs-bar">' +
     '<button class="tab ' + (tab === 'todo' ? 'active' : '') + '" data-action="issue-tab" data-value="todo">待办 <b>' + openTodos().length + '</b></button>' +
     '<button class="tab ' + (tab === 'memo' ? 'active' : '') + '" data-action="issue-tab" data-value="memo">备忘 <b>' + openMemos().length + '</b></button>' +
+    '<button class="tab ' + (tab === 'work' ? 'active' : '') + '" data-action="issue-tab" data-value="work">小事 <b>' + workN + '</b></button>' +
+    '<button class="tab ' + (tab === 'archive' ? 'active' : '') + '" data-action="issue-tab" data-value="archive">归档 <b>' + archivedN + '</b></button>' +
     '</div>';
-  return tabs + (tab === 'memo' ? memoBody() : todoBody());
+  return tabs + (tab === 'memo' ? memoBody() : tab === 'work' ? workBody() : tab === 'archive' ? todoArchiveBody() : todoBody());
 }
 /* 待办看板卡片：按状态分列，卡片上带四象限优先级与状态圆点（圆点直接改状态） */
 function todoBoardCard(l) {
@@ -7004,18 +7585,132 @@ function memoBody() {
       '</div></div>';
   }).join('') : emptyBox('备忘是空的', '点右上角「快记」或上面的输入框记一条');
 
+  /* 已处理的备忘不在「归档」页签里（那里只放待办），所以这里必须能看全：
+     以前固定只列 12 条，第 13 条之后的备忘就再也没有入口了。 */
+  const shownDone = state.memoDoneFull ? done : done.slice(0, 12);
   const doneRows = done.length ? '<div class="memo-done"><div class="mini-head"><div class="mini-title">已处理的备忘</div>' +
     '<span class="count-pill">' + done.length + '</span></div>' +
-    done.slice(0, 12).map(l =>
+    shownDone.map(l =>
       '<div class="memo-done-row"><span class="muted">' + fmtCN(l.date) + '</span>' +
       '<button class="issue-link" data-action="open-issue" data-id="' + esc(l.id) + '">' + esc(l.title) + '</button>' +
-      '<span class="tag tag-gray">已归档</span></div>').join('') + '</div>' : '';
+      '<span class="tag tag-gray">已归档</span></div>').join('') +
+    (done.length > 12
+      ? '<button class="link-btn memo-done-more" data-action="memo-done-toggle">' +
+        (state.memoDoneFull ? '收起，只看最近 12 条' : '还有 ' + (done.length - 12) + ' 条已处理备忘，展开全部') + '</button>'
+      : '') + '</div>' : '';
 
   return '<div class="hint-bar">备忘只用来「先记下来」，不排期、不催办、不参与复核。要推进它，就转成待办 / 问题，或直接排到某一天的工作安排 —— ' +
       '换形态不会新建记录，原来的内容和关联都保留。</div>' + quick +
     '<div class="filter-bar"><select class="filter-select" data-item-filter="itemProject">' + itemProjectOptions(state.itemProject) + '</select>' +
       '<span class="muted" style="font-size:12px">待整理 ' + open.length + ' 条 · 已归档 ' + done.length + ' 条</span></div>' +
     '<div class="memo-grid">' + cards + '</div>' + doneRows;
+}
+
+/* ============ 小事流水：按月回看 ============
+   小事记完就闭环，不排期、不催办；但「这个月零碎活都干了啥」必须答得上来。
+   这里只做筛选与回看，数据仍是同一条 DATA.logs，不另建存储。 */
+function workMonths() {
+  const set = {};
+  DATA.logs.filter(l => l.kind === 'work').forEach(l => {
+    const m = String(l.date || '').slice(0, 7);
+    if (/^\d{4}-\d{2}$/.test(m)) set[m] = 1;
+  });
+  set[todayKey().slice(0, 7)] = 1;   // 本月即使还空着也给一个入口，方便补记后立刻看到
+  return Object.keys(set).sort().reverse();
+}
+/* 当前筛选下的小事：月份 → 项目（含「未关联项目」）→ 关键词，最后按日期倒序 */
+function workFiltered() {
+  const kw = String(state.workKeyword || '').trim().toLowerCase();
+  return DATA.logs.filter(l => l.kind === 'work')
+    .filter(l => state.workMonth === 'all' || String(l.date || '').slice(0, 7) === state.workMonth)
+    .filter(l => state.workProject === 'all' ? true
+      : state.workProject === 'none' ? !l.projectId
+        : l.projectId === state.workProject)
+    .filter(l => !kw || [l.title, l.detail].join(' ').toLowerCase().indexOf(kw) >= 0)
+    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) ||
+      (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
+}
+function workRowHtml(l) {
+  const p = projectById(l.projectId);
+  const d = new Date(Number(l.createdAt) || 0);
+  /* 记录时间和「归属日期」不是一回事：补记昨天的小事时 createdAt 是今天，
+     硬把 00:49 写在昨天那一组下面会让人以为时间是错的，索性不显示。 */
+  const sameDay = !!l.date && !Number.isNaN(d.getTime()) && toKey(d) === l.date;
+  const when = sameDay ? pad(d.getHours()) + ':' + pad(d.getMinutes()) : '';
+  return '<div class="wf-row">' +
+    '<div class="wf-main">' +
+      '<div class="wf-top">' +
+        '<button class="wf-title" data-action="open-entity" data-type="work" data-id="' + esc(l.id) + '">' + esc(l.title) + '</button>' +
+        (p ? '<span class="wf-proj"><i class="dot" style="background:' + esc(p.color) + '"></i>' + esc(p.name) + '</span>'
+          : '<span class="wf-proj muted">未关联项目</span>') +
+      '</div>' +
+      (l.detail ? '<div class="wf-note">' + esc(tlClip(mdText(l.detail), 160)) + '</div>' : '') +
+    '</div>' +
+    '<span class="wf-time">' + esc(when) + '</span>' +
+    '<span class="wf-acts">' +
+      '<button class="icon-btn" data-action="worklog-edit" data-id="' + esc(l.id) + '" title="编辑">' + icon('edit') + '</button>' +
+      '<button class="icon-btn" data-action="delete-log" data-id="' + esc(l.id) + '" title="删除">' + icon('trash') + '</button>' +
+    '</span></div>';
+}
+function workBody() {
+  const list = workFiltered();
+  const total = DATA.logs.filter(l => l.kind === 'work').length;
+  const projSet = {};
+  list.forEach(l => { if (l.projectId) projSet[l.projectId] = 1; });
+  const monthSel = '<select class="filter-select" data-work-filter="month" title="按月回看小事">' +
+    '<option value="all"' + (state.workMonth === 'all' ? ' selected' : '') + '>全部月份</option>' +
+    workMonths().map(m => '<option value="' + esc(m) + '"' + (state.workMonth === m ? ' selected' : '') + '>' +
+      esc(m.replace('-', ' 年 ') + ' 月') + '</option>').join('') + '</select>';
+  const projSel = '<select class="filter-select" data-work-filter="project">' +
+    '<option value="all"' + (state.workProject === 'all' ? ' selected' : '') + '>全部项目</option>' +
+    '<option value="none"' + (state.workProject === 'none' ? ' selected' : '') + '>未关联项目</option>' +
+    DATA.projects.map(p => '<option value="' + esc(p.id) + '"' + (state.workProject === p.id ? ' selected' : '') + '>' +
+      esc(p.name) + '</option>').join('') + '</select>';
+  const input = '<input class="search-input" id="workSearch" type="search" placeholder="搜索小事内容" value="' + esc(state.workKeyword) + '">';
+  /* 按自然日分组：同一天记的几件小事归在一起，比一条条平铺更好回顾 */
+  const groups = [];
+  let cur = null;
+  list.forEach(l => {
+    if (!cur || cur.date !== l.date) { cur = { date: l.date, items: [] }; groups.push(cur); }
+    cur.items.push(l);
+  });
+  const listHtml = groups.map(g => '<div class="wf-day">' +
+    '<div class="wf-day-head"><b>' + esc(g.date ? fmtCN(g.date) : '未填日期') + '</b>' +
+      '<span>' + (g.date ? esc(WEEK_FULL_NAMES[dowOf(g.date)] || '') + ' · ' : '') + g.items.length + ' 件</span></div>' +
+    g.items.map(workRowHtml).join('') + '</div>').join('');
+  return '<div class="hint-bar">小事是<b>做完就记</b>的流水：不排期、不催办、不进复核，也不参与周报统计。' +
+      '它照样进项目时间线和「看今天」；跨项目的杂事可以不选项目，在这里按月一次看全。' +
+      '要补记就点右上角「记小事」。</div>' +
+    '<div class="filter-bar">' + monthSel + projSel + input +
+      '<span class="muted" style="font-size:12px">' +
+        (state.workMonth === 'all'
+          ? '共 ' + list.length + ' 件'
+          : '本月 ' + list.length + ' 件 · 累计 ' + total + ' 件') +
+        ' · 涉及 ' + Object.keys(projSet).length + ' 个项目</span>' +
+      '<button class="btn btn-sm" style="margin-left:auto" data-action="export-work-csv">' + icon('download') + '导出这些小事</button></div>' +
+    (list.length ? '<div class="wf-list">' + listHtml + '</div>'
+      : emptyBox('这个范围内还没有小事',
+        '做完一件零碎活就记一笔；换个月份 / 项目看看，或点右上角「记小事」补记一条'));
+}
+
+/* 导出当前筛选下的小事。字段就按「回顾一次做了什么」需要的信息来，
+   不套问题台账那套跟进列——小事没有跟进流水。 */
+function exportWorkCsv() {
+  const list = workFiltered();
+  if (!list.length) { toast('当前筛选下没有可导出的小事', 'warn'); return; }
+  const heads = ['日期', '星期', '做了什么', '关联项目', '补充说明', '记录时间', '附件数'];
+  const rows = list.map(l => {
+    const p = projectById(l.projectId);
+    return [
+      l.date, l.date ? (WEEK_FULL_NAMES[dowOf(l.date)] || '') : '', l.title,
+      p ? p.name : '未关联项目', mdText(l.detail) || '',
+      l.createdAt ? fmtTime(l.createdAt) : '',
+      attachmentsOf('log', l.id).length
+    ];
+  });
+  exportTableXlsx('小事流水_' + (state.workMonth === 'all' ? '全部' : state.workMonth) + '_' + todayKey(),
+    '小事流水', heads, rows);
+  toast('已导出 ' + rows.length + ' 件小事');
 }
 
 /* ============ 视图：实施进度看板 ============ */
@@ -7117,7 +7812,7 @@ function expiryBody() {
   const search = '<input class="search-input" id="assetSearch" type="search" placeholder="搜索设备 SN / License / 账号 / 项目名称或编号 / 客户" value="' + esc(state.assetKeyword) + '">';
   const clear = (state.expiryKind !== 'all' || state.expiryLevel !== 'all' || state.assetProject !== 'all' ||
     state.assetCustomer !== 'all' || state.assetKeyword)
-    ? '<button class="btn btn-sm btn-ghost" data-action="expiry-clear">清除筛选</button>' : '';
+    ? '<button class="btn btn-sm btn-ghost" data-action="expiry-filter-clear">清除筛选</button>' : '';
   return assetSegHtml() + '<div class="expiry-stats">' + cards +
       '<div class="card expiry-stat expiry-stat-sum"><span class="expiry-stat-label">待处理合计</span><b>' + (st.expired + st.urgent + st.soon) + '</b>' +
       '<span class="expiry-stat-foot">' + (st.expired ? '其中 ' + st.expired + ' 项已到期，需要立即处理' : '暂无已到期项，按 30 / 90 天提前排期即可') + '</span></div></div>' +
@@ -7299,17 +7994,21 @@ function assetTableHtml() {
           ? '<span class="tag tag-red">缺 SN</span>'
           : '<button class="ref-title mono" data-action="open-entity" data-type="asset" data-id="' + esc(a.id) + '" title="SN 是设备的唯一标识">' + esc(a.sn) + '</button>' +
             (snDup ? ' <span class="tag tag-orange" title="有 ' + snDup + ' 台设备用了同一个 SN">重复</span>' : '')) +
-          (a.hash ? '<div class="cell-sub mono hash-sub" title="设备指纹（证书里的 hash）">' + esc(a.hash) + '</div>' : '') + '</td>' +
-        '<td>' + esc(a.model || '未命名设备') + '<div class="cell-sub">' + esc([a.category, a.brand].filter(Boolean).join(' · ')) + '</div></td>' +
-        '<td>' + verCell + '</td>' +
-        '<td class="mono">' + esc(a.assetNo || '—') + '</td>' +
+          (a.hash ? '<div class="cell-sub mono hash-sub" title="设备指纹（证书里的 hash）">' + esc(a.hash) + '</div>' : '') +
+          copyBtn(a.sn, '序列号 SN') + '</td>' +
+        '<td>' + esc(a.model || '未命名设备') + '<div class="cell-sub">' + esc([a.category, a.brand].filter(Boolean).join(' · ')) + '</div>' +
+          copyBtn([a.model, a.category, a.brand].filter(Boolean).join(' · '), '型号 / 类别') + '</td>' +
+        '<td>' + verCell + copyBtn(plainOf(verCell), '软件 / 特征库 / 授权') + '</td>' +
+        '<td class="mono">' + esc(a.assetNo || '—') + copyBtn(a.assetNo, '资产编号') + '</td>' +
         '<td>' + (p ? entityChip('project', p.id, { short: true }) : '<span class="muted">未关联项目</span>') + '</td>' +
-        '<td>' + esc(a.location || '—') + (a.ip ? '<div class="cell-sub mono">' + esc(a.ip) + '</div>' : '') + '</td>' +
+        '<td>' + esc(a.location || '—') + (a.ip ? '<div class="cell-sub mono">' + esc(a.ip) + '</div>' : '') +
+          copyBtn([a.location, a.ip].filter(Boolean).join(' · '), '位置 / IP') + '</td>' +
         '<td>' + stageCellHtml(a) + '</td>' +
         '<td>' + svcCellHtml(a) + '</td>' +
         '<td>' + (licN ? licBadgeHtml(a, licExpired) : '<span class="muted">—</span>') + '</td>' +
         '<td class="nowrap"><button class="icon-btn" data-action="new-account" data-project="' + esc(a.projectId || '') + '"' +
           ' data-asset="' + esc(a.id) + '" title="为这台设备登记账号（带出设备与项目）">' + icon('key') + '</button>' +
+        '<button class="icon-btn" data-action="copy-info" data-kind="asset" data-id="' + esc(a.id) + '" title="复制这一条，直接发给同事">' + icon('copy') + '</button>' +
         '<button class="icon-btn" data-action="edit-asset" data-id="' + esc(a.id) + '" title="编辑">' + icon('edit') + '</button>' +
         '<button class="icon-btn" data-action="delete-asset" data-id="' + esc(a.id) + '" title="删除">' + icon('trash') + '</button></td></tr>';
     }).join('');
@@ -7320,16 +8019,18 @@ function assetTableHtml() {
     const p = projectById(c.projectId);
     const a = c.assetId ? assetById(c.assetId) : null;
     return '<tr>' +
-      '<td><button class="ref-title" data-action="open-entity" data-type="account" data-id="' + esc(c.id) + '">' + esc(c.platform || '未命名平台') + '</button>' + (c.url ? '<div class="cell-sub">' + esc(c.url) + '</div>' : '') + '</td>' +
+      '<td><button class="ref-title" data-action="open-entity" data-type="account" data-id="' + esc(c.id) + '">' + esc(c.platform || '未命名平台') + '</button>' + (c.url ? '<div class="cell-sub">' + esc(c.url) + '</div>' : '') +
+        copyBtn([c.platform, c.url].filter(Boolean).join(' · '), '平台 / 系统') + '</td>' +
       '<td>' + esc(c.accountType || '—') + '</td>' +
-      '<td class="mono">' + esc(c.username || '—') + '</td>' +
+      '<td class="mono">' + esc(c.username || '—') + copyBtn(c.username, '账号') + '</td>' +
       '<td>' + credValHtml(c) + '</td>' +
       '<td>' + (p ? entityChip('project', p.id, { short: true }) : '<span class="muted">未关联项目</span>') + '</td>' +
       '<td>' + (a ? entityChip('asset', a.id, { short: true }) + (a.model ? '<div class="cell-sub">' + esc(a.model) + '</div>' : '') : '<span class="muted">—</span>') + '</td>' +
       '<td>' + esc(c.role || '—') + '</td>' +
       '<td>' + tagOf(ACCOUNT_STATUS, c.status) + '</td>' +
       '<td>' + esc(c.expireDate || '长期') + '</td>' +
-      '<td class="nowrap"><button class="icon-btn" data-action="edit-account" data-id="' + esc(c.id) + '" title="编辑">' + icon('edit') + '</button>' +
+      '<td class="nowrap"><button class="icon-btn" data-action="copy-info" data-kind="account" data-id="' + esc(c.id) + '" title="复制这一条，直接发给同事">' + icon('copy') + '</button>' +
+      '<button class="icon-btn" data-action="edit-account" data-id="' + esc(c.id) + '" title="编辑">' + icon('edit') + '</button>' +
       '<button class="icon-btn" data-action="delete-account" data-id="' + esc(c.id) + '" title="删除">' + icon('trash') + '</button></td></tr>';
   }).join('');
   return '<table class="issue-table asset-table"><thead><tr><th>平台 / 系统</th><th>类型</th><th>账号</th><th>凭据</th><th>关联项目</th><th>关联设备</th><th>权限</th><th>状态</th><th>有效期至</th><th>操作</th></tr></thead><tbody>' +
@@ -7385,6 +8086,7 @@ function assetMoreMenuHtml() {
       item('account-batch-open', 'plus', '批量录入账号', '先选项目，再按表格一次录多条') +
       item('asset-xlsx-pick', 'upload', '导入设备', 'Excel 增量导入硬件资产') +
       item('account-xlsx-pick', 'upload', '导入账号', 'Excel 增量导入账号') +
+      item('copy-asset-list', 'copy', '复制当前列表', '复制到剪贴板，粘贴到表格自动分列') +
       item('export-csv', 'download', '导出 Excel', '导出当前列表') +
     '</div></details>';
 }
@@ -7451,23 +8153,27 @@ function peopleBody() {
     const isMe = meId() === p.id;
     return '<tr>' +
       '<td><div class="person-cell">' + personAvatar(p) + '<div><b>' + esc(p.name) + '</b>' +
-        (isMe ? ' <span class="tag tag-green">我</span>' : '') +
-        (p.code ? '<div class="cell-sub mono">' + esc(p.code) + '</div>' : '') + '</div></div></td>' +
+        (isMe ? ' <span class="tag tag-green">我</span>' : '') + copyBtn(p.name, '姓名') +
+        (p.code ? '<div class="cell-sub mono">' + esc(p.code) + copyBtn(p.code, '工号') + '</div>' : '') + '</div></div></td>' +
       '<td>' + tagOf(PERSON_TYPE, p.type) + '</td>' +
-      '<td>' + esc(p.department || '—') + '<div class="cell-sub">' + esc(p.role || '未填岗位') + '</div></td>' +
+      '<td>' + esc(p.department || '—') + '<div class="cell-sub">' + esc(p.role || '未填岗位') + '</div>' +
+        copyBtn([p.department, p.role].filter(Boolean).join(' · '), '部门 / 岗位') + '</td>' +
       '<td>' + esc(p.phone || '—') + (p.email ? String(p.email).split('、').filter(Boolean)
-        .map(e => '<div class="cell-sub">' + esc(e) + '</div>').join('') : '') + '</td>' +
+        .map(e => '<div class="cell-sub">' + esc(e) + '</div>').join('') : '') +
+        copyBtn([p.phone, p.email].filter(Boolean).join(' · '), '联系方式') + '</td>' +
       '<td>' + tagOf(PERSON_STATUS, p.status) + '</td>' +
       '<td><button class="link-btn person-link" data-action="open-person-projects" data-id="' + esc(p.id) + '">' +
         links.length + ' 个项目</button><div class="cell-sub">计划 ' + plansN + ' 条 · 问题 ' + logsN + ' 条</div></td>' +
       '<td class="nowrap"><button class="icon-btn me-btn' + (isMe ? ' is-on' : '') + '" data-action="set-me" data-id="' + esc(p.id) + '" title="' + (isMe ? '取消「我」' : '设为我：首页只看我当项目经理的项目') + '">我</button>' +
+        '<button class="icon-btn" data-action="copy-info" data-kind="person" data-id="' + esc(p.id) + '" title="复制这一条，直接发给同事">' + icon('copy') + '</button>' +
         '<button class="icon-btn" data-action="edit-person" data-id="' + esc(p.id) + '" title="编辑">' + icon('edit') + '</button>' +
         '<button class="icon-btn" data-action="delete-person" data-id="' + esc(p.id) + '" title="删除">' + icon('trash') + '</button></td></tr>';
   }).join('') : '<tr><td colspan="7">' + emptyBox('没有符合条件的人员', '调整筛选条件，或新增第一位人员') + '</td></tr>';
 
   return miniStats + '<div class="filter-bar">' + typeSeg + statusSel + search +
     '<span class="muted" style="font-size:12px">共 ' + list.length + ' 人</span>' +
-    '<button class="btn btn-sm" style="margin-left:auto" data-action="export-people-csv">' + icon('download') + '导出人员 Excel</button></div>' +
+    '<button class="btn btn-sm" style="margin-left:auto" data-action="copy-people-list" title="把当前筛选的人员复制到剪贴板，粘贴到表格自动分列">' + icon('copy') + '复制当前列表</button>' +
+    '<button class="btn btn-sm" data-action="export-people-csv">' + icon('download') + '导出人员 Excel</button></div>' +
     '<div class="card" style="overflow-x:auto"><table class="issue-table people-table"><thead><tr>' +
     '<th>姓名 / 工号</th><th>类型</th><th>部门 / 岗位</th><th>联系方式</th><th>状态</th><th>参与项目（自动关联）</th><th>操作</th>' +
     '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
@@ -7545,10 +8251,13 @@ function openPersonProjectsModal(id) {
       '<div class="issue-summary">' + stats + '</div>' +
       '<div class="divider"></div><div class="sub-head">参与项目（' + links.length + '）</div>' + projRows +
       '<div class="divider"></div><div class="detail-panels">' +
-        '<div class="card panel"><div class="mini-head"><div class="mini-title">相关计划安排</div><span class="count-pill">' + plans.length + '</span></div>' + planRows + '</div>' +
-        '<div class="card panel"><div class="mini-head"><div class="mini-title">相关问题 / 待办</div><span class="count-pill">' + logs.length + '</span></div>' + logRows + '</div>' +
+        '<div class="card panel"><div class="mini-head"><div class="mini-title">相关计划安排</div><span class="count-pill">' + plans.length + '</span></div>' + planRows +
+          (plans.length > 8 ? '<div class="fc-more">共 ' + plans.length + ' 条，这里只列最近 8 条</div>' : '') + '</div>' +
+        '<div class="card panel"><div class="mini-head"><div class="mini-title">相关问题 / 待办</div><span class="count-pill">' + logs.length + '</span></div>' + logRows +
+          (logs.length > 8 ? '<div class="fc-more">共 ' + logs.length + ' 条，这里只列最近 8 条</div>' : '') + '</div>' +
       '</div></div>' + modalFoot(
         '<button type="button" class="btn" data-action="close-modal">关闭</button>' +
+        '<button type="button" class="btn" data-action="copy-info" data-kind="person" data-id="' + esc(p.id) + '">' + icon('copy') + '复制这一条</button>' +
         '<button type="button" class="btn btn-primary" data-action="edit-person" data-id="' + esc(p.id) + '">' + icon('edit') + '编辑人员</button>'
       );
   openModal(html, true);
@@ -7939,9 +8648,9 @@ function dbCardExplainHtml() {
   return '当前浏览器未启用 IndexedDB，SQLite 只跑在内存里：本次会话的改动刷新后会丢失。请换用 Chrome / Edge，或先导出备份。';
 }
 
-/* Markdown 截图文件：按项目分组列出服务端 data/uploads 下的真实文件 */
+/* Markdown 截图文件：两条链一起列——粘贴截图 data/uploads + 图片资源 data/files */
 async function openMdImgModal() {
-  const html = modalHead('Markdown 截图文件', '按实际配置目录存放；原件保留，避免破坏仍在使用的引用') +
+  const html = modalHead('Markdown 截图文件', '粘贴截图与图片资源上传的原件都在这里；原件保留，避免破坏仍在使用的引用') +
     '<div class="modal-body"><div id="mdimgList" class="mdimg-list">读取中…</div></div>' +
     modalFoot('<button type="button" class="btn" data-action="close-modal">关闭</button>');
   openModal(html, true);
@@ -7955,16 +8664,20 @@ async function openMdImgModal() {
     const j = await r.json();
     if (!box()) return;
     if (!j.total) {
-      box().innerHTML = '<div class="hint-bar">还没有截图文件。在任意 Markdown 编辑器里粘贴图片即可自动归档。</div>';
+      box().innerHTML = '<div class="hint-bar">还没有截图文件。在任意 Markdown 编辑器里粘贴图片，或在常用资源里上传图片即可自动归档。</div>';
       return;
     }
+    const srcTag = s => s === 'resource'
+      ? '<span class="mdimg-src mdimg-src-res">图片资源</span>'
+      : '<span class="mdimg-src mdimg-src-up">粘贴截图</span>';
     box().innerHTML = '<div class="mdimg-summary">共 ' + j.total + ' 张 · ' + fmtBytes(j.bytes) +
-      ' · 目录 <code>data/' + esc(j.root) + '</code></div>' +
-      j.groups.map(g => '<div class="mdimg-group"><div class="mdimg-ghead"><b>' + esc(g.projectName) +
-        '</b><span>' + g.count + ' 张 · ' + fmtBytes(g.bytes) + ' · <code>' + esc(g.folder) + '/</code></span></div>' +
+      ' · 粘贴截图 ' + (j.uploadTotal || 0) + ' 张 · 图片资源 ' + (j.resourceTotal || 0) + ' 张' +
+      ' · 目录 <code>data/' + esc(j.root) + '</code>、<code>data/files/</code></div>' +
+      j.groups.map(g => '<div class="mdimg-group"><div class="mdimg-ghead"><b>' + srcTag(g.source) +
+        esc(g.projectName) + '</b><span>' + g.count + ' 张 · ' + fmtBytes(g.bytes) + ' · <code>' + esc(g.folder) + '/</code></span></div>' +
         '<div class="mdimg-files">' + g.files.map(f =>
-          '<span class="mdimg-file"><a href="/api/mdimg/file/' + esc(f.id) + '" target="_blank" rel="noopener noreferrer">' +
-          esc(f.file.split('/').pop()) + '</a></span>').join('') + '</div></div>').join('');
+          '<span class="mdimg-file"><a href="/api/mdimg/file/' + esc(f.id) + '" target="_blank" rel="noopener noreferrer" title="' +
+          esc(f.name || f.file) + '">' + esc(f.file.split('/').pop()) + '</a></span>').join('') + '</div></div>').join('');
   } catch (e) {
     if (box()) box().innerHTML = '<div class="hint-bar">读取失败：' + esc(e.message) + '</div>';
   }
@@ -8031,6 +8744,7 @@ function dataBody() {
   return '<div class="data-grid">' +
     sec('企业微信同步', '任务安排表 / 项目信息表两张智能表格各自独立配置') +
     wecomCardHtml() +
+    expiryRemindCardHtml() +
     sec('备份与恢复', '换机、迁移用完整备份；日常留档用记录导出') +
     backupCardHtml() + serverBackupCardHtml() +
     sec('导入与导出', '按需导出记录与工时结算') +
@@ -8038,13 +8752,14 @@ function dataBody() {
       (credVaultOn() ? '账号凭据保留密文。' : '包含账号凭据明文，请妥善保管。') +
       '清空凭据副本只移除凭据字段，其他文本与图片中的敏感内容需自行检查。</p>' +
       '<div class="data-actions"><button class="btn" data-action="export">' + icon('download') + '导出 JSON 记录</button>' +
-      '<button class="btn" data-action="export-safe">导出清空凭据副本</button></div></div>' +
+      '<button class="btn" data-action="export-safe">导出清空凭据副本</button>' +
+      '<button class="btn" data-action="import-json">' + icon('upload') + '导入 JSON 记录</button></div></div>' +
     '<div class="card data-card is-half"><h3>工时结算导出</h3><p>按月份导出「归属月 / 项目经理 / 项目 / 工作内容 / 工时 / 打卡 / 派单状态 / 结算状态」，可直接交财务或人事核对；也可在「工作复核 → 按项目经理」里按经理单独导出。</p>' +
       '<div class="data-actions"><button class="btn" data-action="export-settle-current">' + icon('download') + '导出本月工时结算 Excel</button></div></div>' +
     '<div class="card data-card is-half"><h3>示例数据</h3><p>重新载入演示项目、安排、问题记录、人员档案，以及设备型号 / 序列号与账号资产，方便快速体验。' +
       '会整批替换当前内容，没有完整备份时不允许执行。</p>' +
       '<div class="data-actions"><button class="btn" data-action="reseed">载入示例数据</button></div></div>' +
-    sec('本机配置与文件', '内置公钥随工作台附带；额外导入的 key / 公钥只在这台设备生效，不进导出与备份；截图原件存在服务端 data/uploads') +
+    sec('本机配置与文件', '内置公钥随工作台附带；额外导入的 key / 公钥只在这台设备生效，不进导出与备份；截图原件存在服务端 data/uploads 与 data/files') +
     holidayCardHtml() +
     (function () {
       const keys = allLicRsaKeys();
@@ -8097,7 +8812,7 @@ function dataBody() {
           '<br>两家都用 GCJ-02；从百度地图复制来的 BD-09 坐标会偏几百米。' +
         '</div></div>';
     })() +
-    '<div class="card data-card"><h3>Markdown 截图文件</h3><p>处置文本里粘贴的截图会压成 JPEG，按所属项目分文件夹存到服务端 <code>data/uploads/</code>（启动服务时设 <code>WB_MDIMG_DIR</code> 可改到指定文件夹），Markdown 里只留一行引用。仅数据库导出不带图；完整备份会收集记录引用的服务端及本机截图。只复制 data/ 目录仍可能遗漏自定义截图目录或浏览器中的附件。</p>' +
+    '<div class="card data-card"><h3>Markdown 截图文件</h3><p>图片原件有两条存储链，都可在下方按钮统一查看：① 处置文本里粘贴的截图压成 JPEG，按所属项目分文件夹存到服务端 <code>data/uploads/</code>（启动服务时设 <code>WB_MDIMG_DIR</code> 可改到指定文件夹）；② 常用资源 / 图片资源上传的图片存到 <code>data/files/</code>。Markdown 里只留一行引用。仅数据库导出不带图；完整备份会收集记录引用的服务端及本机截图。只复制 data/ 目录仍可能遗漏自定义截图目录或浏览器中的附件。</p>' +
       '<div class="data-actions"><button class="btn" data-action="open-mdimgs">' + icon('paperclip') + '查看截图文件</button></div></div>' +
     sec('安全与检查', '凭据与授权文件的保护方式，外键和到期项的体检结果') +
     credCardHtml() +
@@ -8187,6 +8902,8 @@ const ENTITY_META = {
   issue: { icon: 'alert', cls: 'ent-amber', noun: '问题' },
   todo: { icon: 'check', cls: 'ent-teal', noun: '待办' },
   memo: { icon: 'edit', cls: 'ent-slate', noun: '备忘' },
+  work: { icon: 'check', cls: 'ent-blue', noun: '小事' },
+  resource: { icon: 'link', cls: 'ent-blue', noun: '常用资源' },
   person: { icon: 'users', cls: 'ent-purple', noun: '人员档案' },
   asset: { icon: 'box', cls: 'ent-slate', noun: '硬件设备' },
   account: { icon: 'key', cls: 'ent-slate', noun: '系统账号' },
@@ -8205,9 +8922,10 @@ function entityLabel(type, id, short) {
     const t = mdText(p.title);
     return short ? t : fmtCN(p.date) + ' ' + PLAN_PERIOD[periodOf(p)].label + ' · ' + t;
   }
-  if (type === 'log' || type === 'issue' || type === 'todo' || type === 'memo') {
+  if (type === 'log' || type === 'issue' || type === 'todo' || type === 'memo' || type === 'work') {
     const l = DATA.logs.find(x => x.id === id); return l ? l.title : '';
   }
+  if (type === 'resource') { const r = resourceById(id); return r ? (r.title || '未命名资源') : ''; }
   if (type === 'person') return personName(id);
   if (type === 'asset') {
     const a = assetById(id); if (!a) return '';
@@ -8239,7 +8957,23 @@ function entityChip(type, id, opt) {
   return '<button class="ent-chip ' + (m.cls || '') + (opt.plain ? ' ent-plain' : '') + '"' +
     ' data-action="open-entity" data-type="' + type + '" data-id="' + esc(id) + '"' +
     ' title="打开' + (m.noun || '') + '">' +
-    (opt.noIcon ? '' : icon(m.icon)) + '<span>' + esc(label) + '</span></button>';
+    (opt.noIcon ? '' : icon(m.icon)) + '<span>' + (opt.hl ? hlText(label, opt.hl) : esc(label)) + '</span></button>';
+}
+/* 搜索关键词高亮：先转义再包 <mark>，避免命中片段里带 HTML 被注入。
+ * 大小写不敏感、多次命中都标；关键词本身含特殊字符也按字面匹配。 */
+function hlText(text, kw) {
+  const raw = String(text == null ? '' : text);
+  const q = String(kw || '').trim();
+  if (!q) return esc(raw);
+  const lower = raw.toLowerCase(), ql = q.toLowerCase();
+  let out = '', i = 0;
+  while (i < raw.length) {
+    const at = lower.indexOf(ql, i);
+    if (at < 0) { out += esc(raw.slice(i)); break; }
+    out += esc(raw.slice(i, at)) + '<mark class="sr-hit">' + esc(raw.slice(at, at + q.length)) + '</mark>';
+    i = at + q.length;
+  }
+  return out;
 }
 function staffChips(p, plain) {
   const ids = staffIdsOf(p);
@@ -8304,6 +9038,9 @@ function openEntity(type, id) {
   }
   if (type === 'plan') { openPlanModal(id); return; }
   if (type === 'log' || type === 'issue' || type === 'todo' || type === 'memo') { openIssueModal(id); return; }
+  /* 小事有自己的详情：它不是问题，不该出现「重新打开 / 追加跟进 / 排期」这一套 */
+  if (type === 'work') { openWorkDetail(id); return; }
+  if (type === 'resource') { const r = resourceById(id); if (r) openResourcePreview(r); return; }
   if (type === 'person') { openPersonProjectsModal(id); return; }
   if (type === 'asset') { openAssetDetail(id); return; }
   if (type === 'account') { openAccountDetail(id); return; }
@@ -8359,6 +9096,7 @@ function eventTimelineHtml(type, id, limit) {
 const TL_KIND = {
   all: { label: '全部' },
   plan: { label: '安排' },
+  work: { label: '小事' },
   log: { label: '问题 / 待办' },
   asset: { label: '设备履历' },
   license: { label: 'License' },
@@ -8399,7 +9137,7 @@ function timelineListHtml(pid, limit) {
   const all = limit ? allItems : HubLogic.filterTimeline(allItems, state.timelineFilter);
   if (!all.length) {
     return '<div class="tl-empty">' + (state.timelineFilter === 'all' || limit
-      ? '这个项目还没有可展示的记录。排一次工作安排、记一条问题或上传一份交付物，时间线就会长出来。'
+      ? '这个项目还没有可展示的记录。记一件小事、排一次工作安排或上传一份交付物，时间线就会长出来。'
       : '当前筛选下没有记录，换个类型看看。') + '</div>';
   }
   const list = limit ? TimelineLogic.previewByDays(all, limit) : all;
@@ -8424,7 +9162,7 @@ function openProjectTimeline(pid) {
   state.timelineFilter = 'all';
   const total = projectTimeline(pid).length;
   const html = modalHead('项目时间线 · ' + esc(p.name),
-    '安排、问题跟进、设备履历、授权、交付物与知识按时间倒序，共 ' + total + ' 条') +
+    '安排、小事、问题跟进、设备履历、授权、交付物与知识按时间倒序，共 ' + total + ' 条') +
     '<div class="modal-body" data-tl-project="' + esc(pid) + '">' +
       '<div class="tl-filter" id="tlFilter">' + tlFilterHtml() + '</div>' +
       '<div id="tlFull">' + timelineListHtml(pid, 0) + '</div>' +
@@ -8634,7 +9372,7 @@ function issueCardHtml(l) {
   const linked = (l.planIds || []).map(id => DATA.plans.find(x => x.id === id)).filter(Boolean).length;
   const dots = ['open', 'doing', 'waiting', 'resolved'].map(k =>
     '<button class="ik-dot ik-dot-' + k + (l.status === k ? ' on' : '') + '" data-action="issue-status" data-id="' + esc(l.id) +
-      '" data-status="' + k + '" title="移到「' + LOG_STATUS[k].label + '」"></button>').join('');
+      '" data-status="' + k + '" title="' + esc(LOG_STATUS[k].label + '：' + LOG_STATUS_TIP[k]) + '"></button>').join('');
   return '<div class="ik-card' + (isStale(l) ? ' ik-card-alert' : '') + '" draggable="true" data-issue-card="' + esc(l.id) + '">' +
     '<div class="ik-top">' +
       (p ? '<span class="ik-proj"><i class="dot" style="background:' + esc(p.color) + '"></i>' + esc(p.name) + '</span>'
@@ -8643,7 +9381,9 @@ function issueCardHtml(l) {
     '<button class="ik-title" data-action="open-issue" data-id="' + esc(l.id) + '">' + esc(l.title) + '</button>' +
     nextActionHtml(l, { compact: true }) +
     (l.detail ? '<div class="ik-detail">' + leftoverRegDetailHtml(l, { clip: 120 }) + '</div>' : '') +
-    (last && last.text ? '<div class="ik-last">最近：' + esc(tlClip(mdText(last.text), 90)) + '</div>' : '') +
+    (last && last.text ? '<div class="ik-last">最近' +
+      (last.at ? '（<span class="lu-time" title="' + esc(fullStamp(last.at)) + '">' + esc(followWhen(last.at)) + '</span>）' : '') +
+      '：' + esc(tlClip(mdText(last.text), 90)) + '</div>' : '') +
     '<div class="ik-meta"><span>' + fmtCN(l.date) + '</span>' +
       (ownerLabel(l) ? '<span>' + esc(ownerLabel(l)) + '</span>' : '') +
       (linked ? '<span class="link-badge">' + icon('calendar') + '安排 ' + linked + '</span>' : '') +
@@ -8656,7 +9396,7 @@ function issueBoardHtml(list) {
   return '<div class="ik-board">' + ['open', 'doing', 'waiting', 'resolved'].map(st => {
     const items = list.filter(l => l.status === st).sort((a, b) => lastFollowAt(a) - lastFollowAt(b));
     return '<div class="ik-col" data-drop-status="' + st + '">' +
-      '<div class="ik-col-head"><span class="tag ' + LOG_STATUS[st].cls + '">' + LOG_STATUS[st].label + '</span><b>' + items.length + '</b></div>' +
+      '<div class="ik-col-head"><span class="tag ' + LOG_STATUS[st].cls + '" title="' + esc(LOG_STATUS_TIP[st]) + '">' + LOG_STATUS[st].label + '</span><b>' + items.length + '</b></div>' +
       (items.length ? items.map(issueCardHtml).join('') : '<div class="ik-empty">暂无问题</div>') + '</div>';
   }).join('') + '</div>';
 }
@@ -8677,6 +9417,7 @@ function issueBoardBody() {
       '<div class="stat-value">' + list.reduce((n, l) => n + followCount(l), 0) + '</div><div class="stat-foot">每条问题都按时间留痕</div></div></div>';
   return kpi + issueToolbarHtml() + issueBoardHtml(list) +
     '<div class="hint-bar">拖动卡片到其他列，或点卡片右下角的圆点，就能改变问题状态并自动追加一条跟进流水。' +
+      '「待确认」表示处理完或方案已给出，等客户 / 责任人点头；确认 OK 后再移到「已解决」，它本身不算解决。' +
       '超过 ' + STALE_DAYS + ' 天没有新进展会标红；解决后仍可重新打开继续跟进。外部支持单在「支持单」页签里，记录原厂工单号与处理进展。</div>';
 }
 function issueListBody() {
@@ -8718,7 +9459,7 @@ function issueListBody() {
         (ownerLabel(l) ? '<span class="cell-sub">责任人 ' + esc(ownerLabel(l)) + '</span>' : '') +
         (isStale(l) ? '<span class="tag tag-red">待催办</span>' : '') + '</div></td>' +
       '<td style="width:132px;white-space:nowrap">' +
-        '<button class="btn btn-sm" data-action="open-issue" data-id="' + esc(l.id) + '">跟进</button>' +
+        '<button class="btn btn-sm" data-action="open-issue" data-id="' + esc(l.id) + '">' + logActLabel(l) + '</button>' +
         (logOpen(l) ? '<button class="icon-btn" data-action="resolve-log" data-id="' + esc(l.id) + '" title="关闭并写结论">' + icon('check') + '</button>' : '') +
         /* 排期 / 编辑 / 删除 收进⋯，不让图标一排排地猜 */
         '<button class="icon-btn row-more-btn" data-action="row-more" data-id="' + esc(l.id) +
@@ -8748,6 +9489,12 @@ function rowMoreItems(l, opts) {
   const out = [];
   if (l.status !== 'resolved') out.push({ act: 'schedule-log', ic: 'calendar', label: '排到工作安排', desc: '变成某天的一条安排' });
   if (!issue && l.status !== 'resolved') out.push({ act: 'convert-kind', ic: 'alert', label: '转为问题', desc: '进入问题跟进，按轮次留痕', extra: ' data-kind="issue"' });
+  /* 问题处理完常有两个去向：写进知识库、或开一张厂商支持单。
+     从问题里发起才能把来源（logId）一起带过去；只从知识库 / 支持单页新建会丢掉这条追溯。 */
+  if (issue) {
+    out.push({ act: 'log-to-knowledge', ic: 'book', label: '沉淀为知识', desc: '把排查过程存进知识库，保留来源问题' });
+    out.push({ act: 'log-to-ticket', ic: 'clipboard', label: '转外部支持单', desc: '需要厂商跟进时开单，保留来源问题' });
+  }
   out.push({ act: 'edit-log', ic: 'edit', label: '编辑原始记录', desc: '' });
   out.push({ act: 'delete-log', ic: 'trash', label: '删除', desc: '', danger: true });
   /* 已摆在弹窗底部的那几颗不再进菜单，两处同时出现只会让人犹豫点哪个 */
@@ -9121,10 +9868,36 @@ function openOpsReport(month, projectId) {
   mountReportDoc();
 }
 
-function infoGrid(pairs) {
-  return '<div class="info-grid">' + pairs.map(([k, v]) =>
-    '<div class="info-item"><span class="info-label">' + esc(k) + '</span><span class="info-value">' +
-    (v || '<span class="muted">未填写</span>') + '</span></div>').join('') + '</div>';
+/* 字段值一键复制：鼠标移到属性行 / 表格格里才露出复制按钮，点一下复制这一项的纯文本。
+   text 传要写进剪贴板的值（不带标签）；空值不渲染按钮，免得复制「未填写」。 */
+function copyBtn(text, label) {
+  const t = String(text == null ? '' : text);
+  if (!t.trim()) return '';
+  return '<button type="button" class="cp-btn" data-action="field-copy" data-copy="' + esc(t) +
+    '" title="复制' + esc(label || '这一项') + '" aria-label="复制' + esc(label || '这一项') + '">' +
+    icon('copy') + '</button>';
+}
+/* 从渲染好的 HTML 里取纯文本：节点之间补空格，标签 chip 才不会粘成一片 */
+function plainOf(html) {
+  const box = document.createElement('div');
+  box.innerHTML = String(html == null ? '' : html);
+  const parts = [];
+  Array.prototype.forEach.call(box.childNodes, n => {
+    if (n.nodeType === 3) parts.push(n.nodeValue);
+    else if (n.nodeType === 1) parts.push(plainOf(n.innerHTML));
+  });
+  return parts.map(x => String(x || '').replace(/\s+/g, ' ').trim()).filter(Boolean).join(' ').trim();
+}
+/* withCopy：给属性行加悬停复制。某一项可以带第三个元素指定复制文本，传 null 表示这行不复制
+   （例如「维保期」这种带提示语 / 状态标签的派生行，复制原值比复制整行文字有用） */
+function infoGrid(pairs, withCopy) {
+  return '<div class="info-grid">' + pairs.map(pair => {
+    const k = pair[0], v = pair[1], own = pair.length > 2 ? pair[2] : undefined;
+    const val = v || '<span class="muted">未填写</span>';
+    const copyText = withCopy ? (own === undefined ? plainOf(val) : own) : '';
+    return '<div class="info-item"><span class="info-label">' + esc(k) + '</span><span class="info-value">' +
+      val + copyBtn(copyText, k) + '</span></div>';
+  }).join('') + '</div>';
 }
 
 /* 五步时间轴：到货 → 上架 → 上线 → 验收 → 维保 */
@@ -9210,7 +9983,7 @@ function openAssetDetail(id) {
     ['授权类型', esc(a.licType || '')],
     ['数量', a.quantity ? esc(String(a.quantity)) : ''],
     ['责任人', r.people.length ? entityChip('person', r.people[0].id) : '']
-  ]);
+  ], true);
   const infoWarranty = infoGrid([
     ['维保开始', esc(a.warrantyStart || '')],
     ['维保服务等级', esc(a.svcLevel || '')],
@@ -9219,8 +9992,10 @@ function openAssetDetail(id) {
       ? (esc(a.warrantyStart || a.acceptedAt || '起算日未填') + ' → ' + esc(a.warrantyEnd || '未生成') +
          (sv.key === 'over' ? ' <span class="tag tag-red">超保 ' + sv.days + ' 天</span>' : '') +
          (sv.key === 'soon' ? ' <span class="tag tag-orange">还剩 ' + sv.days + ' 天</span>' : ''))
-      : '<span class="muted">填「维保开始 / 维保到期」后自动跟维保状态</span>']
-  ]);
+      : '<span class="muted">填「维保开始 / 维保到期」后自动跟维保状态</span>',
+      (a.warrantyStart || a.acceptedAt || a.warrantyEnd)
+        ? (a.warrantyStart || a.acceptedAt || '起算日未填') + ' → ' + (a.warrantyEnd || '未生成') : null]
+  ], true);
   const logRows = r.logs.map(l => refRow('log', l.id, (LOG_KIND[l.kind] || {}).label + ' · ' +
     (LOG_STATUS[l.status] || {}).label)).join('');
   const acctRows = r.accounts.map(c => refRow('account', c.id, (ACCOUNT_STATUS[c.status] || {}).label ||
@@ -9254,6 +10029,7 @@ function openAssetDetail(id) {
       '<div class="section-title">关联动态</div>' + eventTimelineHtml('asset', a.id, 6) +
       '</div>' +
     modalFoot('<button type="button" class="btn" data-action="close-modal">关闭</button>' +
+      '<button type="button" class="btn" data-action="copy-info" data-kind="asset" data-id="' + esc(a.id) + '">' + icon('copy') + '复制这一条</button>' +
       '<button type="button" class="btn btn-primary" data-action="edit-asset" data-id="' + esc(a.id) + '">' + icon('edit') + '编辑设备</button>',
       '<button type="button" class="btn btn-ghost" style="margin-right:auto" data-action="goto" data-view="assets" data-project="' + esc(a.projectId || '') + '">查看该项目全部资产</button>');
   openModal(html, 'xl');
@@ -9270,12 +10046,13 @@ function openAccountDetail(id) {
     ['平台 / 系统', esc(c.platform || '')],
     ['账号类型', esc(c.accountType || '')],
     ['用户名', '<span class="mono">' + esc(c.username || '') + '</span>'],
-    ['凭据', credValHtml(c, true)],
+    /* 凭据不提供悬停复制：明文 / 掩码都不该被顺手拷走，仍走原来的解锁与专用复制入口 */
+    ['凭据', credValHtml(c, true), null],
     ['权限', esc(c.role || '')],
     ['有效期至', esc(c.expireDate || '长期')],
     ['责任人', r.people.length ? entityChip('person', r.people[0].id) : ''],
     ['访问地址', c.url ? '<span class="mono">' + esc(c.url) + '</span>' : '']
-  ]);
+  ], true);
   const sameAsset = r.assets.length
     ? DATA.accounts.filter(x => x.assetId === r.assets[0].id && x.id !== c.id)
     : [];
@@ -9293,6 +10070,7 @@ function openAccountDetail(id) {
             refRow('log', l.id, (LOG_STATUS[l.status] || {}).label)).join('') : '', '暂无相关问题') +
       '</div></div>' +
     modalFoot('<button type="button" class="btn" data-action="close-modal">关闭</button>' +
+      '<button type="button" class="btn" data-action="copy-info" data-kind="account" data-id="' + esc(c.id) + '">' + icon('copy') + '复制这一条</button>' +
       '<button type="button" class="btn btn-primary" data-action="edit-account" data-id="' + esc(c.id) + '">' + icon('edit') + '编辑账号</button>');
   openModal(html, true);
 }
@@ -9343,31 +10121,57 @@ function searchHits(kw) {
     fmt: { cn: fmtCN, time: fmtTime, bytes: fmtBytes },
     labels: {
       planPeriod: PLAN_PERIOD, logKind: LOG_KIND, logStatus: LOG_STATUS, batchStatus: BATCH_STATUS,
-      knowledgeCat: KNOWLEDGE_CAT, attachKind: ATTACH_KIND, ticketStatus: TICKET_STATUS
+      knowledgeCat: KNOWLEDGE_CAT, attachKind: ATTACH_KIND, ticketStatus: TICKET_STATUS, resKind: RES_KIND
     },
     periodOf
   });
 }
+/* 最近搜索词：本机记住最近 8 条，空输入时显示成一排可点的 chip，省得重复敲 */
+const SEARCH_RECENT_KEY = 'pwb_search_recent_v1';
+function searchRecentList() {
+  try {
+    const a = JSON.parse(localStorage.getItem(SEARCH_RECENT_KEY) || '[]');
+    return Array.isArray(a) ? a.filter(x => typeof x === 'string' && x.trim()).slice(0, 8) : [];
+  } catch (e) { return []; }
+}
+function searchRecentPush(kw) {
+  const q = String(kw || '').trim();
+  if (q.length < 2) return;   // 单字太泛，不记
+  const list = searchRecentList().filter(x => x.toLowerCase() !== q.toLowerCase());
+  list.unshift(q);
+  try { localStorage.setItem(SEARCH_RECENT_KEY, JSON.stringify(list.slice(0, 8))); } catch (e) { /* 隐私模式忽略 */ }
+}
 function searchResultsHtml(kw) {
   const q = String(kw || '').trim();
   if (!q) {
+    const recentKw = searchRecentList();
     const recent = (DATA.events || []).slice(-6).reverse();
-    return '<div class="sr-group"><div class="sr-group-head">最近的关联动态</div>' +
+    return (recentKw.length ? '<div class="sr-group"><div class="sr-group-head">最近搜索' +
+        '<button class="sr-clear" data-action="search-recent-clear" title="清空最近搜索">清空</button></div>' +
+        '<div class="sr-recent">' + recentKw.map(x =>
+          '<button class="sr-recent-chip" data-action="search-recent" data-value="' + esc(x) + '">' + esc(x) + '</button>').join('') +
+        '</div></div>' : '') +
+      '<div class="sr-group"><div class="sr-group-head">最近的关联动态</div>' +
       (recent.length ? recent.map(e => '<div class="ev-row"><span class="ev-dot ev-' + esc(e.kind) + '"></span>' +
         '<span class="ev-time">' + fmtTime(e.at) + '</span><span class="ev-text">' + esc(e.text) + '</span></div>').join('')
         : '<div class="sr-empty">还没有动态</div>') + '</div>';
   }
   const hits = searchHits(q);
-  const order = ['project', 'plan', 'issue', 'todo', 'memo', 'ticket', 'person', 'asset', 'account', 'knowledge', 'attach', 'batch'];
+  const order = ['project', 'plan', 'issue', 'todo', 'memo', 'work', 'ticket', 'person', 'asset', 'account', 'knowledge', 'resource', 'attach', 'batch'];
   const total = order.reduce((n, k) => n + hits[k].length, 0);
-  if (!total) return '<div class="sr-empty">没有匹配「' + esc(q) + '」的内容</div>';
+  if (!total) return '<div class="sr-empty">没有匹配「' + esc(q) + '」的内容<br><span class="sr-empty-hint">换个关键词，或从左侧导航进对应页面筛选</span></div>';
   return order.filter(k => hits[k].length).map(k => {
     const list = hits[k];
-    const shown = list.slice(0, 6);
+    /* 分桶默认只列 6 条；剩下的必须能展开看完。
+       以前只提示「请输入更精确的关键词」，等于把结果藏起来了。 */
+    const ex = !!(state.searchExpand || {})[k];
+    const shown = ex ? list : list.slice(0, 6);
     return '<div class="sr-group"><div class="sr-group-head">' + ENTITY_META[k].noun + '（' + list.length + '）</div>' +
-      shown.map(x => '<div class="sr-row">' + entityChip(k, x.id, { short: true }) +
-        '<span class="sr-sub">' + esc(x.sub || '') + '</span></div>').join('') +
-      (list.length > shown.length ? '<div class="sr-empty" style="padding:6px 0">还有 ' + (list.length - shown.length) + ' 条，请输入更精确的关键词</div>' : '') +
+      shown.map(x => '<div class="sr-row">' + entityChip(k, x.id, { short: true, hl: q }) +
+        '<span class="sr-sub">' + hlText(x.sub || '', q) + '</span></div>').join('') +
+      (list.length > shown.length
+        ? '<button class="sr-more" data-action="search-more" data-kind="' + k + '">还有 ' + (list.length - shown.length) + ' 条，展开全部</button>'
+        : ex && list.length > 6 ? '<button class="sr-more" data-action="search-more" data-kind="' + k + '">收起</button>' : '') +
       '</div>';
   }).join('');
 }
@@ -9436,17 +10240,49 @@ function openThemeModal() {
 }
 
 function openSearchModal() {
-  const html = modalHead('全局搜索', '项目 / 安排 / 问题 / 待办 / 备忘 / 外部支持单 / 人员 / 设备 / 账号 / 知识 / 交付物，一处搜完直接跳过去') +
+  state.searchExpand = {};
+  const html = modalHead('全局搜索', '项目 / 安排 / 问题 / 待办 / 备忘 / 小事 / 外部支持单 / 人员 / 设备 / 账号 / 知识 / 常用资源 / 交付物，一处搜完直接跳过去') +
     '<div class="modal-body">' +
       '<input class="search-input search-big" id="globalSearchInput" type="search" data-no-draft autocomplete="off" placeholder="输入关键词，例如：盘点、XH-HW-001、陈磊">' +
       '<div class="search-results" id="searchResults">' + searchResultsHtml('') + '</div></div>' +
-    modalFoot('<button type="button" class="btn" data-action="close-modal">关闭</button>');
+    modalFoot('<button type="button" class="btn" data-action="close-modal">关闭</button>' +
+      '<button type="button" class="btn btn-primary" data-action="search-remember">' + icon('search') + '记住这个词</button>');
   openModal(html, true);
   const input = document.getElementById('globalSearchInput');
   const box = document.getElementById('searchResults');
   if (!input || !box) return;
   input.focus();
-  input.addEventListener('input', () => { box.innerHTML = searchResultsHtml(input.value); });
+  input.select();
+  /* 输入防抖：连打时不必每个字符都全量扫一遍 */
+  let timer = 0;
+  const run = () => { box.innerHTML = searchResultsHtml(input.value); };
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    /* 换词就收回到各组前 6 条，避免上一轮的展开状态带到新结果里 */
+    state.searchExpand = {};
+    timer = setTimeout(run, 90);
+  });
+  /* 回车：记住这个词，并把焦点留在输入框，方便继续改 */
+  input.addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    clearTimeout(timer); run();
+    searchRecentPush(input.value);
+  });
+  box.addEventListener('click', e => {
+    /* 展开 / 收起某一组：只重绘结果区，不动输入框与滚动位置 */
+    const more = e.target.closest('[data-action="search-more"]');
+    if (more) {
+      e.preventDefault(); e.stopPropagation();
+      state.searchExpand = state.searchExpand || {};
+      const k = more.dataset.kind;
+      state.searchExpand[k] = !state.searchExpand[k];
+      box.innerHTML = searchResultsHtml(input.value);
+      return;
+    }
+    /* 点了某条结果就跳走了，先把当前词记下来 */
+    searchRecentPush(input.value);
+  });
 }
 
 /* ---- 关联自检：删了东西之后，哪些引用成了孤儿 ---- */
@@ -9486,6 +10322,19 @@ function auditRefs() {
   DATA.assets.forEach(a => {
     if (a.projectId && !has(DATA.projects, a.projectId))
       out.push({ type: 'asset', id: a.id, text: '所属项目已不存在' });
+  });
+  /* 账号和设备的关联是单向存的（account.assetId）：设备删了不清理的话，
+     详情页的「关联设备」会变成空白，也不会有人告诉你为什么。 */
+  (DATA.accounts || []).forEach(c => {
+    if (c.projectId && !has(DATA.projects, c.projectId))
+      out.push({ type: 'account', id: c.id, text: '账号的所属项目已不存在' });
+    if (c.assetId && !has(DATA.assets, c.assetId))
+      out.push({ type: 'account', id: c.id, text: '账号关联的设备已删除，需要重新选择设备' });
+  });
+  /* 批次的「已发出 N 条」按 planIds 计数：安排删了不清，就会和明细对不上 */
+  (DATA.batches || []).forEach(b => {
+    const miss = (b.planIds || []).filter(id => !has(DATA.plans, id)).length;
+    if (miss) out.push({ type: 'batch', id: b.id, text: '批次里有 ' + miss + ' 条安排已删除，发出条数与明细对不上' });
   });
   (DATA.tickets || []).forEach(t => {
     if (t.projectId && !has(DATA.projects, t.projectId))
@@ -9851,6 +10700,495 @@ function openResourceForm(id) {
     resourceFormHtml(draft), true);
 }
 
+/* ============ 文件中心：本地资料文件夹 + 系统里的归档文件，合到一处 ============ */
+/* 以前同一个项目的资料散在三个地方：路径藏在编辑表单里，交付物附件藏在详情里，
+   License 藏在设备详情里。License 其实是最常被找的那类文件，却一直没进文件中心。
+   这里按项目并排放一行：左边是磁盘文件夹，右边是系统归档（交付物 + License）。
+   顺带把最大的问题摆到台面上 —— 大多数项目这几样都还是空的。 */
+
+const FC_CHIPS = [
+  { key: 'all', label: '全部' },
+  { key: 'local', label: '有本地目录' },
+  { key: 'att', label: '有归档文件' },
+  { key: 'empty', label: '全空' }
+];
+/* 扫描结果只活在这一页。它是磁盘此刻的样子，写进数据库就成了一份会过期的快照，
+   下次打开看到的和真实磁盘对不上，比没有更误导。 */
+const fcScan = { at: 0, seq: 0, pending: false, error: '', byPath: {} };
+let fcScanSig = '';
+
+const fcPathKey = p => String(p || '').trim().toLowerCase().replace(/[\\/]+$/, '');
+const fcScanOf = path => (path ? (fcScan.byPath[fcPathKey(path)] || null) : null);
+
+/* 文件中心的子目录深入：服务端返回的绝对路径用反斜杠，Mac / Linux 用正斜杠。
+   只在「当前项目登记的文件夹」内部往下走，不让人借这个文件行去翻别处。 */
+const fcSep = p => String(p || '').includes('\\') ? '\\' : '/';
+function fcJoin(base, name) {
+  return String(base || '').replace(/[\\/]+$/, '') + fcSep(base) + String(name || '');
+}
+function fcWithin(child, root) {
+  if (!child || !root) return false;
+  const a = fcPathKey(child), b = fcPathKey(root);
+  return a === b || a.startsWith(b + fcSep(root));
+}
+function fcCurrentPath(row) {
+  const cur = state.filesBrowse && state.filesBrowse[row.p.id];
+  return cur && fcWithin(cur, row.path) ? cur : row.path;
+}
+/* 面包屑：根目录用最后一段名字，避免长路径把整行撑破；点任意一段就退回那一级 */
+function fcTrail(root, cur) {
+  const base = String(root || '').replace(/[\\/]+$/, '');
+  const parts = String(cur || '').split(/[\\/]/).filter(Boolean);
+  const rootParts = base.split(/[\\/]/).filter(Boolean);
+  const prefix = /^\\\\/.test(base) ? '\\\\' : /^\//.test(base) ? '/' : '';
+  const trail = [{ name: rootParts[rootParts.length - 1] || base, path: base }];
+  for (let i = rootParts.length; i < parts.length; i++) {
+    trail.push({ name: parts[i], path: prefix + parts.slice(0, i + 1).join(fcSep(base)) });
+  }
+  return trail;
+}
+
+/* 附件与项目是多对多：设备 / 问题上传时会顺手挂一份到所属项目；
+   License 则挂在设备上、靠设备所属项目归集。两套来源都沿用现有关系，不另建索引。 */
+function fcLicDesc(a, b) {
+  const ka = (a.parsed && a.parsed.beginAt) || a.startAt || '';
+  const kb = (b.parsed && b.parsed.beginAt) || b.startAt || '';
+  if (ka !== kb) return String(kb).localeCompare(String(ka));
+  return (Number(b.uploadedAt) || 0) - (Number(a.uploadedAt) || 0);
+}
+function fcRows() {
+  const byProject = {}, licByProject = {}, licOwner = {};
+  (DATA.attachments || []).forEach(a => {
+    (a.links || []).forEach(l => {
+      if (!l || l.type !== 'project' || !l.id) return;
+      (byProject[l.id] = byProject[l.id] || []).push(a);
+    });
+  });
+  (DATA.assets || []).forEach(a => {
+    if (!a || !a.projectId) return;
+    assetLicList(a).forEach(l => {
+      if (!l) return;
+      licOwner[l.id] = a;
+      (licByProject[a.projectId] = licByProject[a.projectId] || []).push(l);
+    });
+  });
+  return (DATA.projects || []).map(p => {
+    const atts = (byProject[p.id] || []).slice()
+      .sort((a, b) => (Number(b.uploadedAt) || 0) - (Number(a.uploadedAt) || 0));
+    const lics = (licByProject[p.id] || []).slice().sort(fcLicDesc)
+      .map(l => ({ lic: l, asset: licOwner[l.id] || null }));
+    const path = normDocPath(p.docPath);
+    /* 填了路径不等于真有目录：扫描过且明确不存在时，筛选/统计就不能再算「有本地目录」。
+       还没扫到时先按登记算有，等扫描结果回来列表会自己刷新。 */
+    const scan = path ? fcScanOf(path) : null;
+    const hasLocal = !!path && !(scan && scan.exists === false);
+    const hasArch = atts.length > 0 || lics.length > 0;
+    return { p, path, atts, lics, hasLocal, hasAtt: atts.length > 0, hasLic: lics.length > 0, hasArch };
+  });
+}
+/* 有内容的排前面：80 个项目里通常只有几个填过东西，让它们先露头比按编号排有用 */
+function fcSort(rows) {
+  const rank = r => (r.hasLocal && r.hasArch) ? 0 : (r.hasLocal || r.hasArch) ? 1 : 2;
+  return rows.slice().sort((a, b) => {
+    const d = rank(a) - rank(b);
+    if (d) return d;
+    return String(a.p.name || '').localeCompare(String(b.p.name || ''), 'zh', { numeric: true });
+  });
+}
+const fcHit = (row, kw) => !kw || [
+  row.p.name, (row.p.client || {}).company, row.path,
+  row.atts.map(a => a.name + ' ' + (a.note || '')).join(' '),
+  row.lics.map(x => [x.lic.name, x.lic.note, x.lic.expireAt,
+    (x.lic.parsed && x.lic.parsed.certId) || '', x.asset && (x.asset.sn + ' ' + x.asset.model)].join(' ')).join(' ')
+].join(' ').toLowerCase().includes(String(kw).toLowerCase());
+
+function fcFilteredRows() {
+  const kw = state.filesKeyword || '';
+  const f = state.filesFilter || 'all';
+  return fcSort(fcRows().filter(r => {
+    if (f === 'local' && !r.hasLocal) return false;
+    if (f === 'att' && !r.hasArch) return false;
+    if (f === 'empty' && (r.hasLocal || r.hasArch)) return false;
+    return fcHit(r, kw);
+  }));
+}
+/* 展开状态：用户点过就听用户的；没点过时，内容少就直接摊开 ——
+   只有两份附件的项目还要点一下才看得见文件名，纯属多余动作。 */
+function fcIsOpen(id, part, count, threshold) {
+  const v = (state.filesOpen || {})[id + ':' + part];
+  if (typeof v === 'boolean') return v;
+  return count > 0 && count <= threshold;
+}
+function fcFileRow(f, row, cur) {
+  const inner = '<span class="fc-fico">' + icon(f.dir ? 'folder' : 'file') + '</span>' +
+    '<span class="fc-fname" title="' + esc(f.name) + '">' + esc(f.name) + '</span>' +
+    '<span class="fc-fmeta">' + (f.dir ? '文件夹' : fmtBytes(f.size)) + '</span>' +
+    '<span class="fc-fmeta fc-fwhen">' + fmtTime(f.at) + '</span>';
+  const full = fcJoin(cur, f.name);
+  if (!f.dir) {
+    /* 文件整行可点：用系统默认程序打开原件；局域网下服务端在别的机器上，退成复制路径 */
+    const lan = DB.mode() === 'server' && DB.lanMode();
+    return '<button type="button" class="fc-file fc-openable" data-action="' +
+      (lan ? 'files-copy-file' : 'files-open-file') + '" data-id="' + esc(row.p.id) +
+      '" data-path="' + esc(full) + '" data-name="' + esc(f.name) + '" title="' +
+      (lan ? '文件在服务那台电脑上，点击复制路径' : '用系统默认程序打开：' + esc(f.name)) + '">' +
+      inner + '<span class="fc-enter">' + icon(lan ? 'copy' : 'expand') + '</span></button>';
+  }
+  /* 文件夹整行可点：以前它只是「文件夹」三个字，想看里面只能另开资源管理器 */
+  return '<button type="button" class="fc-file is-dir fc-folder" data-action="files-browse" data-id="' +
+    esc(row.p.id) + '" data-path="' + esc(full) + '" title="进入文件夹：' + esc(f.name) + '">' +
+    inner + '<span class="fc-enter">' + icon('right') + '</span></button>';
+}
+function fcAttLine(a) {
+  const k = ATTACH_KIND[a.kind] || ATTACH_KIND.other;
+  return '<div class="fc-file">' +
+    '<span class="att-kind ' + k.cls + '">' + k.label + '</span>' +
+    '<span class="fc-fname" title="' + esc(a.name + (a.note ? ' · ' + a.note : '')) + '">' + esc(a.name) + '</span>' +
+    '<span class="fc-fmeta">' + fmtBytes(a.size) + '</span>' +
+    '<span class="fc-fmeta fc-fwhen">' + fmtTime(a.uploadedAt) + '</span>' +
+    '<span class="fc-inline-acts">' + (a.demo ? '<span class="fc-demo" title="示例条目只有清单，没有文件">示例</span>' :
+      '<button type="button" class="link-btn" data-action="att-preview" data-id="' + esc(a.id) + '">预览</button>' +
+      '<button type="button" class="link-btn" data-action="att-download" data-id="' + esc(a.id) + '">下载</button>') +
+    '</span></div>';
+}
+/* License 和交付物是两套存储，但在这张表里是一样的东西：某个项目的文件。
+   行上标出它挂在哪台设备，以及过期状态；示例条目只有清单、没有原件，不给出会落空的下载按钮。 */
+function fcLicLine(x) {
+  const l = x.lic, a = x.asset;
+  const expired = l.expireAt && l.expireAt < todayKey();
+  const label = LIC_KIND_LABEL[l.kind] || '文件';
+  const title = [l.name, l.note, a ? (a.sn || a.model || '') : ''].filter(Boolean).join(' · ');
+  const detail = (l.parsed || l.parseError)
+    ? '<button type="button" class="link-btn" data-action="lic-detail" data-id="' + esc(a ? a.id : '') +
+      '" data-lic="' + esc(l.id) + '">详情</button>' : '';
+  const acts = l.demo
+    ? detail + '<span class="fc-demo" title="演示数据只有清单，没有真实文件">示例条目</span>'
+    : detail +
+      '<button type="button" class="link-btn" data-action="lic-preview" data-lic="' + esc(l.id) + '">预览</button>' +
+      '<button type="button" class="link-btn" data-action="lic-download" data-lic="' + esc(l.id) + '">下载</button>';
+  return '<div class="fc-file">' +
+    '<span class="lic-kind lic-' + esc(l.kind || 'file') + '">' + esc(label) + '</span>' +
+    '<span class="fc-fname" title="' + esc(title) + '">' + esc(l.name) + '</span>' +
+    (a ? '<span class="fc-src" title="挂在设备 ' + esc(a.sn || a.model || '') + '">' + esc(a.sn || a.model || '设备') + '</span>' : '') +
+    (expired ? '<span class="tag tag-red">已过期</span>' : '') +
+    '<span class="fc-fmeta">' + fmtBytes(l.size) + '</span>' +
+    '<span class="fc-fmeta fc-fwhen">' + fmtTime(l.uploadedAt) + '</span>' +
+    '<span class="fc-inline-acts">' + acts + '</span></div>';
+}
+
+/* 本地目录那一栏：从「一串路径」变成「几个文件、多大、最近动过没有」 */
+function fcLocalHtml(row) {
+  if (!row.path) {
+    return '<div class="fc-none">还没指定本地文件夹' +
+      '<span class="fc-none-hint">合同、图纸、安装包这类大文件留在本地，这里只记路径</span></div>' +
+      '<div class="fc-acts"><button type="button" class="btn btn-sm" data-action="files-set-path" data-id="' +
+        esc(row.p.id) + '">' + icon('folder') + '指定文件夹</button></div>';
+  }
+  const lan = DB.mode() === 'server' && DB.lanMode();
+  const cur = fcCurrentPath(row);
+  const sc = fcScanOf(cur);
+  let stat;
+  if (DB.mode() !== 'server') stat = '<span class="fc-meta muted">当前是本机模式，读不到磁盘，只能看路径</span>';
+  else if (!sc) stat = '<span class="fc-meta muted">' + (fcScan.pending ? '正在读文件夹…' : '还没扫描') + '</span>';
+  else if (!sc.exists) stat = '<span class="fc-meta fc-bad">' + esc(sc.error || '路径不可用') + '</span>';
+  else stat = '<span class="fc-meta">' + sc.fileCount + ' 个文件' +
+    (sc.dirCount ? ' · ' + sc.dirCount + ' 个子文件夹' : '') +
+    ' · ' + fmtBytes(sc.bytes) + (sc.newest ? ' · 最近 ' + fmtTime(sc.newest) : '') + '</span>';
+  const detail = (sc && sc.exists) ? sc.files : [];
+  const open = fcIsOpen(row.p.id, 'local', detail.length, 6);
+  const shown = detail.slice(0, 40);
+  const moreN = detail.length - shown.length;
+  const trail = fcTrail(row.path, cur);
+  const crumb = trail.length > 1 ? '<div class="fc-crumb">' + trail.map((t, i) => {
+    const last = i === trail.length - 1;
+    return (i ? '<span class="fc-crumb-sep">' + icon('right') + '</span>' : '') +
+      '<button type="button" class="fc-crumb-seg' + (last ? ' is-now' : '') + '" title="' + esc(t.path) + '"' +
+      (last ? '' : ' data-action="files-browse" data-id="' + esc(row.p.id) + '" data-path="' + esc(t.path) + '"') +
+      '>' + esc(t.name) + '</button>';
+  }).join('') + '</div>' : '';
+  return '<div class="fc-path-row"><code class="fc-path" title="' + esc(cur) + '">' + esc(cur) + '</code>' +
+      (lan ? '<span class="docpath-lan" title="这个路径在运行工作台服务的那台电脑上">服务端路径</span>' : '') +
+    '</div>' + crumb +
+    '<div class="fc-stat-row">' + stat +
+      (detail.length ? '<button type="button" class="link-btn" data-action="files-toggle" data-id="' + esc(row.p.id) +
+        '" data-part="local" data-open="' + (open ? '1' : '0') + '">' + (open ? '收起' : '看文件') + '</button>' : '') +
+    '</div>' +
+    (open && shown.length ? '<div class="fc-files">' + shown.map(f => fcFileRow(f, row, cur)).join('') +
+      (moreN > 0 ? '<div class="fc-more">还有 ' + moreN + ' 项没列出来，打开文件夹看全部</div>' : '') +
+      (sc.truncated ? '<div class="fc-more">文件夹里超过 ' + detail.length + ' 项，只读了前 ' + detail.length + ' 项</div>' : '') +
+    '</div>' : '') +
+    '<div class="fc-acts">' +
+      (lan ? '' : '<button type="button" class="link-btn" data-action="files-open-here" data-id="' + esc(row.p.id) +
+        '" data-path="' + esc(cur) + '">' +
+        icon('folder') + (trail.length > 1 ? '打开这一级' : '打开文件夹') + '</button>') +
+      '<button type="button" class="link-btn" data-action="files-copy-here" data-path="' + esc(cur) + '">' +
+        icon('copy') + '复制路径</button>' +
+      (trail.length > 1 ? '<button type="button" class="link-btn" data-action="files-browse-root" data-id="' +
+        esc(row.p.id) + '">返回根目录</button>' : '') +
+      '<button type="button" class="link-btn" data-action="files-set-path" data-id="' + esc(row.p.id) + '">更换</button>' +
+    '</div>';
+}
+function fcAttHtml(row) {
+  const pid = row.p.id;
+  const toggle = (part, open, show) => show
+    ? '<button type="button" class="link-btn" data-action="files-toggle" data-id="' + esc(pid) +
+      '" data-part="' + part + '" data-open="' + (open ? '1' : '0') + '">' + (open ? '收起' : '看文件') + '</button>' : '';
+  const more = n => n > 0 ? '<div class="fc-more">还有 ' + n + ' 份没列出来</div>' : '';
+
+  const attBytes = row.atts.reduce((n, a) => n + (Number(a.size) || 0), 0);
+  const attOpen = fcIsOpen(pid, 'att', row.atts.length, 5);
+  const attShown = row.atts.slice(0, 30);
+  const attBlock = '<div class="fc-group"><div class="fc-group-head">交付物 / 附件' +
+      '<span class="fc-meta">' + row.atts.length + ' 份' + (attBytes ? ' · ' + fmtBytes(attBytes) : '') + '</span>' +
+      toggle('att', attOpen, row.atts.length > 0) + '</div>' +
+    (!row.atts.length ? '<div class="fc-none-hint">还没有交付物。拓扑、方案、配置备份、验收材料放这里</div>'
+      : attOpen ? '<div class="fc-files">' + attShown.map(fcAttLine).join('') + more(row.atts.length - attShown.length) + '</div>'
+        : '<div class="fc-none-hint">已收起，点「看文件」展开</div>') +
+    '</div>';
+
+  const licBytes = row.lics.reduce((n, x) => n + (Number(x.lic.size) || 0), 0);
+  const licOpen = fcIsOpen(pid, 'lic', row.lics.length, 5);
+  const licShown = row.lics.slice(0, 30);
+  const licBlock = '<div class="fc-group"><div class="fc-group-head">License / 授权文件' +
+      '<span class="fc-meta">' + row.lics.length + ' 份' + (licBytes ? ' · ' + fmtBytes(licBytes) : '') + '</span>' +
+      toggle('lic', licOpen, row.lics.length > 0) + '</div>' +
+    (!row.lics.length ? '<div class="fc-none-hint">还没有 License。授权书、订阅证书放在对应设备里</div>'
+      : licOpen ? '<div class="fc-files">' + licShown.map(fcLicLine).join('') + more(row.lics.length - licShown.length) + '</div>'
+        : '<div class="fc-none-hint">已收起，点「看文件」展开</div>') +
+    '</div>';
+
+  return attBlock + licBlock +
+    '<div class="fc-acts"><label class="link-btn fc-upload">' + icon('upload') + '传交付物' +
+      '<input type="file" multiple data-att-upload data-att-type="project" data-att-id="' + esc(pid) + '" hidden></label>' +
+      '<button type="button" class="link-btn" data-action="files-lic-upload" data-id="' + esc(pid) + '">' +
+        icon('upload') + '补传 License</button></div>';
+}
+/* License 必须挂在设备上（要做 SN / 指纹核对），所以这里只做选设备的入口，
+   真正的上传仍在设备详情里完成，不绕过那套校验。 */
+function fcOpenLicUpload(projectId) {
+  const p = projectById(projectId);
+  if (!p) { toast('项目不存在'); return; }
+  const list = (DATA.assets || []).filter(a => a && a.projectId === p.id);
+  if (!list.length) { toast('这个项目还没建设备，先建设备再上传 License', 'warn', 5000); return; }
+  const rows = list.map(a => '<div class="fc-pick-row">' +
+    '<div><b>' + esc(a.sn || a.model || '未命名设备') + '</b>' +
+    '<span class="fc-sub">' + esc([a.model, a.ip].filter(Boolean).join(' · ')) + ' · 现有 ' + assetLicCount(a) + ' 份 License</span></div>' +
+    '<button type="button" class="btn btn-sm btn-primary" data-action="files-lic-pick" data-id="' + esc(a.id) + '">上传</button></div>').join('');
+  openModal(modalHead('给「' + esc(p.name) + '」补 License', '选一台设备，在设备详情里上传并做标识核对') +
+    '<div class="modal-body"><div class="fc-pick-list">' + rows + '</div>' +
+    '<div class="fc-pick-hint">License 按设备归档：证书里的 SN / HASH 要和档案一致，所以不能只按项目直接传。</div></div>',
+    true);
+}
+function fcRowHtml(row) {
+  const st = PROJ_STATUS[row.p.status] || PROJ_STATUS.active;
+  const company = (row.p.client || {}).company || '';
+  return '<article class="fc-row" data-fc-project="' + esc(row.p.id) + '">' +
+    '<div class="fc-head">' +
+      '<button type="button" class="fc-title" data-action="goto" data-view="projects" data-select-project="' +
+        esc(row.p.id) + '" title="打开项目档案">' + esc(row.p.name || '未命名项目') + '</button>' +
+      '<span class="tag ' + st.cls + '">' + st.label + '</span>' +
+      (company ? '<span class="fc-sub">' + esc(company) + '</span>' : '') +
+      (row.path && fcScanOf(row.path) && !fcScanOf(row.path).exists
+        ? '<span class="fc-bad fc-flag">路径失效</span>' : '') +
+    '</div>' +
+    '<div class="fc-cols">' +
+      '<section class="fc-col"><div class="fc-col-head">' + icon('folder') + '本地文件夹</div>' + fcLocalHtml(row) + '</section>' +
+      '<section class="fc-col"><div class="fc-col-head">' + icon('paperclip') + '系统归档文件</div>' + fcAttHtml(row) + '</section>' +
+    '</div></article>';
+}
+function fcSummaryHtml(rows) {
+  /* 统计必须跟着当前搜索 / 筛选走：以前固定读 fcRows()，筛到 1 个项目时
+     顶上还写着「80 个项目、xx 份附件」，和底下的列表完全对不上。 */
+  const all = Array.isArray(rows) ? rows : fcRows();
+  const withLocal = all.filter(r => r.hasLocal).length;
+  const ids = new Set();
+  let attBytes = 0;
+  all.forEach(r => r.atts.forEach(a => {
+    if (ids.has(a.id)) return;
+    ids.add(a.id); attBytes += Number(a.size) || 0;
+  }));
+  const licIds = new Set();
+  let licBytes = 0, licExpired = 0;
+  all.forEach(r => r.lics.forEach(x => {
+    if (licIds.has(x.lic.id)) return;
+    licIds.add(x.lic.id);
+    licBytes += Number(x.lic.size) || 0;
+    if (x.lic.expireAt && x.lic.expireAt < todayKey()) licExpired++;
+  }));
+  let files = 0, bytes = 0, bad = 0;
+  const seen = new Set();
+  all.forEach(r => {
+    if (!r.path) return;
+    const k = fcPathKey(r.path);
+    if (seen.has(k)) return;
+    seen.add(k);
+    const sc = fcScanOf(r.path);
+    if (!sc) return;
+    if (!sc.exists) { bad++; return; }
+    files += sc.fileCount; bytes += sc.bytes;
+  });
+  const bits = [
+    all.length + ' 个项目',
+    withLocal + ' 个指定了本地文件夹',
+    ids.size + ' 份交付物附件' + (ids.size ? ' · ' + fmtBytes(attBytes) : ''),
+    licIds.size + ' 份 License' + (licIds.size
+      ? ' · ' + fmtBytes(licBytes) + (licExpired ? ' · <b class="fc-bad">' + licExpired + ' 份已过期</b>' : '') : '')
+  ];
+  if (DB.mode() === 'server') {
+    bits.push(fcScan.pending ? '正在读本地文件夹…'
+      : fcScan.at ? '读到 ' + files + ' 个本地文件 · ' + fmtBytes(bytes) : '尚未扫描');
+  }
+  if (bad) bits.push('<b class="fc-bad">' + bad + ' 个路径已失效</b>');
+  if (fcScan.error) bits.push('<span class="fc-bad">' + esc(fcScan.error) + '</span>');
+  return '<div class="fc-summary">' + bits.join('<span class="fc-dot">·</span>') + '</div>' +
+    (rows.length ? '' : '<div class="empty" style="padding:22px"><b>没有匹配的项目</b>换个关键词，或把筛选切回「全部」</div>');
+}
+function fcListHtml(rows) {
+  return rows.length ? rows.map(fcRowHtml).join('') : '';
+}
+function fcOrphanHtml() {
+  const pids = new Set((DATA.projects || []).map(p => p.id));
+  const atts = (DATA.attachments || []).filter(a =>
+    !(a.links || []).some(l => l && l.type === 'project' && pids.has(l.id)));
+  const lics = [];
+  (DATA.assets || []).forEach(a => {
+    if (!a || (a.projectId && pids.has(a.projectId))) return;
+    assetLicList(a).forEach(l => lics.push({ lic: l, asset: a }));
+  });
+  if (!atts.length && !lics.length) return '';
+  const block = (label, items, line) => !items.length ? '' :
+    '<div class="fc-group"><div class="fc-group-head">' + label + ' <span class="fc-meta">' + items.length + ' 份</span></div>' +
+    '<div class="fc-files">' + items.slice(0, 30).map(line).join('') + '</div>' +
+    (items.length > 30 ? '<div class="fc-more">还有 ' + (items.length - 30) + ' 份没列出来</div>' : '') + '</div>';
+  return '<div class="card panel fc-orphan"><div class="panel-head"><div class="panel-title">' +
+      icon('alert') + '没有归到项目的文件 <span class="section-count">' + (atts.length + lics.length) + '</span></div></div>' +
+      '<div class="panel-body"><div class="fc-orphan-hint">这些文件挂着已删掉的项目 / 设备，或者还没指定所属项目。' +
+        '点「预览 / 下载」取回文件，再重新挂到项目或设备上。</div>' +
+      block('交付物 / 附件', atts, fcAttLine) + block('License / 授权文件', lics, fcLicLine) +
+      '</div></div>';
+}
+function filesCenterBody() {
+  const rows = fcFilteredRows();
+  const chips = '<div class="tl-filter">' + FC_CHIPS.map(c =>
+    '<button type="button" class="chip chip-btn' + (state.filesFilter === c.key ? ' chip-on' : '') +
+    '" data-action="files-filter" data-value="' + c.key + '">' + c.label + '</button>').join('') + '</div>';
+  const search = '<input id="fcSearch" class="project-search" type="search" ' +
+    'placeholder="搜索项目 / 客户 / 路径 / 附件名 / License 文件名、证书号、设备 SN" value="' + esc(state.filesKeyword || '') + '">';
+  return '<div class="card panel fc-card">' +
+      '<div class="fc-toolbar">' + chips + search + '</div>' +
+      '<div id="fcSummary">' + fcSummaryHtml(rows) + '</div>' +
+      '<div id="fcList" class="fc-list">' + fcListHtml(rows) + '</div>' +
+    '</div>' + fcOrphanHtml();
+}
+/* 只换列表和统计，不整页重绘：扫描完、传完文件后滚动位置不能跳走 */
+function fcRefreshList() {
+  const box = document.getElementById('fcList');
+  if (!box) return;
+  const rows = fcFilteredRows();
+  const sum = document.getElementById('fcSummary');
+  if (sum) sum.innerHTML = fcSummaryHtml(rows);
+  box.innerHTML = fcListHtml(rows);
+}
+function fcScanPaths() {
+  const out = [], seen = new Set();
+  const add = path => {
+    const k = fcPathKey(path);
+    if (!k || seen.has(k)) return;
+    seen.add(k); out.push(path);
+  };
+  (DATA.projects || []).forEach(p => {
+    const path = normDocPath(p.docPath);
+    if (!path) return;
+    add(path);
+    /* 深入过的子目录也要一起重扫，否则「重新扫描」只刷新根目录，里面还是旧内容 */
+    const cur = state.filesBrowse && state.filesBrowse[p.id];
+    if (cur && fcWithin(cur, path)) add(cur);
+  });
+  return out.slice(0, 50);
+}
+/* 点文件夹：记下当前位置并立刻读这一级；展开状态打开，否则用户还得多点一次「看文件」 */
+function fcBrowseInto(projectId, target) {
+  const p = projectById(projectId);
+  if (!p) { toast('项目不存在'); return; }
+  const root = normDocPath(p.docPath);
+  if (!root || !target || !fcWithin(target, root)) { toast('这个文件夹不在项目目录内'); return; }
+  if (!state.filesBrowse) state.filesBrowse = {};
+  state.filesBrowse[p.id] = String(target);
+  state.filesOpen[p.id + ':local'] = true;
+  fcEnsureScan(true);
+  fcRefreshList();
+}
+function fcBrowseRoot(projectId) {
+  if (!state.filesBrowse) return;
+  delete state.filesBrowse[projectId];
+  fcRefreshList();
+}
+async function fcScanNow(force) {
+  const paths = fcScanPaths();
+  fcScanSig = paths.join('|').toLowerCase();
+  const seq = ++fcScan.seq;
+  if (!paths.length) {
+    fcScan.pending = false; fcScan.error = ''; fcScan.at = Date.now(); fcScan.byPath = {};
+    fcRefreshList(); return;
+  }
+  if (DB.mode() !== 'server') {
+    fcScan.pending = false;
+    fcScan.error = '本机模式读不到磁盘，只显示已登记的路径';
+    fcRefreshList(); return;
+  }
+  fcScan.pending = true;
+  fcRefreshList();
+  try {
+    const r = await fetch('/api/files/scan', {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paths })
+    });
+    const j = await r.json().catch(() => ({}));
+    /* 扫描期间又点了一次「重新扫描」：这次的结果已经过时，直接丢弃 */
+    if (seq !== fcScan.seq) return;
+    if (!r.ok) throw new Error((j && j.error) || ('HTTP ' + r.status));
+    const map = {};
+    (j.dirs || []).forEach(d => { map[fcPathKey(d.path)] = d; });
+    fcScan.byPath = map; fcScan.error = ''; fcScan.at = Date.now();
+  } catch (e) {
+    if (seq !== fcScan.seq) return;
+    fcScan.error = '读文件夹失败：' + (e && e.message ? e.message : e);
+  }
+  fcScan.pending = false;
+  fcRefreshList();
+}
+/* 进入文件中心就扫一次；只在路径集合变化时重扫，来回切视图不重复读盘 */
+function fcEnsureScan(force) {
+  if (force) { fcScan.at = 0; }
+  const sig = fcScanPaths().join('|').toLowerCase();
+  if (!force && fcScan.at && sig === fcScanSig) return;
+  fcScanNow(true);
+}
+/* 在文件中心里直接给项目指定文件夹，省掉「进编辑表单 → 手打路径」这一趟 */
+function fcSetProjectPath(projectId) {
+  const p = projectById(projectId);
+  if (!p) { toast('项目不存在'); return; }
+  if (DB.mode() !== 'server') { toast('浏览本地文件夹需要工作台服务运行；可以先在项目编辑里手填路径', 'warn', 5000); return; }
+  if (DB.lanMode()) { toast('目录浏览只能在运行服务的那台电脑上用', 'warn', 5000); return; }
+  openDocPathBrowser(async path => {
+    /* 路径和这条事件一起提交：分开两次保存，中间失败会留下一条没有对应改动的记录 */
+    const prev = p.docPath, prevEvents = DATA.events.slice();
+    const links = [{ type: 'project', id: p.id }];
+    p.docPath = path;
+    logEvent('project', '设置资料文件夹：' + path, links, links[0]);
+    if (!await save()) {
+      p.docPath = prev;
+      DATA.events = prevEvents;
+      toast('路径未保存：' + DB.status.error);
+      return;
+    }
+    if (state.filesBrowse) delete state.filesBrowse[p.id];
+    fcEnsureScan(true);
+    render();
+  }, p.docPath || '');
+}
+
 const VIEWS = {
   dashboard: {
     title: '工作概览', sub: '项目 · 计划 · 问题，一屏掌握',
@@ -9873,8 +11211,8 @@ const VIEWS = {
       : '') +
       '<button class="btn" data-action="goto" data-view="review" title="切到工作复核：逐条核对派单 / 打卡 / 工时">' +
         icon('clipboard') + '工作复核' + pendingReviewBadgeHtml() + '</button>' +
-      '<button class="btn" data-action="goto" data-view="leave" title="看这个人这天不在岗 · 占时段但不挂项目，也不进派单与工时结算">' +
-        icon('leave') + '请假记录' + leaveCountBadgeHtml() + '</button>' +
+      '<button class="btn" data-action="goto" data-view="leave" title="考勤记录：请假看谁不在岗，加班看超时在岗与申请情况">' +
+        icon('leave') + '考勤记录' + leaveCountBadgeHtml() + '</button>' +
       '<button class="btn" data-action="plan-xlsx-pick" title="从工作安排 Excel 导入安排，按表头选列">' +
         icon('upload') + '从 Excel 导入</button>' +
       '<button class="btn" data-action="copy-week-plan" title="把本周（周一到周五）安排复制成一行 20 格，粘贴到未合并的内部表；若目标行是合并单元格请用右边的「逐条复制」">' +
@@ -9895,19 +11233,25 @@ const VIEWS = {
     body: calendarBody
   },
   leave: {
-    /* 请假记录挂在「工作安排」下面，侧栏高亮跟着工作安排走，和「工作复核」一样 */
+    /* 考勤记录（请假 / 加班）挂在「工作安排」下面，侧栏高亮跟着工作安排走，和「工作复核」一样 */
     nav: 'calendar',
-    title: '请假记录', sub: '这个人这天不在岗 · 占住时段但不挂项目，也不进派单与工时结算',
-    actions: () => '<button class="btn" data-action="goto" data-view="calendar">' + icon('calendar') + '返回工作安排</button>' +
-      '<button class="btn" data-action="export-leave-csv">' + icon('download') + '导出 Excel</button>' +
-      '<button class="btn btn-primary" data-action="new-plan" data-kind="leave">' + icon('plus') + '记一条请假</button>',
+    title: '考勤记录', sub: () => state.leaveTab === 'ot'
+      ? '超时在岗的那部分 · 加班照常派单与复核，只多确认一项「是否已申请」'
+      : '这个人这天不在岗 · 占住时段但不挂项目，也不进派单与工时结算',
+    actions: () => (state.leaveTab === 'ot'
+      ? '<button class="btn" data-action="goto" data-view="calendar">' + icon('calendar') + '返回工作安排</button>' +
+        '<button class="btn" data-action="export-ot-csv">' + icon('download') + '导出 Excel</button>' +
+        '<button class="btn btn-primary" data-action="new-plan">' + icon('plus') + '新增一条安排</button>'
+      : '<button class="btn" data-action="goto" data-view="calendar">' + icon('calendar') + '返回工作安排</button>' +
+        '<button class="btn" data-action="export-leave-csv">' + icon('download') + '导出 Excel</button>' +
+        '<button class="btn btn-primary" data-action="new-plan" data-kind="leave">' + icon('plus') + '记一条请假</button>'),
     body: leaveBody
   },
   review: {
     nav: 'calendar',
     title: '工作复核', sub: () => state.reviewDim === 'manager'
       ? '按项目经理归集：先申请派单，再逐条核对打卡与工时'
-      : '按时间逐条复核：派单 → 打卡 → 工时，三项都是「已」自动确认',
+      : '按时间逐条复核：派单 → 打卡 → 工时（加班安排再多一项「是否已申请」），各项都是「已」自动确认',
     actions: () => '<button class="btn" data-action="goto" data-view="calendar">' + icon('calendar') + '返回工作安排</button>' +
       '<button class="btn" data-action="review-dim" data-value="' + (state.reviewDim === 'manager' ? 'time' : 'manager') + '">' +
         (state.reviewDim === 'manager' ? '按时间复核' : '按项目经理归集') + '</button>' +
@@ -9952,9 +11296,13 @@ const VIEWS = {
        否则两个新建按钮一个蓝一个灰，还跟标签对不上，等于让人猜 */
     actions: () => {
       const isMemo = state.issueTab === 'memo';
+      const isWork = state.issueTab === 'work';
+      const isArchive = state.issueTab === 'archive';
+      /* 归档是只读回顾视图，不该有高亮的「新增」跟着抢主按钮 */
       const memoBtn = '<button class="btn' + (isMemo ? ' btn-primary' : '') + '" data-action="new-log" data-kind="note">' + icon('edit') + '记备忘</button>';
-      const todoBtn = '<button class="btn' + (isMemo ? '' : ' btn-primary') + '" data-action="new-log" data-kind="todo">' + icon('plus') + '新增待办</button>';
-      return memoBtn + todoBtn;
+      const workBtn = '<button class="btn' + (isWork ? ' btn-primary' : '') + '" data-action="worklog-new">' + icon('check') + '记小事</button>';
+      const todoBtn = '<button class="btn' + (!isMemo && !isWork && !isArchive ? ' btn-primary' : '') + '" data-action="new-log" data-kind="todo">' + icon('plus') + '新增待办</button>';
+      return memoBtn + workBtn + todoBtn;
     },
     body: issuesBody
   },
@@ -9976,6 +11324,12 @@ const VIEWS = {
     title: '常用资源', sub: '常开的系统地址、机房照片、常用命令与账号说明，一处收着随时点开',
     actions: () => '<button class="btn btn-primary" data-action="resource-new">' + icon('plus') + '添加资源</button>',
     body: resourcesBody
+  },
+  files: {
+    title: '文件中心', sub: '每个项目的本地文件夹、交付物附件和 License，并排放着；也把还空着的地方标出来',
+    actions: () => '<button class="btn" data-action="files-rescan" title="重新读一遍本地文件夹">' +
+      icon('expand') + '重新扫描</button>',
+    body: filesCenterBody
   },
   data: {
     title: '数据管理', sub: '备份、恢复与数据说明',
@@ -10051,9 +11405,15 @@ function render() {
   const memoN = openMemos().length;
   document.getElementById('topActions').innerHTML =
     '<button class="btn btn-search" data-action="global-search" title="全局搜索（Ctrl+K）">' + icon('search') + '搜索</button>' +
+    '<button class="btn btn-today" data-action="daily-today" title="看今天做了什么：工作安排的结果 + 随手记的小事">' +
+      icon('clock') + '看今天</button>' +
     '<button class="btn btn-capture" data-action="quick-capture" title="随手记一条备忘 / 待办 / 问题，之后可以再归类">' +
-      icon('edit') + '快记' + (memoN ? '<span class="cap-dot">' + memoN + '</span>' : '') + '</button>' + v.actions() +
-    accountBtnHtml();
+      icon('edit') + '快记' + (memoN ? '<span class="cap-dot">' + memoN + '</span>' : '') + '</button>' +
+    /* 待办备忘页自带「记小事」主按钮，这里不重复放一个一样的 */
+    (state.view === 'issues' ? '' :
+      '<button class="btn" data-action="worklog-new" title="刚做完的零碎工作，记一笔就完：不排期、不催办，只留痕到项目时间线">' +
+      icon('check') + '记小事</button>') +
+    v.actions() + accountBtnHtml();
   document.getElementById('content').innerHTML = v.body();
   renderSideWeek();
   renderNavBadge();
@@ -10068,6 +11428,8 @@ function render() {
       loadWecomCfg().then(() => { if (state.view === 'data') render(); });
     }
   }
+  /* 文件中心要读本地磁盘：进来先扫一次，之后只在路径集合变了才重扫 */
+  if (state.view === 'files') fcEnsureScan();
 }
 /* 月历撑满一屏：格子自然高度比屏幕矮时按剩余空间把行拉高，避免大屏下方留一大片空白；
  * 屏幕不够高时保持自然高度，交给内容区自己滚动，绝不裁内容 */
@@ -10136,7 +11498,9 @@ function applyPlanIssueLinks(logId, planIds) {
   const l = DATA.logs.find(x => x.id === logId);
   if (!l) return;
   const before = (l.planIds || []).slice();
-  l.planIds = (planIds || []).filter(pid => DATA.plans.some(p => p.id === pid));
+  /* 小事即使被表单/脚本硬塞进来也不落关联，避免绕过选择列表混进周报 */
+  const wanted = l.kind === 'work' ? [] : (planIds || []);
+  l.planIds = wanted.filter(pid => DATA.plans.some(p => p.id === pid));
   l.planId = l.planIds[0] || null;
   DATA.plans.forEach(p => {
     const on = l.planIds.indexOf(p.id) >= 0;
@@ -10228,7 +11592,8 @@ function logPickListHtml(selIds, opt) {
   opt = opt || {};
   const sel = selIds || [];
   const ticketSel = opt.ticketIds || [];
-  const all = DATA.logs.slice().sort((a, b) => {
+  /* 小事不在可选池里：已经误挂上的仍列出来让用户能摘掉，但新记录选不到 */
+  const all = DATA.logs.filter(l => l.kind !== 'work' || sel.indexOf(l.id) >= 0).slice().sort((a, b) => {
     const oa = logOpen(a) ? 0 : 1, ob = logOpen(b) ? 0 : 1;
     if (oa !== ob) return oa - ob;
     return String(b.date).localeCompare(String(a.date));
@@ -10363,28 +11728,33 @@ function docPathHtml(p) {
   }
   const warn = looksLikeLocalPath(raw) ? ''
     : '<span class="docpath-warn" title="看起来不是绝对路径，可能打不开">注意：不像完整路径</span>';
+  /* 局域网同事打开页面时，「打开文件夹」打开的是服务那台电脑的磁盘，
+     对他来说只会是一脸问号 —— 只留「复制路径」，并说明路径在哪台机器上。 */
+  const lan = DB.mode() === 'server' && DB.lanMode();
   return '<div class="docpath">' +
     '<code class="docpath-text" title="' + esc(raw) + '">' + esc(raw) + '</code>' + warn +
+    (lan ? '<span class="docpath-lan" title="这个路径在运行工作台服务的那台电脑上">服务端路径</span>' : '') +
     '<span class="docpath-acts">' +
       '<button type="button" class="link-btn" data-action="copy-docpath" data-id="' + esc(p.id) + '">复制路径</button>' +
-      '<button type="button" class="link-btn" data-action="open-docpath" data-id="' + esc(p.id) + '">打开文件夹</button>' +
+      (lan ? '' : '<button type="button" class="link-btn" data-action="open-docpath" data-id="' + esc(p.id) + '">打开文件夹</button>') +
     '</span></div>';
 }
 /* 打开本地文件夹：浏览器不允许网页直跳 file://（Chrome 会报 Not allowed to load local resource），
    所以走服务端 localhost 唤起资源管理器。服务端不可用 / 没开这个能力时，
    退成「复制路径」—— 粘到资源管理器地址栏一样能进去，不留死按钮。 */
-function openDocPath(id) {
-  const p = projectById(id);
-  const path = normDocPath(p && p.docPath);
-  if (!path) { toast('这个项目还没填资料文件夹', 'warn'); return; }
-  /* 打开不成时统一退成复制：按钮永远有反馈，不留死按钮 */
+/* 打开任意一个本地文件夹（项目根目录或深入后的某一级），失败一律退成复制，不留死按钮。
+   projectId 必带：服务端要拿它查项目登记的目录，确认目标没有跑出这个项目。 */
+function openLocalFolder(rawPath, emptyMsg, projectId) {
+  const path = normDocPath(rawPath);
+  if (!path) { toast(emptyMsg || '没有可打开的文件夹', 'warn'); return; }
   const copyOut = msg => copyText(path, msg, null, '复制失败，可手动选中路径复制');
   if (!looksLikeLocalPath(path)) { copyOut('这不像完整路径，已复制'); return; }
+  if (DB.mode() === 'server' && DB.lanMode()) { copyOut('这是服务那台电脑上的路径，已复制；要打开得在那台电脑上操作'); return; }
   if (DB.mode() !== 'server') { copyOut('路径已复制，粘到资源管理器地址栏回车即可打开'); return; }
   fetch('/api/docpath/open', {
     method: 'POST', credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ path: path })
+    body: JSON.stringify({ projectId: projectId || '', path: path })
   }).then(r => r.json().catch(() => ({}))).then(j => {
     if (j && j.ok) { toast('已打开文件夹'); return; }
     copyOut((j && j.error ? j.error + '；' : '') + '路径已复制，粘到资源管理器地址栏回车即可打开');
@@ -10392,14 +11762,45 @@ function openDocPath(id) {
     copyOut('服务端没响应，路径已复制，粘到资源管理器地址栏即可');
   });
 }
+/* 打开项目资料目录里的某个文件：服务端限定只能开登记的目录内、真实存在的文件。
+   本机模式读不到磁盘，局域网下文件在服务端那台机器上，这两种情况都退成复制路径，
+   保证按钮永远有反馈，不会点了没反应。 */
+function openLocalFile(pid, rawPath, name) {
+  const path = normDocPath(rawPath);
+  const copyOut = msg => copyText(path, msg, null, '复制失败，可手动选中路径复制');
+  if (!path) { toast('没有可打开的文件', 'warn'); return; }
+  if (!looksLikeLocalPath(path)) { copyOut('这不像完整路径，已复制'); return; }
+  if (DB.mode() === 'server' && DB.lanMode()) { copyOut('文件在服务那台电脑上，路径已复制'); return; }
+  if (DB.mode() !== 'server') { copyOut('当前是本机模式，路径已复制，粘到资源管理器回车即可打开'); return; }
+  fetch('/api/files/open', {
+    method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ projectId: pid, path: path })
+  }).then(r => r.json().catch(() => ({}))).then(j => {
+    if (j && j.ok) { toast('已打开：' + (name || '文件')); return; }
+    copyOut((j && j.error ? j.error + '；' : '') + '路径已复制，可手动打开');
+  }).catch(() => {
+    copyOut('服务端没响应，路径已复制，可手动打开');
+  });
+}
+
+function openDocPath(id) {
+  const p = projectById(id);
+  openLocalFolder(p && p.docPath, '这个项目还没填资料文件夹', id);
+}
 
 /* 浏览本机目录并回填资料文件夹：
    浏览器拿不到本地绝对路径，改由本机服务端列目录；整窗只列子目录，不读文件内容。
    叠在项目表单上层，选完 closeModal() 回到原表单，旁边那格已经填好。 */
-async function openDocPathBrowser() {
-  const input = document.querySelector('#formProject [name="docPath"]');
-  if (!input) { toast('没有找到资料文件夹输入框', 'warn'); return; }
+async function openDocPathBrowser(onPick, startPath) {
+  /* 两个调用方：项目表单（把路径填回输入框）和文件中心（直接写进项目档案）。
+     后者传 onPick，就不必先打开编辑表单再回来点一次。 */
+  const pick = typeof onPick === 'function' ? onPick : null;
+  const input = pick ? null : document.querySelector('#formProject [name="docPath"]');
+  if (!pick && !input) { toast('没有找到资料文件夹输入框', 'warn'); return; }
+  const applyPath = v => { if (pick) pick(v); else input.value = v; };
   if (DB.mode() !== 'server') { toast('本地目录浏览需要工作台服务运行；当前可直接手填路径', 'warn', 5000); return; }
+  if (DB.lanMode()) { toast('目录浏览只能在运行服务的那台电脑上用；这里可以直接手填路径', 'warn', 5000); return; }
   const st = { path: '', parent: '', dirs: [], truncated: false, error: '', loading: true };
   const m = document.getElementById('modal');
   /* 根目录时服务端直接返回盘符全路径，不能再往前面拼反斜杠；
@@ -10433,9 +11834,10 @@ async function openDocPathBrowser() {
     $('docBrowseCancel').onclick = () => closeModal();
     $('docBrowsePick').onclick = () => {
       if (!st.path) return;
-      input.value = normDocPath(st.path);
+      const v = normDocPath(st.path);
+      applyPath(v);
       closeModal();
-      toast('已填入资料文件夹：' + input.value);
+      toast('已填入资料文件夹：' + v);
     };
     Array.prototype.forEach.call(m.querySelectorAll('.doc-browse-dir'), b => {
       b.onclick = () => load(b.dataset.path);
@@ -10460,7 +11862,7 @@ async function openDocPathBrowser() {
   }
 
   openModalAbove(modalHead('浏览本地文件夹', '正在准备目录…') + '<div class="modal-body doc-browse">正在读取目录…</div>', true);
-  await load(input.value.trim());
+  await load(String(pick ? (startPath || '') : input.value).trim());
 }
 
 /* ============ 弹窗：项目 ============ */
@@ -10486,8 +11888,13 @@ function openProjectModal(id, opts) {
         '<div class="field-hint">设备证书带来的维保期可一键同步到这里</div></div>' +
       '<div class="field full"><label>资料文件夹 <span class="opt">本地路径 · 可稍后填</span></label>' +
         '<div class="docpath-input-row"><input name="docPath" value="' + esc(d.docPath || '') + '" placeholder="D:\\项目\\2026-星海集团-防火墙割接" spellcheck="false">' +
-        '<button type="button" class="btn btn-sm" data-action="docpath-browse" title="浏览本机文件夹，选中后自动填入">' + icon('folder') + '浏览本地</button></div>' +
-        '<div class="field-hint">工作台存清单和状态，合同原件、图纸、安装包这些大文件留在本地这个文件夹里；填好后项目档案页可一键复制路径</div></div>' +
+        (DB.mode() === 'server' && DB.lanMode() ? ''
+          : '<button type="button" class="btn btn-sm" data-action="docpath-browse" title="浏览本机文件夹，选中后自动填入">' + icon('folder') + '浏览本地</button>') + '</div>' +
+        '<div class="field-hint">' +
+          (DB.mode() === 'server' && DB.lanMode()
+            ? '你是在局域网里打开的工作台：这里填的应该是「运行服务那台电脑」上的文件夹路径，手填即可，浏览按钮只在那台电脑上有用'
+            : '工作台存清单和状态，合同原件、图纸、安装包这些大文件留在本地这个文件夹里；填好后项目档案页可一键复制路径') +
+        '</div></div>' +
     '</div><div class="divider"></div><div class="sub-head">客户信息</div><div class="form-grid">' +
       '<div class="field"><label>客户名称 <span class="opt">可稍后回填</span></label><input name="company" value="' + esc(c.company) + '" placeholder="客户公司全称；可先留空，导入证书后按证书回填"></div>' +
       personFieldHtml('contactId', c.contactId || contactIdOf(c), {
@@ -10569,7 +11976,7 @@ function openProjectPeekModal(id) {
   ].map(([k, v]) => '<div class="info-item"><span class="info-label">' + k + '</span>' +
       '<span class="info-value">' + (k === '电子邮箱' && v
         ? String(v).split('、').filter(Boolean).map(e => '<div>' + esc(e) + '</div>').join('')
-        : (v ? esc(v) : '<span class="muted">未填写</span>')) + '</span></div>').join('');
+        : (v ? esc(v) : '<span class="muted">未填写</span>')) + copyBtn(v, k) + '</span></div>').join('');
   const recent = ps.slice().sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 5);
   const recentHtml = recent.length
     ? '<div class="peek-list">' + recent.map(x => {
@@ -11543,6 +12950,7 @@ function openPlanReadOnly(planId, from, opt) {
   const depth = SettleCore.carryDepthOf(DATA, p);
   const leftParts = leftoverPartsOf(p);
   const leftN = leftParts.registered.length + leftParts.auto.length;
+  const planAtts = attachmentsOf('plan', p.id);
 
   const basic =
     roLine('安排类型', '<span class="tag ' + (isLv ? 'tag-purple' : 'tag-blue') + '">' +
@@ -11592,7 +13000,10 @@ function openPlanReadOnly(planId, from, opt) {
     : '<span class="ro-empty">按' + pd.label + '估算 ' + hoursOf(p) + 'h</span>') +
     roLine('派单结论', esc(reviewStateText(p, 'dispatch')));
 
-  /* 从待办登记说明点进来时，页头把被点的标题带上，免得同一天多条安排分不清 */
+  /* 小节编号按实际出现的块往后排：请假没有「交付物」一节，硬写 ⑦⑧⑨ 就会跳号 */
+  let secN = 0;
+  const BULLETS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨'];
+  const roSec = (title, body, note) => roBlock((BULLETS[secN++] || '·') + ' ' + title, body, note);
   const roTitle = (isLv ? '请假详情' : '工作安排详情') +
     (from === 'log-leftover' ? ' · ' + (mdText(p.title) || '这条安排') : '');
   const html = modalHead(roTitle,
@@ -11603,14 +13014,19 @@ function openPlanReadOnly(planId, from, opt) {
       '<div class="ro-tip">' + icon('lock') + (planFeedbackDone(p)
         ? '这条已经交代过了，下面是只读详情。要改内容，点底部「编辑安排」或「修改反馈」进入编辑状态。'
         : '从待办登记说明里回看这条工作安排，当前是只读详情。要改内容，点底部「编辑安排」进入编辑状态。') + '</div>' +
-      roBlock('① 这条是什么', basic) +
-      roBlock('② 安排内容', roText(p.title, isLv ? '这条请假没写事由' : '未填写工作内容')) +
-      roBlock('③ 工作总结 / 现场情况', roText(caseTextOf(p), '未填写工作总结 / 现场情况')) +
-      roBlock('④ 遗留问题', roLeftoverHtml(p), leftN ? leftN + ' 条事项' : '') +
-      roBlock('⑤ 关联问题 / 待办 / 支持单', linked) +
-      roBlock('⑥ 备注 / 交付说明', roText(p.note, '未填写备注 / 交付说明')) +
-      roBlock('⑦ 交代结果', result) +
-      roBlock('⑧ 工时与复核', hours) +
+      roSec('这条是什么', basic) +
+      roSec('安排内容', roText(p.title, isLv ? '这条请假没写事由' : '未填写工作内容')) +
+      roSec('工作总结 / 现场情况', roText(caseTextOf(p), '未填写工作总结 / 现场情况')) +
+      roSec('遗留问题', roLeftoverHtml(p), leftN ? leftN + ' 条事项' : '') +
+      roSec('关联问题 / 待办 / 支持单', linked) +
+      roSec('备注 / 交付说明', roText(p.note, '未填写备注 / 交付说明')) +
+      /* 交付物以前只在编辑态的表单里有：一条安排交代完了，反而要点「编辑安排」才能看到附件。
+         只读详情补上这一节，能看能下载；上传入口仍然留在编辑态。 */
+      (isLv ? '' : roSec('交付物 / 附件', planAtts.length
+        ? attBoxHtml('plan', p.id, { readonly: true })
+        : '<div class="ro-empty">这条安排没有上传交付物</div>', planAtts.length ? planAtts.length + ' 个文件' : '')) +
+      roSec('交代结果', result) +
+      roSec('工时与复核', hours) +
     '</div>' +
     modalFoot('<button type="button" class="btn btn-ghost" data-action="close-modal">关闭</button>' +
       '<button type="button" class="btn" data-action="plan-ro-edit-plan" data-id="' + esc(p.id) + '">编辑安排</button>' +
@@ -11730,6 +13146,30 @@ function openPlanModal(id, presetDate, presetProject, presetPeriod, presetKind, 
       (p ? '<div class="field"><label>派单结论</label><div class="static-value">' +
         esc(reviewStateText(d, 'dispatch')) +
         '</div><div class="field-hint">这里显示工作复核里的派单结论；申请单的批次流程在「工作复核」里按项目经理发起，不需要填工单号</div></div>' : '') +
+      /* 加班不是一种「假」，是同一份工作的加时：挂的项目、派单、打卡、工时都不变，
+         变的只有复核多一道「这次加班有没有走申请」。勾上之后这条不会自动确认，
+         必须有人把申请结论落下来（已申请 / 未申请 / 无需申请）才算复核齐。 */
+      '<div class="field full" data-plan-ot-block' + (isLeave(d) ? ' hidden' : '') + '>' +
+        '<label class="check-inline ot-toggle"><input type="checkbox" name="ot" data-ot-toggle' +
+          (isOt(d) ? ' checked' : '') + '> 这条算加班' +
+          '<span class="ot-toggle-tip">复核时多确认一项「加班是否已申请」</span></label>' +
+        '<div data-ot-fields' + (isOt(d) ? '' : ' hidden') + '>' +
+          '<div class="form-grid" style="margin-top:8px">' +
+            '<div class="field"><label>加班类型</label><select name="otKind">' +
+              Object.keys(OT_KIND).map(k => '<option value="' + k + '"' +
+                (k === (OT_KIND[d.otKind] ? d.otKind : suggestOtKind(d.date)) ? ' selected' : '') + '>' +
+                OT_KIND[k].label + '</option>').join('') +
+            '</select><div class="field-hint" data-ot-kind-hint>' +
+              esc(otKindHintText(d.date, OT_KIND[d.otKind] ? d.otKind : suggestOtKind(d.date))) + '</div></div>' +
+            '<div class="field"><label>申请单号（选填）</label>' +
+              '<input name="otNo" value="' + esc(d.otNo || '') + '" placeholder="例如 OA-20261126-0031">' +
+              '<div class="field-hint">有单号就填上，复核时一眼能对上；没有就走「无需申请」或「未申请」</div></div>' +
+          '</div>' +
+          '<div class="field"><label>审批人 / 说明（选填）</label>' +
+            '<input name="otNote" value="' + esc(d.otNote || '') + '" placeholder="例如：王经理口头批准，事后补单">' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
     '</div>' + planLinkageHtml(p) + reviewStripOfPlan(p) +
     '</div>' + modalFoot(
       '<button type="button" class="btn" data-action="close-modal">取消</button><button type="submit" class="btn btn-primary">保存安排</button>',
@@ -11740,6 +13180,7 @@ function openPlanModal(id, presetDate, presetProject, presetPeriod, presetKind, 
   if (p) document.getElementById('formPlan').dataset.editId = p.id;
   refreshPlanDateHint();
   refreshPlanKind();
+  refreshPlanOt();
 }
 
 /* 日期旁边那句提示：假期 / 调休 / 周末 / 工作日各说清楚，
@@ -11774,6 +13215,9 @@ function refreshPlanKind() {
   /* 请假不需要挂问题 / 待办，③ 的小标题也换成「请假说明」 */
   const ib = f.querySelector('[data-plan-issue-block]');
   if (ib) ib.hidden = leave;
+  /* 请假没有加班一说：整个加班块跟着收起 */
+  const ob = f.querySelector('[data-plan-ot-block]');
+  if (ob) ob.hidden = leave;
   const hw = f.querySelector('[data-head-work]');
   const hl = f.querySelector('[data-head-leave]');
   if (hw) hw.hidden = leave;
@@ -11791,6 +13235,34 @@ function refreshPlanKind() {
                               : '例如：盘点模块接口联调\n- WAF 策略配置\n\n支持 Markdown，截图可直接粘贴';
   }
   return leave;
+}
+/* 加班勾选框：勾上才展开档位 / 单号；改日期时按日期性质重新给建议档位。
+   kindHint 传 dateKey 时表示「按这天重新建议」，不传就只切显隐。 */
+function otKindHintText(dateKey, kind) {
+  const h = HOL(dateKey);
+  const day = h && h.kind === 'holiday' ? (h.name || '法定节假日')
+    : h && h.kind === 'weekend' ? '周末休息日'
+      : h && h.kind === 'makeup' ? '调休补班日'
+        : '工作日';
+  if (kind === 'holiday') return day + ' · 按法定节假日口径（通常 3 倍）计，复核要确认加班审批';
+  if (kind === 'restday') return day + ' · 按休息日口径（通常 2 倍）计，复核要确认加班审批';
+  return day + ' · 按工作日延时口径（通常 1.5 倍）计，确认是否走了加班申请';
+}
+function refreshPlanOt(dateKey) {
+  const f = document.getElementById('formPlan');
+  if (!f) return false;
+  const cb = f.querySelector('input[name="ot"]');
+  const box = f.querySelector('[data-ot-fields]');
+  const on = !!(cb && cb.checked);
+  if (box) box.hidden = !on;
+  if (cb) cb.closest('.ot-toggle').classList.toggle('is-on', on);
+  const sel = f.elements['otKind'];
+  const hint = f.querySelector('[data-ot-kind-hint]');
+  /* 改日期时按那天的性质给建议：法定节假日 → 节假日，周末 → 休息日，其余 → 工作日。
+     人也可以手动改回去，这里只在日期变化时覆盖。 */
+  if (on && dateKey && sel && OT_KIND[suggestOtKind(dateKey)]) sel.value = suggestOtKind(dateKey);
+  if (on && sel && hint) hint.textContent = otKindHintText(dateKey || formVal(f, 'date'), sel.value);
+  return on;
 }
 /* 顺延日期旁的提示：用的是同一个判断，只是文案更短 */
 function refreshCarryHint() {
@@ -11860,25 +13332,91 @@ function dayPlanRowHtml(p) {
         (note || st !== 'todo' ? '查看 / 改反馈' : '填写反馈') + '</button>' +
     '</div></div>';
 }
+/* 当日小结：把「安排做成了什么」和「当天随手记的事」按时间合成一条线。
+   详细的安排状态、反馈和结算复核仍留在下面 —— 那里是改的地方，这里只看。 */
+function dayActivityHtml(date, ps, ls) {
+  const items = [];
+  const slotOfPeriod = { allday: 8, morning: 9, afternoon: 14, evening: 19 };
+  ps.forEach(p => {
+    const per = periodOf(p), meta = PLAN_PERIOD[per];
+    const f = feedbackOf(p) || {};
+    const note = String(f.note || '').trim();
+    const st = PLAN_STATUS[p.status] ? p.status : 'todo';
+    const projName = isLeave(p) ? ('请假 · ' + leaveLabel(p))
+      : ((projectById(p.projectId) || {}).name || '未关联项目');
+    const slot = (slotOfPeriod[per] || 9) + ((Number(p.createdAt) || 0) % 3600000) / 3600000;
+    items.push({ slot, html: '<div class="day-ev">' +
+      '<span class="day-ev-slot">' + esc(meta.label) + '</span>' +
+      '<div class="day-ev-main"><div class="day-ev-top">' +
+        '<span class="tag ' + meta.cls + '">安排</span>' +
+        '<button class="day-ev-title" data-action="plan-feedback" data-id="' + esc(p.id) + '">' +
+          esc(mdText(p.title)) + '</button>' +
+        '<span class="tag ' + PLAN_STATUS[st].cls + '">' + statusLabel(st) + '</span></div>' +
+      (note ? '<div class="day-ev-note">结果：' + esc(tlClip(mdText(note), 140)) + '</div>'
+            : '<div class="day-ev-note is-empty">还没交代结果</div>') +
+      '<div class="day-ev-sub">' + esc(projName) + (staffLabel(p) ? ' · ' + esc(staffLabel(p)) : '') + '</div>' +
+      '</div></div>' });
+  });
+  ls.forEach(l => {
+    const ms = Number(l.createdAt) || (fromKey(l.date).getTime() + 12 * 3600000);
+    const d = new Date(ms);
+    const when = Number.isNaN(d.getTime()) ? '' : pad(d.getHours()) + ':' + pad(d.getMinutes());
+    const slot = Number.isNaN(d.getTime()) ? 12 : d.getHours() + d.getMinutes() / 60;
+    const projName = (projectById(l.projectId) || {}).name || '';
+    const note = String(l.detail || '').trim();
+    const work = l.kind === 'work';
+    items.push({ slot, html: '<div class="day-ev">' +
+      '<span class="day-ev-slot">' + esc(when || '—') + '</span>' +
+      '<div class="day-ev-main"><div class="day-ev-top">' + tagOf(LOG_KIND, l.kind) +
+        (work
+          ? '<button class="day-ev-title" data-action="open-entity" data-type="work" data-id="' + esc(l.id) + '">' + esc(l.title) + '</button>'
+          : '<span class="day-ev-title">' + esc(l.title) + '</span>') +
+        (work ? '' : logStatusTag(l)) + '</div>' +
+      (note ? '<div class="day-ev-note">' + esc(tlClip(mdText(note), 140)) + '</div>' : '') +
+      (projName ? '<div class="day-ev-sub">' + esc(projName) + '</div>' : '') +
+      '</div>' +
+      (work ? '' : '<button class="btn btn-sm" data-action="open-issue" data-id="' + esc(l.id) + '">' + logActLabel(l) + '</button>') +
+      (work
+        ? '<button class="icon-btn" data-action="worklog-edit" data-id="' + esc(l.id) + '" title="编辑">' + icon('edit') + '</button>'
+        : '<button class="icon-btn" data-action="edit-log" data-id="' + esc(l.id) + '" title="编辑">' + icon('edit') + '</button>') +
+      '</div>' });
+  });
+  items.sort((a, b) => a.slot - b.slot);
+  /* 默认只画 60 条，避免一天上百条时把弹窗撑死；但必须给「展开全部」入口，
+     以前那句「下面按安排逐条看」对小事情根本不成立，等于把记录藏起来了。 */
+  const full = !!(state.dayActivityFull || {})[date];
+  const shown = full ? items : items.slice(0, 60);
+  const moreN = items.length - shown.length;
+  const workN = ls.filter(l => l.kind === 'work').length;
+  const toggle = items.length > 60
+    ? '<button class="btn btn-sm" data-action="daily-activity-toggle" data-date="' + esc(date) + '">' +
+      (moreN > 0 ? '展开剩下 ' + moreN + ' 条' : '收起，只看前 60 条') + '</button>'
+    : '';
+  return '<div class="fb-sec"><div class="fb-head"><b>这一天做了什么</b><span>' +
+      ps.length + ' 项安排 · ' + workN + ' 件小事 · ' + (ls.length - workN) + ' 条其他记录</span>' +
+      '<button class="btn btn-sm" data-action="quick-capture" data-date="' + esc(date) + '">' +
+        icon('edit') + '快记一条</button>' +
+      '<button class="btn btn-sm" data-action="daily-worklog" data-date="' + esc(date) + '">' +
+        icon('check') + '补记小事</button>' +
+      (workN ? '<button class="btn btn-sm" data-action="work-list-all" data-date="' + esc(date) + '" title="按月回看所有小事">' +
+        icon('right') + '看全部小事</button>' : '') + '</div>' +
+    (items.length ? '<div class="day-ev-list">' + shown.map(x => x.html).join('') + '</div>' +
+      (moreN > 0 ? '<div class="fc-more">还有 ' + moreN + ' 条没显示，点上面的按钮展开</div>' : '')
+      : '<div class="empty" style="padding:14px">这天还没有安排和记录</div>') +
+    (toggle ? '<div class="day-ev-toggle">' + toggle + '</div>' : '') +
+    '</div><div class="divider"></div>';
+}
 function openDailyModal(date) {
   const ps = plansOnSorted(date);
   const ls = logsOn(date);
   const rv = reviewStats(ps);
-  const logList = ls.length ? ls.map(l => {
-    const proj = projectById(l.projectId);
-    const last = updatesOf(l).slice(-1)[0];
-    return '<div class="log-item"><div class="log-item-top">' + tagOf(LOG_KIND, l.kind) +
-      '<span class="log-item-title">' + esc(l.title) + '</span>' + logStatusTag(l) +
-      '<button class="btn btn-sm" data-action="open-issue" data-id="' + esc(l.id) + '">跟进 ' + followCount(l) + '</button>' +
-      '<button class="icon-btn" data-action="edit-log" data-id="' + esc(l.id) + '" title="编辑">' + icon('edit') + '</button>' +
-      '</div>' +
-      '<div class="log-item-body">' + esc(proj ? proj.name : '未关联项目档案') +
-      (ownerLabel(l) ? ' · 责任人 ' + esc(ownerLabel(l)) : '') +
-      (l.detail ? ' · ' + leftoverRegDetailHtml(l, { clip: 80 }) : '') + '</div>' +
-      (last && last.text ? lastUpdateLine(last, esc(tlClip(mdText(last.text), 80)), 'log-item-solution') : '') +
-      '<div class="log-item-foot">' + followBadge(l) + (isStale(l) ? '<span class="tag tag-red">久未跟进</span>' : '') + '</div></div>';
-  }).join('') : '<div class="empty" style="padding:14px">暂无问题 / 待办记录</div>';
 
+  const dayNav = '<div class="day-nav">' +
+    '<button class="btn btn-sm" data-action="daily-shift" data-delta="-1" title="前一天">前一天</button>' +
+    '<input type="date" id="dailyDatePick" value="' + esc(date) + '" title="跳到任意一天">' +
+    '<button class="btn btn-sm" data-action="daily-shift" data-delta="1" title="后一天">后一天</button>' +
+    (date !== todayKey() ? '<button class="btn btn-sm" data-action="daily-today">回到今天</button>' : '') +
+    '</div>';
   const reviewStrip = '<div class="review-strip"><div class="review-strip-stats">' +
     REVIEW_ITEMS.map(it => {
       const s = rv[it.key];
@@ -11887,17 +13425,16 @@ function openDailyModal(date) {
     '<span class="muted">复核完成 ' + rv.done + ' / ' + rv.total + (rv.bad ? ' · 异常 ' + rv.bad : '') + '</span></div>' +
     '<button class="btn btn-sm" data-action="goto" data-view="review" data-review-date="' + date + '">' + icon('clipboard') + '去复核打卡 / 工时 / 派单</button></div>';
 
-  const html = modalHead(fmtCN(date) + ' · 当天安排与反馈',
-    '状态挂在每条安排上：改状态即交代结果，这里只是当天的汇总视图') +
+  const html = modalHead(fmtCN(date) + ' · 当天做了什么',
+    '工作安排的结果与随手记的小事按时间并排看；明细与复核在下面') +
     '<div class="modal-body fb-body" data-daily="' + esc(date) + '">' +
+      dayNav +
       dayStatusBarHtml(ps) +
-      '<div class="fb-sec"><div class="fb-head"><b>当天安排</b><span>' + ps.length + ' 条 · 点标题或「填写反馈」逐条交代</span>' +
+      dayActivityHtml(date, ps, ls) +
+      '<div class="fb-sec"><div class="fb-head"><b>安排明细（可改状态 / 反馈）</b><span>' +
+        ps.length + ' 条 · 状态挂在每条安排上</span>' +
         '<button class="btn btn-sm" data-action="new-plan" data-date="' + date + '">+ 添加安排</button></div>' +
         '<div class="fb-plan-list">' + (ps.length ? ps.map(dayPlanRowHtml).join('') : '<div class="empty" style="padding:14px">当天还没有工作安排</div>') + '</div></div>' +
-      '<div class="divider"></div>' +
-      '<div class="sub-head">当天记下的事（' + ls.length + '）' +
-        '<button class="btn btn-sm" data-action="quick-capture" data-date="' + date + '">' + icon('plus') + '快记一条</button></div>' +
-      logList +
       '<div class="divider"></div>' +
       '<div class="sub-head">结算复核（另一层：这份工时能不能算）</div>' +
       reviewStrip +
@@ -11992,14 +13529,15 @@ function openLogModal(id, presetDate, presetKind, presetProject) {
 /* 编辑安排时顺带把这条的复核状态与去向摆出来，不用再回列表找 */
 function reviewStripOfPlan(p) {
   if (!p || !p.id) return '';
-  const pills = REVIEW_ITEMS.map(it => {
-    const st = reviewStateOf(p, it.key);
+  const pills = reviewKeysOf(p).map(k => {
+    const it = reviewItem(k);
+    const st = reviewStateOf(p, k);
     return '<span class="rv-pill ' + reviewStateCls(st) + '" title="' + esc(it.full) + '">' +
-      it.label + ' ' + rvLabel(it.key, st) + '</span>';
+      it.label + ' ' + rvLabel(k, st) + '</span>';
   }).join('');
   return '<div class="plan-review-strip">' +
     '<span class="prs-label">当前复核</span>' + pills +
-    (isConfirmed(p) ? '<span class="tag tag-green">' + icon('lock') + ' 已确认 ' + esc(fmtTime(p.confirmedAt).split(' ')[0]) + ' · 三项已锁定</span>'
+    (isConfirmed(p) ? '<span class="tag tag-green">' + icon('lock') + ' 已确认 ' + esc(fmtTime(p.confirmedAt).split(' ')[0]) + ' · 各项已锁定</span>'
       : '<span class="tag tag-gray">未确认</span>') +
     '<button type="button" class="link-btn" data-action="goto" data-view="review" data-review-date="' + esc(p.date) + '">去复核这条 →</button>' +
     '</div>';
@@ -12182,8 +13720,11 @@ function openIssueModal(id, opt) {
     (l.solution ? '<div class="solution-box" style="max-width:none">最终解决结论：' + mdHtml(l.solution) + '</div>' : '');
 
   /* 填写栏默认收起：详情先看时间线，要追加时点标题上的「展开填写栏」再打开。
-     表单一直在 DOM 里，草稿恢复 / Markdown 挂载照常，只是视觉上先藏起来。 */
-  const form = '<form id="formLogUpdate" class="inline-form" hidden><input type="hidden" name="logId" value="' + esc(l.id) + '">' +
+     表单一直在 DOM 里，草稿恢复 / Markdown 挂载照常，只是视觉上先藏起来。
+     已解决的记录不再渲染这张表单 —— 完成了就没有「再追加一次」这回事，
+     要续上得先点底部「重新打开」，让状态回到处理中，历史才说得清。 */
+  const closed = !logOpen(l);
+  const form = closed ? '' : '<form id="formLogUpdate" class="inline-form" hidden><input type="hidden" name="logId" value="' + esc(l.id) + '">' +
     '<div class="form-grid">' +
       '<div class="field"><label>本次跟进后的状态</label><select name="status">' + optionList(LOG_STATUS, l.status) + '</select></div>' +
       personFieldHtml('authorId', l.ownerId || '', { label: '记录人', emptyLabel: '不指定', hint: '从人员档案中选择本轮处理人' }) +
@@ -12206,13 +13747,15 @@ function openIssueModal(id, opt) {
     ? '<button class="icon-btn" data-action="row-more" data-id="' + esc(l.id) + '" data-more="extra"' +
       ' title="更多：' + headExtra.map(it => it.label).join('、') + '">' + icon('more') + '</button>'
     : '';
-  const html = modalHead(kindLabel + '详情 · ' + esc(l.title), isIssue(l)
-    ? '一个问题可经历多轮排查、等待与重新打开，全过程按时间留痕'
-    : isMemo(l) ? '备忘先记下来，可转成待办 / 问题，或直接排到某天的工作安排'
-      : '待办按日期执行，可完成 / 重新打开，也可以排到某天的工作安排', headMore) +
+  const html = modalHead(kindLabel + '详情 · ' + esc(l.title), closed
+    ? esc(st.label) + ' · 这条只作留档回看；要接着处理，点底部「重新打开」'
+    : isIssue(l)
+      ? '一个问题可经历多轮排查、等待与重新打开，全过程按时间留痕'
+      : isMemo(l) ? '备忘先记下来，可转成待办 / 问题，或直接排到某天的工作安排'
+        : '待办按日期执行，可完成 / 重新打开，也可以排到某天的工作安排', headMore) +
     '<div class="modal-body">' +
       '<div class="issue-summary">' + summary + '</div>' + staleTip +
-      (nextActionHtml(l) ? '<div class="issue-next-box">' + nextActionHtml(l) +
+      (!closed && nextActionHtml(l) ? '<div class="issue-next-box">' + nextActionHtml(l) +
         '<button type="button" class="link-btn" data-action="edit-log-from-issue" data-id="' + esc(l.id) + '">改下一步 →</button></div>' : '') +
       /* 子任务已挪到「编辑原始记录」弹窗，详情只留列表 / 看板上的进度徽章 */
       '<div class="divider"></div><div class="issue-meta">' + metaRows + '</div>' +
@@ -12221,13 +13764,17 @@ function openIssueModal(id, opt) {
       tkBlock +
       '<div class="divider"></div><div class="sub-head">关联动态</div>' + eventTimelineHtml('log', l.id, 6) +
       '<div class="divider"></div><div class="sub-head">跟进时间线（' + ups.length + ' 次）</div>' + timeline +
-      '<div class="divider"></div><div class="sub-head">' +
-        '<span>追加一次跟进</span>' +
-        '<button type="button" class="link-btn" data-action="toggle-log-form">' + icon('plus') + '展开填写栏</button>' +
-      '</div>' + form +
-      '<div class="divider"></div><div class="sub-head">交付物 / 附件（' +
+      '<div class="divider"></div>' + (closed
+        ? '<div class="closed-note">' + icon('check') +
+          '<span>这条<strong>' + esc(st.label) + '</strong>，不再追加跟进与交付物。要接着处理，点底部「重新打开」把状态改回处理中，历史会按轮次继续往下记。</span></div>'
+        : '<div class="sub-head">' +
+          '<span>追加一次跟进</span>' +
+          '<button type="button" class="link-btn" data-action="toggle-log-form">' + icon('plus') + '展开填写栏</button>' +
+          '</div>' + form) +
+      (closed && !attachmentsOf('log', l.id).length ? '' :
+        '<div class="divider"></div><div class="sub-head">交付物 / 附件（' +
         '<span data-att-count-type="log" data-att-count-id="' + esc(l.id) + '">' + attachmentsOf('log', l.id).length + '</span>）</div>' +
-      attBoxHtml('log', l.id) +
+        attBoxHtml('log', l.id, { readonly: closed })) +
     '</div>' + modalFoot(
       '<button type="button" class="btn" data-action="close-modal">关闭</button>' +
       (issueOnly && l.status !== 'resolved'
@@ -12342,6 +13889,71 @@ function confirmResolveLog(logId) {
 }
 
 /* ============ 弹窗：快记（任何页面都能用） ============ */
+/* 小事：已经做完的零碎工作，记一笔就算完。
+   刻意不进「快记」的三分类——那些都要往后推进；小事只是留痕，所以单独一个入口、一张短表单。 */
+/* 小事的详情：只看这一件事本身。没有状态流转、没有跟进时间线——
+   那些是「问题」的语义，放在小事上会让人以为还要继续推进。 */
+function openWorkDetail(id) {
+  const l = DATA.logs.find(x => x.id === id && x.kind === 'work');
+  if (!l) { toast('这条小事不存在'); return; }
+  const p = projectById(l.projectId);
+  const when = l.createdAt ? fmtTime(l.createdAt) : '';
+  const html = modalHead('小事 · ' + esc(l.title), '做完即记的流水 · 不排期、不催办，只留痕到项目时间线') +
+    '<div class="modal-body">' +
+      '<div class="issue-meta">' +
+        '<div class="issue-meta-item"><span>日期</span><b>' + esc(l.date ? fmtCN(l.date) : '未填日期') +
+          (l.date ? ' · ' + esc(WEEK_FULL_NAMES[dowOf(l.date)] || '') : '') + '</b></div>' +
+        '<div class="issue-meta-item"><span>记录时间</span><b>' + esc(when || '—') + '</b></div>' +
+        '<div class="issue-meta-item"><span>关联项目</span><b>' +
+          (p ? entityChip('project', p.id) : '<span class="muted">未关联项目</span>') + '</b></div>' +
+        '<div class="issue-meta-item"><span>附件</span><b>' +
+          '<span data-att-count-type="log" data-att-count-id="' + esc(l.id) + '">' +
+          attachmentsOf('log', l.id).length + '</span> 个</b></div>' +
+      '</div>' +
+      '<div class="sub-head">补充说明</div>' +
+      (l.detail ? '<div class="md-body">' + mdHtml(l.detail) + '</div>'
+        : '<div class="ref-empty">没有补充说明，点「编辑」可以补一句涉及谁、结果如何。</div>') +
+      '<div class="divider"></div><div class="sub-head">交付物 / 附件</div>' +
+      attBoxHtml('log', l.id) +
+    '</div>' + modalFoot(
+      '<button type="button" class="btn" data-action="close-modal">关闭</button>' +
+      '<button type="button" class="btn btn-primary" data-action="worklog-edit" data-id="' + esc(l.id) + '">' +
+        icon('edit') + '编辑</button>',
+      '<button type="button" class="btn btn-danger" data-action="delete-log" data-id="' + esc(l.id) + '">' +
+        icon('trash') + '删除</button>'
+    );
+  openModal(html, true);
+}
+
+function openWorkLogModal(presetProject, presetDate, editId) {
+  const l = editId ? DATA.logs.find(x => x.id === editId && x.kind === 'work') : null;
+  const pid = projectById(l ? l.projectId : presetProject) ? (l ? l.projectId : presetProject) : '';
+  const html = modalHead(l ? '编辑小事' : '记一件小事',
+      l ? '改完保存即可 · 小事不参与状态流转，也不进待办与周报'
+        : '做完就记 · 不排期、不催办；填了项目就进项目时间线，不填也进「看今天」和「小事」列表') +
+    '<form id="formWorkLog">' +
+      (l ? '<input type="hidden" name="editId" value="' + esc(l.id) + '">' : '') +
+      '<div class="modal-body">' +
+      '<div class="field full"><label>做了什么 <span class="req">*</span></label>' +
+        '<textarea name="title" required style="min-height:86px" placeholder="例如：给星海供应链补发 IPS 特征库升级包">' + esc(l ? l.title : '') + '</textarea></div>' +
+      '<div class="form-grid">' +
+        '<div class="field"><label>项目（可选）</label><select name="projectId">' +
+          projectOptions(pid, true) + '</select>' +
+          '<div class="field-hint">跨项目的杂事可以留空，照样能在「看今天」和「小事」里找到</div></div>' +
+        '<div class="field"><label>日期</label><input type="date" name="date" value="' + esc(l ? l.date : (presetDate || todayKey())) + '"></div>' +
+      '</div>' +
+      '<div class="field full"><label>补充说明（可选）</label>' +
+        '<input name="detail" value="' + esc(l ? (l.detail || '') : '') + '" placeholder="涉及谁、结果如何，留一句就够"></div>' +
+      (l ? '' : '<div id="wlCount" class="wl-count">填一条就能连着记下去，不用反复开关窗口</div>') +
+    '</div>' + modalFoot('<button type="button" class="btn" data-action="close-modal">' +
+      (l ? '取消' : '完成') + '</button>' +
+      '<button type="submit" class="btn btn-primary">' + icon('check') +
+      (l ? '保存修改' : '记下来，接着记') + '</button>') + '</form>';
+  openModal(html);
+  const ta = document.querySelector('#formWorkLog textarea[name="title"]');
+  if (ta) setTimeout(() => ta.focus(), 30);
+}
+
 function openCaptureModal(presetDate, presetKind) {
   const kinds = ['note', 'todo', 'issue'].map(k =>
     '<label class="period-pick kind-pick"><input type="radio" name="kind" value="' + k + '"' +
@@ -12448,14 +14060,37 @@ function openReviewModal(id) {
       '" data-month="' + esc(String(p.date).slice(0, 7)) + '" data-plan="' + esc(p.id) + '"' +
       (locked ? ' disabled' : '') + '>按经理申请派单</button>' +
     '</div></div>';
+  /* 加班：只有打了标记的安排才有这一项。它排在工时之后 ——
+     先把「干了多少」核清楚，再核「这次加班有没有走申请」。
+     档位 / 单号 / 审批说明是排期时填的证据，复核只负责落结论。 */
+  const otRow = isOt(p)
+    ? rvSegRow('ot', '加班是否已申请') +
+      '<div class="review-row"><div class="review-row-label">加班信息</div>' +
+        '<div class="review-stage"><span class="tag ' + OT_KIND[otKindOf(p)].cls + '">' + esc(otKindLabel(p)) + '</span>' +
+        (p.otNo ? '<span class="muted" style="font-size:12px">申请单号 ' + esc(p.otNo) + '</span>' : '<span class="muted" style="font-size:12px">未填申请单号</span>') +
+        (p.otNote ? '<span class="muted" style="font-size:12px">' + esc(p.otNote) + '</span>' : '') +
+        '<button type="button" class="btn btn-sm" data-action="edit-plan" data-id="' + esc(p.id) + '">改加班信息</button>' +
+        '</div></div>' +
+      (locked ? '' : '<div class="field-hint" style="margin:-2px 0 6px 0">这一项只是提醒：加过班记得提交申请。' +
+        '选了什么都记下来、进加班台账，但不影响复核确认。加班时数按上面的时段工时统计，不另记一份。</div>')
+    : '';
+  /* 排在周末 / 晚上却没打加班标记：软提醒，不拦人。
+     漏标会让这次加班绕过「是否已申请」这一道，所以值得提一句。 */
+  const otHint = (!isOt(p) && looksLikeOt(p))
+    ? '<div class="review-alert warn ot-hint"><span class="ra-ico">' + icon('clock') + '</span>' +
+      '<div class="ra-main"><b>这条排在' + (periodOf(p) === 'evening' ? '晚上' : '周末 / 节假日') + '，但没有标成加班</b>' +
+      '<span>如果确实是加班，去「编辑安排」勾上「这条算加班」，复核才会多确认一项「是否已申请」；不是的话忽略这条提示。</span></div>' +
+      '<button type="button" class="btn btn-sm" data-action="edit-plan" data-id="' + esc(p.id) + '">去标记</button></div>'
+    : '';
   /* 顺序：派单 → 打卡 → 工时（工时放最后，因为没派单、没打卡的工时不算有效工时） */
   const meta = [
     ['项目档案', proj ? proj.name : '未关联项目'], ['项目编号', proj ? proj.code : ''],
     ['日期', fmtFullCN(p.date) + ' ' + WEEK_NAMES[dowOf(p.date)]],
     ['时段', PLAN_PERIOD[periodOf(p)].label], ['实施人员', staffLabel(p) || '未填写'],
+    ['加班', isOt(p) ? otKindLabel(p) + ' · ' + (OT_APPLY[otApplyOf(p)] || OT_APPLY.pending).label : '否'],
     ['复核确认', isConfirmed(p)
       ? (p.confirmMode === 'manual' ? '手动确认 ' : '自动确认 ') + fmtTime(p.confirmedAt)
-      : (canConfirm(p) ? '三项已齐，待确认' : '未满足：' + confirmMissing(p).join('、'))]
+      : (canConfirm(p) ? '各项已齐，待确认' : '未满足：' + confirmMissing(p).join('、'))]
   ].map(([k, v]) => '<div class="issue-meta-item"><span>' + k + '</span><b>' + esc(v || '—') + '</b></div>').join('');
 
   const footBtn = isConfirmed(p)
@@ -12473,15 +14108,17 @@ function openReviewModal(id) {
 
   const lockBar = locked
     ? '<div class="review-lock-bar">' + icon('lock') +
-        '<div><b>已复核确认，派单 / 打卡 / 工时 已锁定</b><span>' + esc(REVIEW_LOCK_TIP) +
+        '<div><b>已复核确认，派单 / 打卡 / 工时 / 加班 已锁定</b><span>' + esc(REVIEW_LOCK_TIP) +
         '；点右下「撤销确认」即可解锁。</span></div></div>'
     : '';
-  const html = modalHead('工作复核 · ' + esc(mdText(p.title)), '派单 → 打卡 → 工时，每项互斥单选；三项全初始可「一键设为已」并自动确认，动过任一项后未齐需手动确认并二次确认处置；确认后三项锁定') +
+  const html = modalHead('工作复核 · ' + esc(mdText(p.title)), '派单 → 打卡 → 工时' +
+      (isOt(p) ? ' · 加班是否已申请（提醒，不拦签字）' : '') +
+      '，三项互斥单选；全初始可「一键设为已」并自动确认，动过任一项后未齐需手动确认并二次确认处置；确认后各项锁定') +
     '<div class="modal-body">' +
-      '<div class="issue-meta">' + meta + '</div>' + lockBar +
-      '<div class="divider"></div><div class="sub-head">三项复核' +
+      '<div class="issue-meta">' + meta + '</div>' + lockBar + otHint +
+      '<div class="divider"></div><div class="sub-head">' + (isOt(p) ? '四项复核' : '三项复核') +
         (locked ? ' <span class="tag tag-gray">' + icon('lock') + ' 已锁定</span>' : '') + '</div>' +
-      dispatchSeg + dispatchRow + checkinSeg + hoursSeg + hoursRow +
+      dispatchSeg + dispatchRow + checkinSeg + hoursSeg + hoursRow + otRow +
       (((p.issueIds || []).length || (p.ticketIds || []).length)
         ? '<div class="link-row" style="margin-top:10px">' +
           (p.issueIds || []).map(lid => {
@@ -12612,7 +14249,7 @@ async function handleSubmit(e) {
     try {
       vault = await CredVault.newVault(pass);
       key = await CredVault.unlock(pass, vault);
-    } catch (e) { toast('启用失败：当前浏览器不支持 WebCrypto'); return; }
+    } catch (e) { toast('启用失败：' + (e && e.message ? e.message : '当前浏览器不支持加密') , 'warn', 6000); return; }
     if (!key) { toast('启用失败：口令派生异常'); return; }
     DATA.credVault = vault;
     cred.unlocked = true; cred.key = key; cred.plain = {};
@@ -12651,7 +14288,7 @@ async function handleSubmit(e) {
     try {
       vault = await CredVault.newVault(pass);
       key = await CredVault.unlock(pass, vault);
-    } catch (e) { toast('更新失败：当前浏览器不支持 WebCrypto'); return; }
+    } catch (e) { toast('更新失败：' + (e && e.message ? e.message : '当前浏览器不支持加密'), 'warn', 6000); return; }
     /* 先全部解出来再动手：有解不开的就中止，避免部分凭据从此读不出来 */
     const plainMap = {};
     let fail = 0;
@@ -12994,6 +14631,9 @@ async function handleSubmit(e) {
       note: formVal(f, 'note'),
       kind: wantLeave ? 'leave' : '',
       leaveType: wantLeave ? leaveType : '',
+      /* 加班：请假没有这一说；勾了才存档位与申请单号，取消勾选就把痕迹一起清掉 */
+      ot: !wantLeave && !!f.elements['ot'] && !!f.elements['ot'].checked,
+      otKind: '', otNo: '', otNote: '',
       status: nextStatus,
       period,
       staffIds, staff: staffIds.map(personName).join('、'),
@@ -13002,11 +14642,28 @@ async function handleSubmit(e) {
       createdAt: existing ? existing.createdAt : Date.now()
     };
     if (!existing) { obj.batchId = ''; obj.dispatch = ''; obj.submittedAt = null; obj.dispatchedAt = null; }
+    /* 加班档位与凭据：只在勾了「算加班」时保存，取消勾选就一起清空；
+       申请结论（otRv）是复核人落的，表单不碰，但取消加班要一并作废 */
+    if (obj.ot) {
+      obj.otKind = OT_KIND[formVal(f, 'otKind')] ? formVal(f, 'otKind') : suggestOtKind(obj.date);
+      obj.otNo = formVal(f, 'otNo');
+      obj.otNote = formVal(f, 'otNote');
+      obj.otRv = existing ? (existing.otRv || '') : '';
+    } else {
+      obj.otRv = '';
+    }
+    /* 从「不加班」改成「加班」（或反过来）会改变复核项集合：已经签的字要作废，
+       否则会出现「签过字但少核了一项」的假确认 */
+    const otChanged = !!existing && (!!existing.ot !== !!obj.ot ||
+      (obj.ot && existing.otKind !== obj.otKind));
+    if (otChanged) clearConfirm(existing);
     if (!wantLeave && (!obj.projectId || !projectById(obj.projectId))) { toast('请从项目档案中选择一个有效项目'); return; }
     if (wantLeave && !staffIds.length) { toast('请假要指定是谁请假（选一位实施人员）'); return; }
     if (!obj.title || !obj.date) { toast(wantLeave ? '请填写请假日期' : '请填写工作内容和日期'); return; }
     /* 请假不挂问题 / 支持单：挂上去会让关联方看到一条不存在的项目工作 */
-    const issueIds = wantLeave ? [] : Array.from(f.querySelectorAll('input[name="issueIds"]:checked')).map(x => x.value);
+    const issueIds = wantLeave ? [] : Array.from(f.querySelectorAll('input[name="issueIds"]:checked'))
+      .map(x => x.value)
+      .filter(id => (DATA.logs.find(l => l.id === id) || {}).kind !== 'work');
     const ticketIds = wantLeave ? [] : Array.from(f.querySelectorAll('input[name="ticketIds"]:checked')).map(x => x.value)
       .filter(id => (DATA.tickets || []).some(t => t.id === id));
     obj.ticketIds = ticketIds;
@@ -13194,6 +14851,48 @@ async function handleSubmit(e) {
     return;
   }
 
+  if (fid === 'formWorkLog') {
+    const now = Date.now();
+    const projectId = formVal(f, 'projectId');
+    const title = formVal(f, 'title');
+    if (!title) { toast('先写一下做了什么'); return; }
+    /* 项目可空：跨项目的杂事不硬塞到某个项目里；填了就必须有效（防脏 id） */
+    if (projectId && !projectById(projectId)) { toast('请选择有效的项目，或留空'); return; }
+    const editId = formVal(f, 'editId');
+    const existing = editId ? DATA.logs.find(x => x.id === editId && x.kind === 'work') : null;
+    if (existing) {
+      existing.projectId = projectId;
+      existing.title = title;
+      existing.detail = formVal(f, 'detail');
+      existing.date = formVal(f, 'date') || existing.date || todayKey();
+      existing.updatedAt = now;
+      await save();
+      closeModal(); render();
+      toast('小事已更新');
+      return;
+    }
+    DATA.logs.push({
+      id: uid(), projectId, planId: null, planIds: [], assetId: null,
+      date: formVal(f, 'date') || todayKey(), kind: 'work', title,
+      detail: formVal(f, 'detail'), nextAction: '', priority: '', subtasks: [],
+      /* 一登记就是闭环：它不进待办队列、不计备忘红点、不参与复核 */
+      status: 'resolved', solution: '', owner: '', ownerId: '', updates: [],
+      reopenCount: 0, createdAt: now, updatedAt: now, resolvedAt: now
+    });
+    await save();
+    render();
+    const n = (Number(f.dataset.count) || 0) + 1;
+    f.dataset.count = String(n);
+    const cnt = document.getElementById('wlCount');
+    if (cnt) cnt.textContent = '本次已记 ' + n + ' 条，接着写下一条';
+    f.elements.title.value = '';
+    f.elements.detail.value = '';
+    f.elements.title.focus();
+    const p = projectById(projectId);
+    toast(p ? '已记到「' + p.name + '」的时间线' : '已记下，可在「看今天」里找到');
+    return;
+  }
+
   if (fid === 'formCapture' || fid === 'formCaptureInline' || fid === 'formItemInline') {
     const now = Date.now();
     const kind = LOG_KIND[formVal(f, 'kind')] ? formVal(f, 'kind') : 'note';
@@ -13289,6 +14988,13 @@ async function handleSubmit(e) {
       resolvedAt: status === 'resolved' ? (existing && existing.resolvedAt ? existing.resolvedAt : now) : null
     };
     if (!obj.title) { toast('请填写标题'); return; }
+    /* 小事是做完即记的流水：状态固定成已解决，也不保留工作安排关联，
+       否则会带着未完成状态回到一个没有队列可显示的地方。 */
+    if (obj.kind === 'work') {
+      obj.status = 'resolved';
+      obj.reopenCount = 0;
+      obj.resolvedAt = (existing && existing.resolvedAt) || now;
+    }
     if (status === 'resolved' && obj.kind === 'issue' && !SettleCore.resolveConclusionOk(obj.solution)) {
       toast('问题不能空着结论直接改成「已解决」：在下面写清根因与处理方式，或用「关闭」按钮结案', 'warn');
       const box = f.querySelector('textarea[name="solution"]');
@@ -13299,8 +15005,8 @@ async function handleSubmit(e) {
     if (existing) {
       Object.assign(existing, obj);
       // 在编辑弹窗改状态也要留痕，避免时间线出现无记录的跳变
-      if (prevStatus !== status) addLogUpdate(existing, {
-        status, text: obj.solution || '状态调整为「' + (LOG_STATUS[status] || LOG_STATUS.open).label + '」',
+      if (prevStatus !== obj.status) addLogUpdate(existing, {
+        status: obj.status, text: obj.solution || '状态调整为「' + (LOG_STATUS[obj.status] || LOG_STATUS.open).label + '」',
         author: '', authorId: '', ownerId: obj.ownerId, owner: obj.owner, solution: obj.solution
       });
     } else DATA.logs.push(obj);
@@ -13566,6 +15272,18 @@ function remapBackupData(data, mapping) {
   walk(out);
   return out;
 }
+/* 让服务端删掉本次恢复失败留下的暂存文件。服务端会逐份核对当前数据库引用，
+   仍被引用的只保留不删——这里拿到的 removed/retained 就是真实结果。 */
+async function purgeStagedFiles(images, files) {
+  const r = await fetch('/api/files/purge', {
+    method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ images: images || [], files: files || [] })
+  });
+  const j = await r.json().catch(() => null);
+  if (!r.ok || !j || j.ok !== true) throw new Error((j && j.error) || ('HTTP ' + r.status));
+  return j;
+}
 async function restoreFullBackup(bundle, data) {
   const mapping = new Map(), staged = [];
   let committed = false;
@@ -13613,7 +15331,27 @@ async function restoreFullBackup(bundle, data) {
     return true;
   } catch (e) {
     if (e.uncertain || committed) throw new Error(e.message + '\n提交结果需要核对，暂存文件已保留；请刷新页面确认，勿重复恢复。');
-    if (DB.mode() === 'server') throw new Error(e.message + '\n原业务数据库未被替换；服务端暂存原件保留，未进行物理删除。');
+    if (DB.mode() === 'server') {
+      /* 服务端模式下这批文件已经落到 data/files 里了。不回滚就会一直攒孤儿文件，
+         但也不能无脑删（万一内容相同的原件本来就被引用）——交给服务端逐份核对引用。 */
+      const images = staged.filter(r => r.kind === 'file').map(r => r.id);
+      const files = staged.filter(r => r.kind === 'license' || r.kind === 'attachment')
+        .map(r => ({ kind: r.kind, id: r.id }));
+      let note = '\n原业务数据库未被替换。';
+      if (!images.length && !files.length) note += '\n没有需要清理的暂存文件。';
+      else {
+        try {
+          const done = await purgeStagedFiles(images, files);
+          const left = (done.retained || []).length + (done.missing || []).length;
+          note += left
+            ? '\n本次上传的 ' + (done.removed || []).length + ' 份暂存文件已清理，另有 ' + left + ' 份仍被现有数据引用或未找到，已原样保留。'
+            : '\n本次上传的 ' + (done.removed || []).length + ' 份暂存文件已清理。';
+        } catch (err) {
+          note += '\n暂存文件清理失败（' + ((err && err.message) || err) + '），已原样保留，可稍后在图片资源里手动核对。';
+        }
+      }
+      throw new Error(e.message + note);
+    }
     const failures = [];
     for (const ref of staged.reverse()) {
       try {
@@ -13803,7 +15541,7 @@ function exportData(safe) {
   toast(safe ? '已导出JSON副本（仅清空凭据，其他文本和图片可能仍含敏感信息）'
     : '已导出JSON记录（不含外置附件、授权文件和截图）');
 }
-function exportAssetCsv() {
+function assetTableData() {
   const isAsset = state.assetTab === 'assets';
   const list = filteredAssets();
   const heads = isAsset
@@ -13831,9 +15569,17 @@ function exportAssetCsv() {
     return [x.platform, x.accountType, x.username, '******', x.url, x.role,
       (ACCOUNT_STATUS[x.status] || {}).label, x.expireDate, p ? p.name : '', a ? (a.sn || a.model) : '', ownerLabel(x), x.note];
   });
+  return { isAsset, lines, heads };
+}
+function exportAssetCsv() {
+  const { isAsset, lines, heads } = assetTableData();
   exportTableXlsx('资产台账_' + (isAsset ? '硬件设备' : '账号资产') + '_' + todayKey(),
     isAsset ? '硬件设备' : '账号资产', heads, lines);
-  toast('已导出 ' + list.length + ' 条资产记录');
+  toast('已导出 ' + lines.length + ' 条资产记录');
+}
+function copyAssetList() {
+  const { lines, heads } = assetTableData();
+  copyTableTsv(heads, lines, '条资产');
 }
 function exportExpiryCsv() {
   const heads = ['到期类型', '到期对象', '设备 SN / 账号', '关联项目', '到期日', '剩余', '状态', '说明'];
@@ -13846,11 +15592,11 @@ function exportExpiryCsv() {
   exportTableXlsx('到期与续期_' + todayKey(), '到期与续期', heads, lines);
   toast('已导出 ' + list.length + ' 条到期记录');
 }
-function exportProjectCsv() {
+function projectTableRows(list) {
   const heads = ['项目名称', '项目编号', '项目经理', '项目经理电话', '项目状态', '客户名称', '客户联系人',
     '联系电话', '电子邮箱', '项目地址', '开始日期', '预计完成', '有效安排', '已完成', '进度',
     '待处理问题', '设备数', '账号数', '参与人员（自动关联）', '资料文件夹', '项目备注'];
-  const lines = DATA.projects.map(p => {
+  const lines = list.map(p => {
     const ps = plansOf(p.id);
     const pst = SettleCore.resultStats(ps);
     const done = pst.basisDone;
@@ -13860,8 +15606,22 @@ function exportProjectCsv() {
       DATA.logs.filter(l => l.projectId === p.id && logOpen(l)).length,
       assetsOf(p.id).length, accountsOf(p.id).length, participantNames(p.id), normDocPath(p.docPath), p.note];
   });
+  return { heads, lines };
+}
+/* 当前项目列表：与表格视图同口径（状态筛选 + 关键词 + 最近活动排序） */
+function currentProjectList() {
+  const fs = state.projectStatus || 'all';
+  return sortProjectsByActivity(DATA.projects.filter(p =>
+    (fs === 'all' || p.status === fs) && projectMatches(p, state.projectKeyword)));
+}
+function exportProjectCsv() {
+  const { heads, lines } = projectTableRows(DATA.projects);
   exportTableXlsx('项目档案_' + todayKey(), '项目档案', heads, lines);
   toast('已导出 ' + lines.length + ' 个项目档案');
+}
+function copyProjectList() {
+  const { heads, lines } = projectTableRows(currentProjectList());
+  copyTableTsv(heads, lines, '个项目');
 }
 /* ============ 从 Excel 导入项目档案 ============
  * 外部项目表格式千差万别，固定列序读不准；这里让用户按表头挑列，
@@ -14625,11 +16385,24 @@ function bindEvents() {
 /* 常用资源：选了图片先给个本地预览，真正入库在保存时做 */
 document.addEventListener('change', e => {
   const t = e.target;
+  /* 当日小结里直接选日期跳过去，不用先关窗再点日历 */
+  if (t && t.id === 'dailyDatePick' && /^\d{4}-\d{2}-\d{2}$/.test(t.value)) {
+    openDailyModal(t.value); return;
+  }
   if (t && t.name === 'imageFile' && t.closest && t.closest('#formResource')) resImagePreview(t);
   /* 交付物：在文件行上就地写备注，移开焦点即保存 */
   if (t && t.matches && t.matches('[data-att-note-row]')) attSaveRowNote(t.getAttribute('data-att-note-row'), t.value);
   /* 产品类别 / 品牌：输入过的唯一值立刻进候选池，不必等保存 */
   if (t && t.matches && t.matches('[data-history]')) rememberAssetField(t.getAttribute('data-history'), t.value);
+  /* 项目信息表自动同步方式：切换即保存，不必再点别的按钮 */
+  if (t && t.id === 'wecomProjectSyncMode') {
+    fetch('/api/wecom/project/settings', { method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: t.value }) })
+      .then(r => r.json())
+      .then(j => { if (j && j.mode) { loadWecomCfg().then(() => render()); toast('自动同步方式已改为：' + (t.options[t.selectedIndex] || {}).text); } })
+      .catch(err => toast('设置失败：' + err.message, 'warn'));
+    return;
+  }
 });
 /* 交付物备注：回车保存并留在原文件行 */
 document.addEventListener('keydown', e => {
@@ -14696,9 +16469,15 @@ document.addEventListener('keydown', e => {
     if (t.matches && t.matches('#formAccount select[name="assetId"]')) { applyAccountAssetDefaults(); return; }
     /* 日期一改就重算「这天是工作日还是假期」，不用等保存 */
     /* 请假 / 项目工作切换：立刻换掉下面那一块和「工作内容」的必填 */
-    if (t.name === 'planKind') { refreshPlanKind(); return; }
+    if (t.name === 'planKind') { refreshPlanKind(); refreshPlanOt(); return; }
     if (t.id === 'pfCarryDate') { refreshCarryHint(); return; }
-    if (t.matches && t.matches('#formPlan input[name="date"]')) { refreshPlanDateHint(); return; }
+    if (t.matches && t.matches('#formPlan input[name="date"]')) { refreshPlanDateHint(); refreshPlanOt(t.value); return; }
+    if (t.matches && t.matches('#formPlan input[name="ot"]')) { refreshPlanOt(formVal(t.form, 'date')); return; }
+    if (t.matches && t.matches('#formPlan select[name="otKind"]')) {
+      const hint = document.querySelector('#formPlan [data-ot-kind-hint]');
+      if (hint) hint.textContent = otKindHintText(formVal(t.form, 'date'), t.value);
+      return;
+    }
     if (t.matches && t.matches('[data-plan-col]')) {
       setPlanColVisible(t.dataset.planCol, t.checked);
       return;
@@ -14819,13 +16598,20 @@ document.addEventListener('keydown', e => {
         (/review-select-sm/.test(t.className) ? ' review-select-sm' : '');
       // 改完这一项：三项又齐了系统就自动重签；没齐则原有的签字已撤销
       toast('已记录' + (REVIEW_ITEMS.find(x => x.key === key) || {}).label + '：' + rvLabel(key, reviewStateOf(p, key)) +
-        (isConfirmed(p) ? '，三项已齐，已自动确认' : ''));
+        (isConfirmed(p) ? '，各项已齐，已自动确认' : ''));
       // 三项结论会影响「复核确认」格与筛选统计，整块重算
       if (state.view === 'review') renderKeepScroll();
       return;
     }
     if (t.id === 'archiveYear') { state.archiveYear = t.value; render(); return; }
     if (t.id === 'archiveProject') { state.archiveProject = t.value; render(); return; }
+    if (t.matches('[data-work-filter]')) {
+      if (t.dataset.workFilter === 'month') state.workMonth = t.value || 'all';
+      else state.workProject = t.value || 'all';
+      render(); return;
+    }
+    if (t.id === 'todoArchiveYear') { state.todoArchiveYear = t.value; render(); return; }
+    if (t.id === 'todoArchiveProject') { state.todoArchiveProject = t.value; render(); return; }
     if (t.matches('[data-manager-select]')) {
       const q = personById(t.value);
       const f = t.closest('form');
@@ -14939,6 +16725,7 @@ document.addEventListener('keydown', e => {
       return;
     }
     if (t.id === 'importSqlite' && t.files && t.files[0]) { importSqliteFile(t.files[0]); t.value = ''; }
+    if (t.id === 'importJson' && t.files && t.files[0]) { importData(t.files[0]); t.value = ''; }
     if (t.id === 'importFullBackup' && t.files && t.files[0]) { importFullBackupFile(t.files[0]); t.value = ''; }
     if (t.id === 'importLicRsa' && t.files && t.files[0]) {
       const f = t.files[0]; t.value = '';
@@ -14995,6 +16782,22 @@ document.addEventListener('keydown', e => {
       if (again) { again.focus(); try { again.setSelectionRange(pos, pos); } catch (err) { /* 忽略 */ } }
       return;
     }
+    if (t.id === 'todoArchiveSearch') {
+      const pos = t.selectionStart;
+      state.todoArchiveKeyword = t.value;
+      render();
+      const again = document.getElementById('todoArchiveSearch');
+      if (again) { again.focus(); try { again.setSelectionRange(pos, pos); } catch (err) { /* 忽略 */ } }
+      return;
+    }
+    if (t.id === 'workSearch') {
+      const pos = t.selectionStart;
+      state.workKeyword = t.value;
+      render();
+      const again = document.getElementById('workSearch');
+      if (again) { again.focus(); try { again.setSelectionRange(pos, pos); } catch (err) { /* 忽略 */ } }
+      return;
+    }
     if (t.id === 'assetSearch') { state.assetKeyword = t.value; refreshAssetTable(); return; }
     if (t.id === 'opsSearch') {
       const pos = t.selectionStart;
@@ -15026,6 +16829,12 @@ document.addEventListener('keydown', e => {
       render();
       const again = document.getElementById('resSearch');
       if (again) { again.focus(); try { again.setSelectionRange(pos, pos); } catch (err) { /* 忽略 */ } }
+      return;
+    }
+    if (t.id === 'fcSearch') {
+      /* 搜索框在列表外面，只换列表不会丢焦点和光标，所以不走整页 render */
+      state.filesKeyword = t.value;
+      fcRefreshList();
       return;
     }
     if (t.id === 'knowledgeSearch') {
@@ -15628,6 +17437,7 @@ async function openMyAccountModal() {
 
   const html = modalHead('账号', '当前登录：' + esc(me.u) + ' · ' + (isAdmin ? '管理员' : '普通用户')) +
     '<div class="modal-body">' +
+      '<div class="hint-bar" style="margin-top:0">角色说明：所有人都能读写项目业务数据；管理员额外负责账号、备份、企微 / 到期提醒配置和对外推送。</div>' +
 
       '<div class="acct-sec">' +
         '<div class="acct-h"><b>修改密码</b><span>改完当前会话仍然有效，不用重新登录</span></div>' +
@@ -15649,7 +17459,7 @@ async function openMyAccountModal() {
 
       (isAdmin
         ? '<div class="acct-sec">' +
-            '<div class="acct-h"><b>账号管理</b><span>团队共用同一份数据，账号只决定「谁能进、谁改了什么」</span></div>' +
+            '<div class="acct-h"><b>账号管理</b><span>团队共用同一份业务数据；这里的角色决定谁还能管账号、备份和对外推送</span></div>' +
             accountUsersHtml() +
             '<form id="formAccountAdd" class="acct-add">' +
               '<input name="u" placeholder="用户名 2–20 位" required autocomplete="off">' +

@@ -154,8 +154,10 @@ function cleanup() {
     check(a.hasRo && /工作安排详情/.test(a.title), '已交代安排打开为只读详情');
     check(a.inputs === 0 && a.selects === 0 && a.textareas === 0, '只读详情不含任何输入框 / 下拉 / 文本框');
     check(a.mdEdits === 0 && a.mdTabs === 0 && a.segs === 0, '只读详情不含 Markdown 工具栏 / 状态选择按钮');
-    check(a.blocks.indexOf('① 这条是什么') >= 0 && a.blocks.indexOf('⑦ 交代结果') >= 0,
-      '按类别陈述：基本信息 / 交代结果分块展示');
+    check(a.blocks.indexOf('① 这条是什么') >= 0 && a.blocks.some(t => /交代结果$/.test(t)),
+      '按类别陈述：基本信息 / 交代结果分块展示：' + a.blocks.join(' | '));
+    check(a.blocks.some(t => /交付物 \/ 附件$/.test(t)),
+      '只读详情也列出交付物 / 附件（能看能下载，上传入口留在编辑态）：' + a.blocks.join(' | '));
     check(/项目工作/.test(a.text) && /已完成/.test(a.text) && /核对/.test(a.text),
       '陈述里含类型 / 状态 / 安排内容');
     check(/已完成主备心跳/.test(a.text) && /策略回滚预案待归档/.test(a.text) && /交接已完成/.test(a.text),

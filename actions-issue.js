@@ -101,7 +101,14 @@
 
   def(['issue-tab'], async (__ctx) => {
     const { el } = __ctx;
-    state.issueTab = el.dataset.value === 'memo' ? 'memo' : 'todo'; render(); return;
+    state.issueTab = ['memo', 'work', 'archive'].indexOf(el.dataset.value) >= 0 ? el.dataset.value : 'todo';
+    render(); return;
+  });
+
+  /* 备忘的「已处理」不在归档页签里，这里给一个展开 / 收起，别让第 13 条以后失联 */
+  def(['memo-done-toggle'], async (__ctx) => {
+    state.memoDoneFull = !state.memoDoneFull;
+    render(); return;
   });
 
   def(['issue-stale'], async (__ctx) => {
@@ -437,8 +444,14 @@
 
     const l = DATA.logs.find(x => x.id === id);
     if (!l) return;
-    if (await askConfirm('重新打开后问题回到「待处理」，重新计入未解决问题，确定吗？')) {
-      addLogUpdate(l, { status: 'open', text: '问题复现 / 结论未通过验证，重新打开继续跟进', author: ownerLabel(l), authorId: l.ownerId || '' });
+    /* 待办 / 备忘没有「待处理」这一态，重开就是回到未完成；只有问题才说复现 */
+    const isProb = isIssue(l);
+    if (await askConfirm(isProb
+      ? '重新打开后问题回到「待处理」，重新计入未解决问题，确定吗？'
+      : '重新打开后这条待办回到「未完成」，会重新出现在待办清单里，确定吗？')) {
+      addLogUpdate(l, { status: 'open',
+        text: isProb ? '问题复现 / 结论未通过验证，重新打开继续跟进' : '待办重新打开，回到未完成继续跟进',
+        author: ownerLabel(l), authorId: l.ownerId || '' });
       save(); render(); openIssueModal(id);
       toast('已重新打开，累计 ' + (l.reopenCount || 0) + ' 次');
     }

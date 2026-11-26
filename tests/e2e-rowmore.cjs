@@ -137,8 +137,8 @@ function cleanup() {
       };
     })()`);
     check(!!menu, '点⋯后弹出菜单');
-    check(menu && menu.labels.join('|') === '排到工作安排|编辑原始记录|删除',
-      '菜单只留排期 / 编辑 / 删除，产出型动作已整体移除：' + (menu && menu.labels.join(' / ')));
+    check(menu && menu.labels.join('|') === '排到工作安排|沉淀为知识|转外部支持单|编辑原始记录|删除',
+      '问题菜单是「排期 / 沉淀知识 / 转支持单 / 编辑 / 删除」，两个产出型动作带上来源：' + (menu && menu.labels.join(' / ')));
     check(menu && /广州期货交易所特征不高亮问题/.test(menu.head), '菜单头写明是哪条记录：' + (menu && menu.head));
     check(menu && menu.inView, '菜单整体在视口内，不会被表格容器裁掉：top=' + (menu && menu.top) + ' h=' + (menu && menu.height));
     check(await ev(`document.querySelector('[data-action="row-more"][data-id="rm_issue"]').classList.contains('is-open')`),
@@ -216,9 +216,20 @@ function cleanup() {
     })()`);
     check(!/issue-report|log-to-ticket|log-to-knowledge/.test(foot.acts.join(',')),
       '详情底部不再出现工单报告 / 外部支持单 / 沉淀知识：' + foot.acts.join(' / '));
-    check(!foot.head, '问题详情标题栏不再有⋯，产出型动作没有别的入口');
-    check(!/生成工单报告|登记外部支持单|沉淀为知识/.test(foot.txt),
-      '问题详情里完全没有这三个动作的文字');
+    /* 这两个动作收进了标题栏的⋯：留在问题里发起才能把来源（logId）带过去，
+       但不再占着底部按钮的位置，也不出现已经下线的「生成工单报告」 */
+    check(foot.head, '问题详情标题栏的⋯收录「沉淀为知识 / 转外部支持单」');
+    await ev(`document.querySelector('.modal-head-btns [data-action="row-more"]').click(); true`);
+    await settle();
+    const headMenu = await ev(`(() => {
+      const m = document.querySelector('.row-more-menu');
+      return m ? Array.from(m.querySelectorAll('.row-more-item')).map(b => b.querySelector('.row-more-text').firstChild.textContent.trim()) : null;
+    })()`);
+    check(JSON.stringify(headMenu) === JSON.stringify(['沉淀为知识', '转外部支持单']),
+      '标题栏⋯只有这两个产出型动作，不重复底部已有的按钮：' + (headMenu && headMenu.join(' / ')));
+    await ev(`closeRowMore(); true`);
+    check(!/生成工单报告|登记外部支持单/.test(foot.txt),
+      '问题详情里没有已下线的「生成工单报告 / 登记外部支持单」文字');
     check(foot.acts.includes('resolve-log') && foot.acts.includes('edit-log-from-issue') && foot.acts.includes('schedule-log'),
       '底部的记录本身动作保留：关闭并写结论 / 编辑原始记录 / 排到工作安排');
     const order = await ev(`(() => {

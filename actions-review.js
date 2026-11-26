@@ -287,8 +287,30 @@
     return;
   });
 
+  def(['leave-tab'], async (__ctx) => {
+    const { el } = __ctx;
+    state.leaveTab = el.dataset.value === 'ot' ? 'ot' : 'leave';
+    /* 两个页签各自一套筛选：切过去时把关键词清掉，免得搜「病假」却在加班列表里看到空 */
+    state.leaveKeyword = '';
+    render(); return;
+  });
+
+  def(['ot-kind'], async (__ctx) => {
+    const { el } = __ctx;
+    state.otKind = OT_KIND[el.dataset.value] ? el.dataset.value : 'all'; render(); return;
+  });
+
+  def(['ot-apply-filter'], async (__ctx) => {
+    const { el } = __ctx;
+    state.otApplyFilter = OT_APPLY[el.dataset.value] ? el.dataset.value : 'all'; render(); return;
+  });
+
   def(['export-leave-csv'], async (__ctx) => {
     exportLeaveCsv(); return;
+  });
+
+  def(['export-ot-csv'], async (__ctx) => {
+    exportOtCsv(); return;
   });
 
   def(['dispatch-modal'], async (__ctx) => {
@@ -380,6 +402,10 @@
 
   def(['export-archive-csv'], async (__ctx) => {
     exportArchiveCsv(); return;
+  });
+
+  def(['export-todo-archive-csv'], async (__ctx) => {
+    exportTodoArchiveCsv(); return;
   });
 
   def(['export-week-csv'], async (__ctx) => {

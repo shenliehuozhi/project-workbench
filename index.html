@@ -7,7 +7,7 @@
 <link rel="icon" type="image/svg+xml" href="favicon.svg?v=7">
 <link rel="icon" type="image/png" href="favicon.png?v=7">
 <link rel="icon" href="favicon.ico?v=7" sizes="32x32">
-<link rel="stylesheet" href="styles.css?v=28">
+<link rel="stylesheet" href="styles.css?v=48">
 <script>
 /* 首屏之前先套上上次选的主题，避免白底闪一下再变色 */
 try {
@@ -42,6 +42,7 @@ try {
       <button class="nav-item" data-view="ops"><span class="nav-ico" data-icon="alert"></span><span>问题跟进</span><span class="nav-badge" id="navOpsDot" hidden></span></button>
       <button class="nav-item" data-view="knowledge"><span class="nav-ico" data-icon="book"></span><span>知识库</span></button>
       <button class="nav-item" data-view="resources"><span class="nav-ico" data-icon="link"></span><span>常用资源</span></button>
+      <button class="nav-item" data-view="files"><span class="nav-ico" data-icon="file"></span><span>文件中心</span></button>
       <button class="nav-item" data-view="data"><span class="nav-ico" data-icon="database"></span><span>数据管理</span></button>
     </nav>
 
@@ -101,6 +102,7 @@ try {
 
 <div class="toast" id="toast" hidden></div>
 <input type="file" id="importSqlite" accept=".sqlite,.db,application/vnd.sqlite3,application/x-sqlite3" hidden>
+<input type="file" id="importJson" accept=".json,application/json" hidden>
 <input type="file" id="importFullBackup" accept=".zip,application/zip" hidden>
 <input type="file" id="importLicRsa" accept=".pub,.der,.pem,application/x-x509-ca-cert,application/octet-stream" hidden>
 <div class="confirm-layer" id="backupProgress" role="status" aria-live="polite" hidden>
@@ -133,6 +135,7 @@ try {
 <script src="md.js"></script>
 <script src="docexport.js"></script>
 <script src="fullbackup.js"></script>
+<script src="sha256.js"></script>
 <script src="filetransfer.js"></script>
 <script src="holidays.js"></script>
 <script src="wecompush.js"></script>
@@ -152,6 +155,6 @@ try {
 <script src="actions-asset.js"></script>
 <script src="actions-data.js"></script>
 <script src="actions-wecom.js"></script>
-<script src="app.js?v=36"></script>
+<script src="app.js?v=69"></script>
 </body>
 </html>

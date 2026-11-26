@@ -176,6 +176,26 @@ function cleanup() {
     })()`);
     check(t8.sol && t8.initHidden && !t8.afterResolved, '问题详情：默认收起，状态改「已解决」才展开');
 
+    /* 问题 → 知识 / 支持单：入口在 ⋯ 菜单里，且必须把来源问题带过去 */
+    await ev(`closeModal(); openIssueModal('l2')`);
+    const t8b = await ev(`(async () => {
+      const more = document.querySelector('#modal [data-action="row-more"]');
+      if (!more) return { acts: [] };
+      more.click();
+      await new Promise(r => setTimeout(r, 60));
+      const menu = document.querySelector('.row-more-menu');
+      const acts = menu ? Array.from(menu.querySelectorAll('[data-action]')).map(b => b.dataset.action) : [];
+      const kb = menu && menu.querySelector('[data-action="log-to-knowledge"]');
+      if (kb) kb.click();
+      await new Promise(r => setTimeout(r, 100));
+      const f = document.getElementById('formKnowledge');
+      const hid = f && f.querySelector('input[name="logId"]');
+      return { acts, kbForm: !!f, logId: hid ? hid.value : '' };
+    })()`);
+    check(t8b.acts.indexOf('log-to-knowledge') >= 0 && t8b.acts.indexOf('log-to-ticket') >= 0,
+      '问题⋯菜单提供「沉淀为知识 / 转外部支持单」：' + JSON.stringify(t8b.acts));
+    check(t8b.kbForm && t8b.logId === 'l2', '从问题沉淀知识时带上来源问题（logId=l2）');
+
     /* 隐藏的字段不会把内容误写进去：新增待办保存后 solution 为空 */
     await ev(`closeModal(); openLogModal(null, todayKey(), 'todo', '')`);
     const t9 = await ev(`(() => {
@@ -223,6 +243,135 @@ function cleanup() {
     check(t10.todoPick === '', '新增待办不预选项目，候选按活动情况展示：' + t10.todoPick);
     check(t10.planPick === '', '新增工作安排不预选项目（留空，由人自己选）：' + t10.planPick);
     check(t10.withDefault === '', '即使设了「默认项目」也不自动选中，项目一律自己挑：' + t10.withDefault);
+
+    /* ---------------- 已解决的记录：不再出现「推进中」的动作 ----------------
+     * 待办 / 问题一旦解决就是终态：跟进填写栏、上传交付物都不该再出现，
+     * 否则界面上写着「已解决」，底下还摆着「追加一次跟进」「上传交付物」。
+     * 但要保留已经传过的附件（能看能下载）和「重新打开」这条唯一出口。 */
+    await ev(`(() => {
+      setDefaultProject('');
+      DATA.projects = [{ id: 'pd', name: '只读测试项目', code: 'PD', status: 'active', color: '#3b63e8',
+        manager: '', managerPhone: '', client: {}, startDate: '', dueDate: '', note: '' }];
+      DATA.logs = [
+        { id: 'd1', projectId: 'pd', date: todayKey(), kind: 'todo', title: '已完成带附件', detail: '', status: 'resolved',
+          solution: '', owner: '', ownerId: '', planIds: [], updates: [{ at: Date.now() - 7200000, text: '做完了', status: 'resolved' }],
+          createdAt: Date.now() - 86400000, resolvedAt: Date.now() - 7200000, nextAction: '不该出现' },
+        { id: 'd2', projectId: 'pd', date: todayKey(), kind: 'issue', title: '进行中的问题', detail: '', status: 'open',
+          solution: '', owner: '', ownerId: '', planIds: [], updates: [], createdAt: Date.now(), resolvedAt: null },
+        { id: 'd3', projectId: 'pd', date: todayKey(), kind: 'todo', title: '没附件的已完成', detail: '', status: 'resolved',
+          solution: '', owner: '', ownerId: '', planIds: [], updates: [], createdAt: Date.now(), resolvedAt: Date.now() }
+      ];
+      DATA.attachments = [{ id: 'at1', name: '验收单.pdf', size: 1024, type: 'application/pdf', kind: 'doc',
+        note: '', uploadedAt: Date.now(), links: [{ type: 'log', id: 'd1' }] }];
+      DATA.events = [];
+      state.view = 'issues'; state.issueTab = 'archive';
+      render();
+    })()`);
+
+    await ev(`openIssueModal('d1')`);
+    const d1 = await ev(`(() => {
+      const m = document.getElementById('modal');
+      const note = m.querySelector('.closed-note');
+      return {
+        form: !!m.querySelector('#formLogUpdate'),
+        toggle: !!m.querySelector('[data-action="toggle-log-form"]'),
+        upload: !!m.querySelector('[data-att-upload]'),
+        attBar: !!m.querySelector('.att-bar'),
+        attName: !!Array.from(m.querySelectorAll('.att-name')).find(x => /验收单/.test(x.textContent)),
+        preview: !!m.querySelector('[data-action="att-preview"]'),
+        note: note ? note.textContent.replace(/\\s+/g, ' ').trim() : '',
+        reopen: !!m.querySelector('[data-action="reopen-log"]'),
+        next: /不该出现/.test(m.textContent),
+        sub: (m.querySelector('.modal-sub') || {}).textContent || ''
+      };
+    })()`);
+    check(!d1.form && !d1.toggle, '已解决待办详情里没有「追加一次跟进」填写栏');
+    check(!d1.upload && !d1.attBar, '已解决待办详情里没有「上传交付物」入口');
+    check(d1.attName && d1.preview, '已解决待办的已有附件仍可查看 / 下载');
+    check(!!d1.note && /重新打开/.test(d1.note), '改成一句明确的收尾说明：' + d1.note);
+    check(d1.reopen, '底部仍留着唯一出口「重新打开」');
+    check(!d1.next, '已解决的记录不再显示「下一步」待办框');
+    check(/只作留档回看|重新打开/.test(d1.sub), '副标题说明这是留档：' + d1.sub);
+
+    /* 没有附件的已解决记录：整块附件区不出现，不留一个空壳 */
+    await ev(`closeModal(); openIssueModal('d3')`);
+    const d3 = await ev(`(() => {
+      const m = document.getElementById('modal');
+      return { att: !!m.querySelector('[data-att-box]'), upload: !!m.querySelector('[data-att-upload]'),
+        txt: /交付物 \\/ 附件/.test(m.textContent) };
+    })()`);
+    check(!d3.att && !d3.upload && !d3.txt, '已解决且没有附件时不显示空的交付物区');
+
+    /* 进行中的记录不受影响：表单和上传入口都还在 */
+    await ev(`closeModal(); openIssueModal('d2')`);
+    const d2 = await ev(`(() => {
+      const m = document.getElementById('modal');
+      return { form: !!m.querySelector('#formLogUpdate'), toggle: !!m.querySelector('[data-action="toggle-log-form"]'),
+        upload: !!m.querySelector('[data-att-upload]'), note: !!m.querySelector('.closed-note') };
+    })()`);
+    check(d2.form && d2.toggle && d2.upload && !d2.note, '未解决的记录照旧能跟进、能传交付物');
+
+    /* 重新打开后回到处理中，填写栏与上传入口一并恢复 */
+    await ev(`closeModal(); openIssueModal('d1')`);
+    const back = await ev(`(async () => {
+      document.querySelector('#modal [data-action="reopen-log"]').click();
+      await new Promise(r => setTimeout(r, 160));
+      const ok = document.querySelector('#confirmLayer [data-action="confirm-ok"]');
+      if (ok) ok.click();
+      await new Promise(r => setTimeout(r, 180));
+      const m = document.getElementById('modal');
+      return { status: (DATA.logs.find(x => x.id === 'd1') || {}).status,
+        form: !!m.querySelector('#formLogUpdate'), upload: !!m.querySelector('[data-att-upload]') };
+    })()`);
+    check(back.status === 'open' && back.form && back.upload, '重新打开后跟进与上传入口恢复：' + JSON.stringify(back));
+
+    /* 归档页的按钮也不再承诺「追加」 */
+    await ev(`closeModal(); state.view = 'issues'; state.issueTab = 'archive'; render()`);
+    const arch = await ev(`(() => {
+      const btn = Array.from(document.querySelectorAll('.archive-foot [data-action="open-issue"]')).map(b => b.textContent.trim());
+      return btn;
+    })()`);
+    check(arch.length > 0 && arch.every(t => t === '查看留档'), '归档页入口写「查看留档」而不是「查看 / 追加留档」：' + JSON.stringify(arch));
+
+    /* 问题列表：已解决的行走只读口径，入口按钮不再写「跟进」 */
+    await ev(`(() => {
+      DATA.logs.push({ id: 'd4', projectId: 'pd', date: todayKey(), kind: 'issue', title: '已解决的问题',
+        detail: '', status: 'resolved', solution: '换版本解决', owner: '', ownerId: '', planIds: [],
+        updates: [], createdAt: Date.now(), resolvedAt: Date.now() });
+      state.view = 'ops'; state.opsTab = 'list'; render();
+    })()`);
+    const acts = await ev(`(() => {
+      const rows = Array.from(document.querySelectorAll('.issue-table tbody tr'));
+      const pick = re => {
+        const r = rows.find(x => re.test(x.textContent));
+        const b = r && r.querySelector('td:last-child [data-action="open-issue"]');
+        return b ? b.textContent.trim() : '';
+      };
+      return { done: pick(/已解决的问题/), open: pick(/进行中的问题/) };
+    })()`);
+    check(acts.done === '查看', '已解决的问题行入口写「查看」而不是「跟进」：' + acts.done);
+    check(acts.open === '跟进', '进行中的问题行仍是「跟进」：' + acts.open);
+
+    /* 已交代的工作安排：只读详情里能看到交付物，但上传入口留在编辑态 */
+    await ev(`(() => {
+      DATA.plans = [{ id: 'pl1', projectId: 'pd', date: todayKey(), period: 'allday', title: '已完成安排',
+        status: 'done', staff: '', createdAt: Date.now(),
+        feedback: { at: Date.now(), note: '干完了', cause: '' } }];
+      DATA.attachments = [{ id: 'at2', name: '割接方案.docx', size: 2048, type: '', kind: 'doc',
+        note: '', uploadedAt: Date.now(), links: [{ type: 'plan', id: 'pl1' }] }];
+      state.view = 'calendar'; render(); openPlanReadOnly('pl1', 'plan');
+    })()`);
+    const roPlan = await ev(`(() => {
+      const m = document.getElementById('modal');
+      return { attName: !!Array.from(m.querySelectorAll('.att-name')).find(x => /割接方案/.test(x.textContent)),
+        upload: !!m.querySelector('[data-att-upload]'),
+        secs: Array.from(m.querySelectorAll('.ro-block-head b')).map(b => b.textContent.trim()) };
+    })()`);
+    check(roPlan.attName, '已交代安排的只读详情能看到交付物');
+    check(!roPlan.upload, '只读详情里没有上传入口（上传留在「编辑安排」）');
+    check(roPlan.secs.some(t => /交付物/.test(t)) && roPlan.secs.length === 9,
+      '只读详情小节编号连续（含交付物共 9 节）：' + JSON.stringify(roPlan.secs));
+    await ev(`closeModal()`);
   } catch (e) {
     fail++; console.log('FAIL  脚本异常：' + ((e && e.stack) || e));
   } finally {

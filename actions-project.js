@@ -51,6 +51,28 @@
     exportPeopleCsv(); return;
   });
 
+  def(['copy-people-list'], async (__ctx) => {
+    copyPeopleList(); return;
+  });
+
+  def(['copy-project-list'], async (__ctx) => {
+    copyProjectList(); return;
+  });
+
+  def(['copy-info'], async (__ctx) => {
+    const { el } = __ctx;
+    copyEntityInfo(el.dataset.kind, el.dataset.id); return;
+  });
+
+  /* 今日现场：把「去哪 / 带什么 / 登什么」复制成一段纯文本发给自己或同事 */
+  def(['copy-site'], async (__ctx) => {
+    const { id } = __ctx;
+    const t = siteInfoText(id);
+    if (!t) { toast('这个项目没有可复制的现场信息', 'warn'); return; }
+    copyText(t, '现场信息已复制', null, '复制失败');
+    return;
+  });
+
   def(['person-type'], async (__ctx) => {
     const { el } = __ctx;
     state.personType = el.dataset.value; render(); return;

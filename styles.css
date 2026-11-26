@@ -283,6 +283,27 @@ h1, h2, h3, h4, p { margin: 0; }
 .agenda-sec em { font-style: normal; font-size: 11px; color: var(--muted); white-space: nowrap; }
 .agenda-sec::after { content: ''; flex: 1; height: 1px; background: var(--border); }
 
+/* 今日现场：每个项目一张小卡，回答「去哪 / 带什么 / 登什么」。
+   两列自适应，窄屏自动落成一列；行内图标固定不缩，长地址换行不撑破。 */
+.site-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; }
+.site-card {
+  border: 1px solid var(--border); border-radius: 10px; padding: 11px 12px;
+  background: var(--surface-2); display: flex; flex-direction: column; gap: 7px; min-width: 0;
+}
+.site-head { display: flex; align-items: flex-start; gap: 6px; }
+.site-head .dot { flex: 0 0 auto; margin-top: 7px; }
+/* 项目名允许折行，别被复制按钮挤成省略号；复制按钮固定右上不参与压缩 */
+.site-name { flex: 1 1 auto; min-width: 0; font-size: 13px; font-weight: 700; text-align: left; white-space: normal; line-height: 1.4; }
+.site-copy { flex: 0 0 auto; }
+.site-sub { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.site-client { font-size: 11.5px; color: var(--muted); }
+.site-line { display: flex; align-items: flex-start; gap: 7px; font-size: 12px; color: var(--text-2); line-height: 1.5; }
+.site-line svg { width: 13px; height: 13px; flex: 0 0 13px; margin-top: 2px; color: var(--muted); }
+.site-line > span { min-width: 0; overflow-wrap: anywhere; }
+.site-line.is-empty { color: var(--muted); }
+.site-line .mono { font-family: var(--mono, ui-monospace, monospace); color: var(--text); }
+@media (max-width: 640px) { .site-grid { grid-template-columns: 1fr; } }
+
 /* ---------- 常用资源：收藏夹式卡片 ---------- */
 .res-toolbar { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
 .res-filter-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
@@ -1008,6 +1029,42 @@ h1, h2, h3, h4, p { margin: 0; }
 .leave-empty .empty { padding: 34px 16px 18px; }
 .leave-empty-act { display: flex; justify-content: center; padding: 0 16px 22px; }
 
+/* ---------- 考勤记录：请假 / 加班两个页签 ---------- */
+/* 两者是同一类「是不是正常上班」的例外，合成一页；页签上直接给出当月条数 */
+.att-tabs { display: flex; gap: 10px; margin-bottom: 12px; }
+.att-tab {
+  display: inline-flex; align-items: baseline; gap: 8px; padding: 8px 16px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--surface);
+  color: var(--text-2); font-size: 13px; font-weight: 600; cursor: pointer; transition: .15s;
+}
+.att-tab:hover { border-color: var(--border-strong); color: var(--text); }
+.att-tab b {
+  font-size: 12px; font-weight: 700; padding: 0 6px; border-radius: 8px;
+  background: var(--surface-2); color: var(--muted);
+}
+.att-tab-note { font-size: 11px; font-weight: 400; color: var(--muted); }
+.att-tab.active { border-color: var(--primary); background: var(--primary-soft); color: var(--primary-dark); }
+.att-tab.active b { background: var(--primary); color: #fff; }
+
+/* 加班：表格里那枚小签跟在项目名后面，不抢项目名的位置 */
+.ot-tag { margin-left: 5px; }
+/* 「无需申请」是中性结论：既不是「已」也不算缺口，用灰底，别跟红的混在一起 */
+.rv-pill.rv-na { background: var(--surface-2); color: var(--muted); }
+/* 不是加班的行，这一列只留一个「—」，别让人以为是漏填 */
+.ot-cell.is-none { text-align: center; color: var(--muted); }
+
+/* 排期表单里的「这条算加班」勾选 */
+.ot-toggle { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; color: var(--text); }
+.ot-toggle.is-on { color: var(--orange-ink); }
+.ot-toggle-tip { font-size: 11.5px; font-weight: 400; color: var(--muted); }
+
+/* 加班页的筛选行：档位 + 申请结论并排，中间一条竖线分组 */
+.leave-chips-label { font-size: 11.5px; color: var(--muted); align-self: center; }
+.leave-chips-divider { width: 1px; height: 16px; background: var(--border); align-self: center; margin: 0 4px; }
+.leave-tag.ot-workday { background: var(--orange-soft); color: var(--orange-ink); }
+.leave-tag.ot-restday { background: var(--orange-soft); color: var(--orange-ink); }
+.leave-tag.ot-holiday { background: var(--red-soft); color: var(--red); }
+
 /* ---------- Projects ---------- */
 .project-layout { display: grid; grid-template-columns: 300px 1fr; gap: 16px; align-items: start; }
 .project-list { padding: 12px; display: flex; flex-direction: column; gap: 9px; max-height: calc(100vh - 160px); overflow-y: auto; }
@@ -1041,6 +1098,16 @@ h1, h2, h3, h4, p { margin: 0; }
 /* 长字段（资料文件夹这类）横跨两列：半列宽塞不下"路径 + 两个操作"，
    挤起来要么路径只剩几个字，要么按钮被顶到卡片外面。 */
 .info-item-full { grid-column: 1 / -1; }
+/* 字段值悬停复制：平时不占位、不露出来，鼠标移到这一行 / 这一格才浮出小图标；
+   触屏没有 hover，改成常显（半透明），否则这个功能在手机上完全用不了 */
+.cp-btn { display:inline-flex; align-items:center; justify-content:center; width:16px; height:16px;
+  margin-left:4px; padding:0; border:0; border-radius:4px; background:transparent;
+  color:var(--primary); vertical-align:middle; cursor:pointer; opacity:0; transition:opacity .12s; }
+.cp-btn svg { width:13px; height:13px; }
+.cp-btn:hover { background:var(--primary-soft); }
+.cp-btn:focus-visible { opacity:1; outline:2px solid var(--primary); outline-offset:1px; }
+.info-item:hover .cp-btn, td:hover .cp-btn, .person-cell:hover .cp-btn, .sn-cell:hover .cp-btn { opacity:1; }
+@media (hover:none) { .cp-btn { opacity:.55; } }
 .info-note { grid-column: 1 / -1; font-size: 12.5px; color: var(--text-2); padding: 12px 0 2px; line-height: 1.7; }
 
 .detail-panels { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
@@ -1366,13 +1433,21 @@ h1, h2, h3, h4, p { margin: 0; }
 .field .req { color: var(--red); }
 /* 复选框 / 单选框不能套输入框那套「整行宽 + 边框 + 内边距」：
    一旦套上，方块会被画在整行的中间，后面的文字被挤到最右边。 */
-.field input:not([type="checkbox"]):not([type="radio"]), .field select, .field textarea {
+/* 单行文本/时间/数字输入：.field 内与配置条里的 filter-input 共用同一套外观，
+   避免 filter-input 退回浏览器默认的白底灰框（深色主题下尤其突兀）。 */
+.field input:not([type="checkbox"]):not([type="radio"]), .field select, .field textarea,
+input.filter-input {
   width: 100%; border: 1px solid var(--border-strong); border-radius: 8px;
-  padding: 8px 10px; background: var(--surface); outline: none; font-size: 13px; transition: .15s;
+  padding: 8px 10px; background: var(--surface); color: var(--text); outline: none; font-size: 13px; transition: .15s;
 }
+input.filter-input { width: auto; }   /* 配置条里靠 flex/内联宽度，不强制铺满整行 */
 .field textarea { resize: vertical; min-height: 68px; line-height: 1.6; }
 .field input:not([type="checkbox"]):not([type="radio"]):focus,
-.field select:focus, .field textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
+.field select:focus, .field textarea:focus,
+input.filter-input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
+/* 深色基调下原生 type=date/time 的日历/时钟图标默认是黑的，反白才看得见 */
+html[data-tone="dark"] .field input[type="time"], html[data-tone="dark"] .field input[type="date"],
+html[data-tone="dark"] input.filter-input[type="time"], html[data-tone="dark"] input.filter-input[type="date"] { color-scheme: dark; }
 .field input[type="checkbox"], .field input[type="radio"] {
   width: 15px; height: 15px; flex: 0 0 15px; margin: 0; padding: 0;
   border: 0; border-radius: 3px; background: transparent; box-shadow: none;
@@ -1751,6 +1826,8 @@ h1, h2, h3, h4, p { margin: 0; }
 .docpath-acts { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 8px; }
 .docpath-hint { display: block; margin-top: 3px; font-size: 11px; color: var(--muted); line-height: 1.55; }
 .docpath-warn { flex: 0 0 auto; font-size: 10.5px; color: #b45309; background: #fdf3e3; border-radius: 4px; padding: 1px 5px; }
+/* 局域网访问时提示「这个路径在服务那台电脑上」，不能让人以为点一下就能打开 */
+.docpath-lan { flex: 0 0 auto; font-size: 10.5px; color: var(--muted); background: var(--surface-2); border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px; }
 /* 项目表单里的「浏览本地」：输入框 + 按钮同一行，不让按钮把路径挤掉 */
 .docpath-input-row { display: flex; align-items: stretch; gap: 8px; }
 .docpath-input-row > input { flex: 1 1 auto; min-width: 0; }
@@ -2567,11 +2644,25 @@ h1, h2, h3, h4, p { margin: 0; }
 .search-big { width: 100%; font-size: 14px; padding: 10px 12px; }
 .search-results { margin-top: 12px; max-height: 58vh; overflow: auto; }
 .sr-group { margin-bottom: 10px; }
-.sr-group-head { font-size: 11.5px; font-weight: 700; color: var(--muted); margin: 6px 0 4px; letter-spacing: .04em; }
+.sr-group-head { font-size: 11.5px; font-weight: 700; color: var(--muted); margin: 6px 0 4px; letter-spacing: .04em; display: flex; align-items: center; gap: 8px; }
 .sr-row { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 7px; }
 .sr-row:hover { background: var(--surface-2); }
 .sr-sub { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sr-empty { padding: 18px 0; text-align: center; color: var(--muted); font-size: 13px; }
+.sr-empty-hint { display: inline-block; margin-top: 6px; font-size: 11.5px; opacity: .8; }
+/* 命中关键词高亮：底色用强调色的淡影，深色主题下也不会刺眼 */
+.sr-hit { background: color-mix(in srgb, var(--primary) 26%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
+html[data-tone="dark"] .sr-hit { background: color-mix(in srgb, var(--primary) 40%, transparent); color: #fff; }
+/* 最近搜索：一排可点的圆角 chip */
+.sr-clear { margin-left: auto; border: 0; background: transparent; color: var(--muted); font-size: 11px; cursor: pointer; font-weight: 400; }
+.sr-clear:hover { color: var(--primary); text-decoration: underline; }
+.sr-recent { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 0 6px; }
+.sr-recent-chip {
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--text-2);
+  font-size: 12px; padding: 4px 10px; border-radius: 999px; cursor: pointer; max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.sr-recent-chip:hover { border-color: var(--primary); color: var(--primary); }
 
 /* 安排弹窗里的复核状态条 */
 .plan-review-strip {
@@ -3858,6 +3949,11 @@ button.fb-mini:hover { border-color: var(--primary); color: var(--primary); }
 .mdimg-group { border: 1px solid var(--border); border-radius: 9px; margin-bottom: 9px; overflow: hidden; }
 .mdimg-ghead { display: flex; justify-content: space-between; gap: 10px; padding: 7px 10px; background: var(--surface-2); font-size: 12px; }
 .mdimg-ghead span { color: var(--muted); }
+.mdimg-ghead b { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.mdimg-src { display: inline-block; flex: 0 0 auto; font-size: 10.5px; font-weight: 500; line-height: 1.5;
+  padding: 1px 6px; border-radius: 4px; }
+.mdimg-src-up { background: var(--primary-soft); color: var(--primary); }
+.mdimg-src-res { background: rgba(150, 110, 220, 0.14); color: #8a63d2; }
 .mdimg-files { display: flex; flex-wrap: wrap; gap: 7px; padding: 9px 10px; }
 .mdimg-file { display: inline-flex; align-items: center; gap: 2px; border: 1px solid var(--border); border-radius: 6px; padding: 2px 4px 2px 8px; }
 .mdimg-file a { font-size: 11.5px; color: var(--primary); text-decoration: none; }
@@ -4699,3 +4795,246 @@ html[data-tone="dark"] .hours-merged.is-nohours {
   background: color-mix(in srgb, var(--orange) 12%, transparent);
   border-color: color-mix(in srgb, var(--orange) 36%, transparent) !important;
 }
+
+/* ============ 文件中心 ============
+   一行一个项目：左边是磁盘上的资料文件夹，右边是系统里的已归档附件。
+   两块并排是因为它们本来就是同一件事的两个去处，分开摆只会让人来回翻。 */
+.fc-toolbar {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 12px 14px; border-bottom: 1px solid var(--border);
+}
+.fc-toolbar .tl-filter { margin: 0; }
+.fc-toolbar .project-search { flex: 1 1 200px; min-width: 180px; max-width: 380px; }
+.fc-summary {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  padding: 9px 14px; font-size: 12.5px; color: var(--muted);
+  border-bottom: 1px solid var(--border);
+}
+.fc-dot { opacity: .45; }
+.fc-summary b { color: var(--red); font-weight: 500; }
+
+.fc-row { padding: 14px; border-bottom: 1px solid var(--border); }
+.fc-row:last-child { border-bottom: none; }
+.fc-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.fc-title {
+  background: none; border: none; padding: 0; margin: 0; cursor: pointer;
+  font: inherit; font-size: 14px; font-weight: 500; color: var(--text); text-align: left;
+}
+.fc-title:hover { color: var(--primary); text-decoration: underline; }
+.fc-sub { font-size: 12.5px; color: var(--muted); }
+.fc-flag { font-size: 12px; margin-left: auto; }
+
+.fc-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
+@media (max-width: 980px) { .fc-cols { grid-template-columns: 1fr; } }
+.fc-col {
+  min-width: 0; padding: 10px 12px; border-radius: 9px;
+  border: 1px solid var(--border); background: var(--surface-2);
+}
+.fc-col-head {
+  display: flex; align-items: center; gap: 5px;
+  font-size: 12px; color: var(--muted); margin-bottom: 8px;
+}
+.fc-col-head svg { width: 13px; height: 13px; }
+
+.fc-path-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.fc-path {
+  flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px; line-height: 1.5; padding: 3px 7px; border-radius: 5px;
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+  color: var(--text-2);
+}
+.fc-stat-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 7px; font-size: 12.5px; }
+.fc-meta { color: var(--muted); }
+.fc-bad { color: var(--red); }
+.fc-none { display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; color: var(--muted); }
+.fc-none-hint { font-size: 12px; opacity: .82; }
+.fc-acts { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 8px; }
+.fc-acts .link-btn, .fc-upload { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; }
+.fc-acts svg, .fc-upload svg { width: 13px; height: 13px; }
+.fc-upload { cursor: pointer; }
+
+.fc-files {
+  margin-top: 8px; border: 1px solid var(--border); border-radius: 6px;
+  overflow: hidden; background: var(--surface);
+}
+.fc-file {
+  display: flex; align-items: center; gap: 8px; padding: 5px 8px;
+  font-size: 12.5px; border-bottom: 1px solid var(--border);
+}
+.fc-file:last-child { border-bottom: none; }
+.fc-file:hover { background: color-mix(in srgb, var(--primary) 5%, transparent); }
+.fc-fico { flex: 0 0 auto; display: inline-flex; width: 14px; height: 14px; color: var(--muted); }
+.fc-fico svg { width: 14px; height: 14px; }
+.fc-fname { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fc-fmeta { flex: 0 0 auto; font-size: 12px; color: var(--muted); }
+.fc-fwhen { width: 76px; text-align: right; }
+.fc-inline-acts { flex: 0 0 auto; display: inline-flex; gap: 8px; }
+.fc-demo {
+  font-size: 11.5px; color: var(--muted); padding: 0 4px;
+  border: 1px solid var(--border); border-radius: 4px;
+}
+.fc-more { padding: 6px 8px; font-size: 12px; color: var(--muted); }
+.fc-orphan { margin-top: 14px; }
+.fc-orphan-hint { font-size: 12.5px; color: var(--muted); margin-bottom: 8px; }
+
+/* 文件中心右栏的两组归档：交付物与 License 各有各的存储，摆在一起但不能混成一种 */
+.fc-group + .fc-group {
+  margin-top: 10px; padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+.fc-group-head {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin-bottom: 6px; font-size: 12.5px; color: var(--text-2);
+}
+.fc-group-head .fc-meta { font-size: 12px; }
+.fc-src {
+  flex: 0 1 auto; max-width: 106px; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap;
+  font-size: 11.5px; color: var(--muted);
+}
+/* 补传 License 时选设备 */
+.fc-pick-list { display: flex; flex-direction: column; gap: 8px; }
+.fc-pick-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 11px; border: 1px solid var(--border);
+  border-radius: 8px; background: var(--surface-2);
+}
+.fc-pick-row > div { flex: 1 1 auto; min-width: 0; }
+.fc-pick-row b { display: block; font-size: 13px; font-weight: 500; }
+.fc-pick-row .fc-sub { display: block; font-size: 12px; color: var(--muted); }
+.fc-pick-hint { margin-top: 10px; font-size: 12px; color: var(--muted); }
+
+/* 小事：做完即记的连续录入提示 */
+.wl-count {
+  margin-top: 10px; font-size: 12px; color: var(--muted);
+  padding: 8px 10px; border-radius: 6px; background: var(--surface-2);
+}
+.tl-kind.tl-work { background: #eaf1fd; color: #3b63e8; }
+html[data-tone="dark"] .tl-kind.tl-work {
+  background: color-mix(in srgb, var(--blue) 18%, transparent);
+  color: color-mix(in srgb, var(--blue) 82%, #fff);
+}
+
+/* 时间线面板的两个动作跟着标题走，内容再宽的档案页也不会把它们顶到屏幕外 */
+.wl-head-acts { display: inline-flex; margin-left: 10px; vertical-align: middle; }
+
+/* 文件中心：子文件夹整行可点，面包屑让你一级级退回去 */
+button.fc-file {
+  width: 100%; background: none; border-left: 0; border-right: 0; border-top: 0;
+  color: var(--text); font-family: inherit; text-align: left; cursor: pointer;
+}
+button.fc-file:hover { background: color-mix(in srgb, var(--primary) 8%, transparent); }
+.fc-enter { flex: 0 0 auto; display: inline-flex; color: var(--muted); }
+.fc-enter svg { width: 13px; height: 13px; }
+.fc-crumb { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; margin-bottom: 6px; font-size: 12px; }
+.fc-crumb-seg {
+  background: none; border: 0; padding: 1px 3px; border-radius: 4px;
+  color: var(--muted); font: inherit; cursor: pointer;
+  max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.fc-crumb-seg:hover { color: var(--primary); background: color-mix(in srgb, var(--primary) 8%, transparent); }
+.fc-crumb-seg.is-now { color: var(--text-2); cursor: default; font-weight: 500; }
+.fc-crumb-sep { display: inline-flex; color: var(--muted); opacity: .6; }
+.fc-crumb-sep svg { width: 11px; height: 11px; }
+
+/* 当日小结：安排结果 + 随手小事，按时间合成一条线 */
+.day-nav { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.day-nav input[type="date"] {
+  width: 150px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 7px;
+  background: var(--surface); color: var(--text); font: inherit; font-size: 12.5px;
+}
+.day-ev-list { max-height: 420px; overflow: auto; }
+.day-ev {
+  display: flex; align-items: flex-start; gap: 10px; padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.day-ev:last-child { border-bottom: none; }
+.day-ev-slot {
+  flex: 0 0 46px; text-align: right; font-size: 11.5px;
+  color: var(--muted); padding-top: 3px;
+}
+.day-ev-main { flex: 1 1 auto; min-width: 0; }
+.day-ev-top { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.day-ev-title {
+  background: none; border: 0; padding: 0; font: inherit; font-size: 12.5px;
+  color: var(--text); text-align: left; cursor: default;
+}
+button.day-ev-title { cursor: pointer; }
+button.day-ev-title:hover { color: var(--primary); text-decoration: underline; }
+.day-ev-note { font-size: 12px; color: var(--text-2); margin-top: 4px; line-height: 1.6; }
+.day-ev-note.is-empty { color: var(--muted); font-style: italic; }
+.day-ev-sub { font-size: 11.5px; color: var(--muted); margin-top: 3px; }
+.day-ev > .btn, .day-ev > .icon-btn { flex: 0 0 auto; }
+@media (max-width: 1180px) {
+  .btn-today { font-size: 0; gap: 0; padding: 6px 8px; }
+  .btn-today svg { width: 15px; height: 15px; }
+}
+
+/* 文件中心的本地文件也整行可点：悬停时给一点可交互的暗示 */
+button.fc-file.fc-openable { cursor: pointer; }
+button.fc-file.fc-openable:hover .fc-fname { color: var(--primary); }
+
+/* 「看今天」超过 60 条时的展开入口：居中、留白，别贴着最后一条 */
+.day-ev-toggle { display: flex; justify-content: center; padding: 10px 0 2px; }
+
+/* ---- 小事流水（待办备忘 · 小事页签） ----
+   按月回看零碎工作：按自然日分组，一天一个轻卡片，行内只留标题、项目、时间。
+   类名统一走 wf-（work flow）前缀：wk- 是「工作安排表格」的单元格前缀，
+   曾经这里也叫 wk-proj，裸类名把表格里的 td.wk-proj 一起改成了 inline-flex + nowrap，
+   长项目名不再换行、直接压到「实施人员」列上（表现为文字重影）。 */
+.wf-list { display: flex; flex-direction: column; gap: 12px; }
+.wf-day { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.wf-day-head {
+  display: flex; align-items: baseline; gap: 8px; padding: 8px 14px;
+  background: var(--surface-2); border-bottom: 1px solid var(--border);
+}
+.wf-day-head b { font-size: 12.5px; color: var(--text); }
+.wf-day-head span { font-size: 11.5px; color: var(--muted); }
+.wf-row {
+  display: flex; align-items: flex-start; gap: 10px; padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.wf-row:last-child { border-bottom: none; }
+.wf-row:hover { background: var(--surface-2); }
+.wf-main { flex: 1 1 auto; min-width: 0; }
+.wf-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.wf-title {
+  background: none; border: 0; padding: 0; font: inherit; font-size: 13px;
+  color: var(--text); text-align: left; cursor: pointer; line-height: 1.5;
+}
+.wf-title:hover { color: var(--primary); text-decoration: underline; }
+.wf-proj {
+  display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px;
+  color: var(--muted); white-space: nowrap;
+}
+.wf-proj .dot { width: 6px; height: 6px; border-radius: 50%; flex: 0 0 auto; }
+.wf-note { font-size: 12px; color: var(--text-2); margin-top: 4px; line-height: 1.6; }
+.wf-time {
+  flex: 0 0 auto; font-size: 11.5px; color: var(--muted);
+  font-variant-numeric: tabular-nums; padding-top: 1px;
+}
+.wf-acts { flex: 0 0 auto; display: flex; gap: 2px; opacity: .55; transition: opacity .15s; }
+.wf-row:hover .wf-acts { opacity: 1; }
+
+/* 搜索某一组超过 6 条时的展开按钮：贴着分组底部，不抢结果本身的注意力 */
+.sr-more {
+  display: block; width: 100%; margin: 2px 0 6px; padding: 6px 8px;
+  background: none; border: 1px dashed var(--border-strong); border-radius: 7px;
+  color: var(--muted); font: inherit; font-size: 11.5px; cursor: pointer; text-align: center;
+}
+.sr-more:hover { color: var(--primary); border-color: var(--primary); background: var(--surface-2); }
+
+/* 备忘「已处理」列表的展开入口：不抢卡片视觉，只把「还有多少条」说清楚 */
+.memo-done-more { display: inline-block; margin: 8px 0 2px; font-size: 12px; }
+
+/* 已解决记录详情里的收尾说明：占掉「追加一次跟进」原来的位置，
+   明确告诉用户这条已经封版、要继续得先重新打开，而不是留一张空表单让人反复填 */
+.closed-note {
+  display: flex; align-items: flex-start; gap: 8px; padding: 11px 12px;
+  border-radius: 10px; background: var(--green-soft, #e8f6ee);
+  border: 1px solid rgba(22, 156, 99, .22);
+  color: var(--text-2); font-size: 12px; line-height: 1.65;
+}
+.closed-note svg { flex: 0 0 14px; width: 14px; height: 14px; margin-top: 2px; color: #169c63; }
+.closed-note strong { color: var(--text); font-weight: 600; }

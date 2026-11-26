@@ -33,7 +33,7 @@
   /* 时间线条目统一形状：
      { at: 毫秒时间戳, kind: plan|log|asset|license|attach|knowledge, title, sub, refType, refId }
      合并后按时间倒序；时间相同的按 kind 固定顺序，保证渲染稳定。 */
-  const TIMELINE_ORDER = { attach: 0, knowledge: 1, license: 2, asset: 3, log: 4, ticket: 5, plan: 6 };
+  const TIMELINE_ORDER = { attach: 0, knowledge: 1, license: 2, asset: 3, log: 4, work: 4.5, ticket: 5, plan: 6 };
   function mergeTimeline(items) {
     return (items || []).filter(x => x && Number(x.at) > 0).slice().sort((a, b) =>
       (b.at - a.at) || ((TIMELINE_ORDER[a.kind] || 9) - (TIMELINE_ORDER[b.kind] || 9)));

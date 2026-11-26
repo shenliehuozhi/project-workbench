@@ -111,6 +111,12 @@
     exportData(true); return;
   });
 
+  def(['import-json'], async (__ctx) => {
+    const input = document.getElementById('importJson');
+    if (input) input.click();
+    return;
+  });
+
   def(['export-csv'], async (__ctx) => {
     exportAssetCsv(); return;
   });

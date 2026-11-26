@@ -149,7 +149,7 @@ function cleanup() {
       check(titles.some(x => x.indexOf(t) >= 0), '卡片仍在：' + t);
     });
 
-    /* 旧格式记录导入卡片与按钮已撤掉 */
+    /* 旧格式记录导入卡片已撤掉，但 JSON 记录导出现在配了正规导入入口 */
     const legacyImport = await ev(`({
       title: Array.from(document.querySelectorAll('.data-card h3')).some(h => /旧格式记录导入/.test(h.textContent)),
       btn: !!document.querySelector('[data-action="import"]'),
@@ -157,6 +157,14 @@ function cleanup() {
     })`);
     check(!legacyImport.title && !legacyImport.btn && !legacyImport.file,
       '旧格式记录导入卡片 / 按钮 / 隐藏文件输入已删除：' + JSON.stringify(legacyImport));
+    const jsonImport = await ev(`({
+      card: Array.from(document.querySelectorAll('.data-card h3')).some(h => /仅记录导出（JSON）/.test(h.textContent)),
+      btn: !!document.querySelector('.data-card [data-action="import-json"]'),
+      file: !!document.getElementById('importJson'),
+      accept: (document.getElementById('importJson') || {}).accept || ''
+    })`);
+    check(jsonImport.card && jsonImport.btn && jsonImport.file && /json/i.test(jsonImport.accept),
+      'JSON 导出卡里补上了导入按钮和隐藏文件选择框：' + JSON.stringify(jsonImport));
 
     /* 6. 窄屏回落单列且不溢出 */
     await send('Emulation.setDeviceMetricsOverride', { width: 760, height: 900, deviceScaleFactor: 1, mobile: false });

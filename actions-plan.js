@@ -322,6 +322,11 @@
           l.planId = l.planIds[0] || null;
         }
       });
+      /* 派单批次也要摘掉：批次头写「已发出 N 条」是按 planIds 计数的，
+         不清理就会出现「写着 5 条、明细只有 4 条」的对不上。 */
+      (DATA.batches || []).forEach(b => {
+        if ((b.planIds || []).indexOf(id) >= 0) b.planIds = b.planIds.filter(x => x !== id);
+      });
       closeModal(); commit('安排已删除');
       if (backDate) openDailyModal(backDate);
     }

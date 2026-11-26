@@ -196,10 +196,13 @@ function cleanup() {
     const opened = await ev(toastText);
     check(/已打开文件夹/.test(opened), '点「打开文件夹」经服务端校验后打开成功：' + opened);
 
-    /* ---------- 4. 服务端接口的路径收口 ---------- */
+    /* ---------- 4. 服务端接口的路径收口 ----------
+     * 现在必须带项目 id：服务端拿它查登记的 docPath，防止直接打接口弹任意目录。
+     * 先显式落一次盘，避免表单保存还没写完就打接口。 */
+    await ev(`DB.save(DATA).then(() => true)`);
     const post = body => fetch('http://127.0.0.1:' + PORT + '/api/docpath/open', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
+      body: JSON.stringify(Object.assign({ projectId: 'p1' }, body))
     }).then(async r => ({ code: r.status, json: await r.json().catch(() => ({})) }));
 
     const rel = await post({ path: '项目/莲湾' });
@@ -215,7 +218,16 @@ function cleanup() {
     check(root.code === 400 && /盘符根/.test(root.json.error || ''), '盘符根目录被拒（不让人一下掀开整个盘）：' + root.code + ' ' + (root.json.error || ''));
 
     const okDir = await post({ path: DOCS });
-    check(okDir.code === 200 && okDir.json.ok === true, '真实存在的目录返回成功：' + okDir.code + ' ok=' + okDir.json.ok);
+    check(okDir.code === 200 && okDir.json.ok === true, '项目登记目录内的真实目录返回成功：' + okDir.code + ' ok=' + okDir.json.ok);
+
+    const outside = await post({ path: TMP });
+    check(outside.code === 403 && /不在项目登记/.test(outside.json.error || ''), '项目登记目录外的真实目录被拒：' + outside.code + ' ' + (outside.json.error || ''));
+
+    const noPid = await post({ path: DOCS, projectId: '' });
+    check(noPid.code === 400 && /项目 id/.test(noPid.json.error || ''), '不带项目 id 时拒绝打开：' + noPid.code + ' ' + (noPid.json.error || ''));
+
+    const noProject = await post({ path: DOCS, projectId: 'p-not-there' });
+    check(noProject.code === 404 && /还没登记/.test(noProject.json.error || ''), '项目 id 不存在时拒绝打开：' + noProject.code + ' ' + (noProject.json.error || ''));
 
     /* ---------- 5. 交付物来源标注 ---------- */
     await ev(`openAttachModal('project', 'p1')`);
