@@ -20,7 +20,7 @@ const SettleCore = (function () {
      打卡沿用 checkin；工时 / 派单的结论单独存（hoursRv / dispatchRv），
      和「工时数值」「批次状态」互不覆盖 —— 有结论就按结论，没结论才用自动推断。
      老数据里派单的「不派单」记在 dispatch，取值时兜底读它。 */
-  const REVIEW_FIELD = { checkin: 'checkin', hours: 'hoursRv', dispatch: 'dispatchRv' };
+  const REVIEW_FIELD = { checkin: 'checkin', hours: 'hoursRv', dispatch: 'dispatchRv', ot: 'otRv' };
   const HOURS_BY_PERIOD = { morning: 4, afternoon: 4, evening: 4, allday: 8 };
   const PERIOD_KEYS = Object.keys(HOURS_BY_PERIOD);
 
@@ -33,7 +33,7 @@ const SettleCore = (function () {
    *   hours   : yes 已填写 / no 未填写
    * 'auto' 不是状态，只表示「还没人表态」，读的时候按事实推断；没事实就落回初始态。
    * 老数据兼容：'na'（不适用 / 不派单）并入 yes；'' / 非法值交回自动推断。 */
-  const RV_INITIAL = { dispatch: 'unapplied', checkin: 'pending', hours: 'no' };
+  const RV_INITIAL = { dispatch: 'unapplied', checkin: 'pending', hours: 'no', ot: 'pending' };
   const reviewInitialOf = key => RV_INITIAL[key] || 'no';
   const reviewFieldOf = key => REVIEW_FIELD[key] || key;
   const reviewOf = (p, key) => {
@@ -42,12 +42,18 @@ const SettleCore = (function () {
     const v = p[f];
     if (v === 'yes' || v === 'na') return 'yes';
     if (v === 'no') return 'no';
+    if (v === 'none') return 'none';              // 加班专用：无需申请
     if (v === RV_INITIAL[key]) return v;          // 额外状态只在自己那一项有效
     const legacy = f !== key ? p[key] : undefined;
     if (legacy === 'yes' || legacy === 'na') return 'yes';
     if (legacy === 'no') return 'no';
     if (legacy === RV_INITIAL[key]) return legacy;
     return 'auto';
+  };
+  /* 加班申领结论：没表过态一律显示「待确认」，不预设「已申请」也不预设「未申请」 */
+  const otApplyStateOf = p => {
+    const v = reviewOf(p, 'ot');
+    return OT_APPLY[v] ? v : 'pending';
   };
   /* 派单一律要过：不再有「不派单」这种免检状态，真不需要派单的走「手动确认 + 已处置」 */
   const dispatchNeeded = () => true;
@@ -148,6 +154,25 @@ const SettleCore = (function () {
   const leaveLabel = p => LEAVE_TYPES[leaveTypeOf(p)];
   const workOnly = plans => (plans || []).filter(p => !isLeave(p));
 
+  /* ---- 加班 ----
+   * 和请假同构：也是 plan 上的一个标记，但不是「不在岗」，而是「在正常工时之外还在干」。
+   * 所以加班照样挂项目、照样要派单 / 打卡 / 工时，只是复核时多一道：
+   *   「这次加班是否走过申请」。加班本身不改工时口径（工时还是那个时段槽），
+   *   改的是复核结论 —— 没申请也要能签，但必须显式确认「已处置」。
+   * 三档分类跟着日期走：法定节假日（3 倍）/ 休息日（2 倍）/ 工作日（1.5 倍），
+   * 与考勤口径一致，导出时能直接分档统计。 */
+  const OT_KINDS = { workday: '工作日加班', restday: '休息日加班', holiday: '法定节假日加班' };
+  const isOt = p => !!(p && p.ot);
+  const otKindOf = p => (p && OT_KINDS[p.otKind]) ? p.otKind : 'workday';
+  const otLabel = p => OT_KINDS[otKindOf(p)];
+  /* 加班申请这一项的四种结论：已申请 / 未申请 / 无需申请 / 待确认（还没核对）。
+   * 「无需申请」也算满足 —— 内部调班、客户现场突发这类本来就没有申请单，
+   * 但它必须是人显式选的，不能靠默认值蒙过去。 */
+  const OT_APPLY = {
+    yes: '已申请', no: '未申请', none: '无需申请', pending: '待确认'
+  };
+
+
   /* ---- 退场：取消 / 顺延 ----
    * 一条安排标了「取消」或「顺延」，当天就不再是一条待办：
    *   · 取消 = 这事不做了（或转成了待办），当天没有投入
@@ -195,6 +220,36 @@ const SettleCore = (function () {
     st.dayCount = Object.keys(st.days).length;
     return st;
   }
+  /* 加班汇总：条数按档 / 按人，工时按「日期 + 时段」去重（同段多条只算一份），
+     并按申请结论分成 已申请 / 未申请 / 无需申请 / 待确认 四档，供台账与复核 KPI 用。 */
+  function otStats(data, plans) {
+    const list = (plans || []).filter(isOt);
+    const st = { total: list.length, hours: 0, slots: 0, days: {}, dayCount: 0,
+      byKind: {}, byPerson: {}, byApply: { yes: 0, no: 0, none: 0, pending: 0 },
+      appliedTotal: 0, unapplied: 0, needConfirm: 0, noStaff: 0 };
+    const seen = {};
+    list.forEach(p => {
+      const k = otKindOf(p);
+      st.byKind[k] = (st.byKind[k] || 0) + 1;
+      const staff = p.staffIds || [];
+      if (!staff.length) st.noStaff += 1;
+      staff.forEach(id => { st.byPerson[id] = (st.byPerson[id] || 0) + 1; });
+      if (p.date) st.days[p.date] = 1;
+      const sk = slotKey(p);
+      if (!seen[sk]) { seen[sk] = 1; st.slots += 1; }
+      const ap = otApplyStateOf(p);
+      st.byApply[ap] = (st.byApply[ap] || 0) + 1;
+      if (ap === 'yes') st.appliedTotal += 1;
+      if (ap === 'no') st.unapplied += 1;
+      if (ap === 'pending') st.needConfirm += 1;
+    });
+    Object.keys(seen).forEach(k => {
+      const at = k.lastIndexOf(SLOT_SEP);
+      st.hours += hoursOf(data, { date: k.slice(0, at), period: k.slice(at + 1) });
+    });
+    st.dayCount = Object.keys(st.days).length;
+    return st;
+  }
 
   /* ---- 派单批次：一次申请 = 一个批次，按「月份 + 项目经理」归集 ---- */
   const batchesOf = data => (data.batches || []);
@@ -234,24 +289,40 @@ const SettleCore = (function () {
     if (manual !== 'auto') return manual;
     if (key === 'checkin') return reviewInitialOf('checkin');           // 打卡没有可推断的事实 → 待确认
     if (key === 'hours') return hoursFilled(data, p) ? 'yes' : 'no';
+    if (key === 'ot') return reviewInitialOf('ot');                     // 加班申请只能人填，不推断
     const s = planStage(data, p);
     return (s === 'applied' || s === 'dispatched') ? 'yes' : reviewInitialOf('dispatch');
   }
-  /* 只有「已…」才算这一项过了；「未…」「未申请」「待确认」都算没满足，要人工确认处置过 */
-  const rvOk = s => s === 'yes';
-  const reviewComplete = (data, p) => REVIEW_KEYS.every(k => rvOk(reviewStateOf(data, p, k)));
+  /* 只有「已…」才算这一项过了；「未…」「未申请」「待确认」都算没满足。
+   * 加班的「无需申请」也算过 —— 它本身是明确的结论，不是缺省值。
+   * 注意：rvOk('ot', ...) 现在只给提醒筛选和台账统计用，不再进签字门槛
+   * （签字门槛固定三项，见 REVIEW_GATE_KEYS）。 */
+  const RV_OK = { ot: ['yes', 'none'] };
+  const rvOk = (key, s) => {
+    if (typeof key !== 'string' || s === undefined) { s = key; key = ''; }   // 兼容旧的单参调用
+    return (RV_OK[key] || ['yes']).indexOf(s) >= 0;
+  };
+  /* 这条安排要过几项：普通安排三项，打了加班标记的多一项「加班是否已申请」。
+   * 加班不是每条都有，所以不能把 'ot' 写进全局 REVIEW_KEYS —— 否则统计分母全错。
+   * reviewKeysOf 只管界面展示（加班时多一列）；签字门槛固定是三项，见下面。 */
+  const reviewKeysOf = p => isOt(p) ? REVIEW_KEYS.concat('ot') : REVIEW_KEYS;
+  /* 加班这一项只是提醒：提醒复核人「加过班要记得提交申请」，结论会记下来、进台账，
+   * 但不阻止自动确认，也不算进手动确认的缺口清单。
+   * 所以签字门槛固定是派单 / 打卡 / 工时三项，加班不参与——否则「提醒」会变成审批关口。 */
+  const REVIEW_GATE_KEYS = REVIEW_KEYS;
+  const reviewComplete = (data, p) => REVIEW_GATE_KEYS.every(k => rvOk(k, reviewStateOf(data, p, k)));
   /* 「三项全初始」= 派单未申请 / 打卡待确认 / 工时未填写，且没填过工时、没走过批次。
    * 这表示这条安排还一次都没核对过，可以直接一键三项全设为「已」；
    * 只要动过任意一项（切到别的结论、填了工时、进了批次），就说明已进入处理流程，
    * 未齐必须走「手动确认」，不能再用一键代填。 */
   const reviewInitial = (data, p) => !!p &&
-    REVIEW_KEYS.every(k => reviewStateOf(data, p, k) === reviewInitialOf(k)) &&
+    REVIEW_GATE_KEYS.every(k => reviewStateOf(data, p, k) === reviewInitialOf(k)) &&
     !hoursFilled(data, p) && planStage(data, p) === 'none';
   const isConfirmed = p => !!p.confirmedAt;
-  /* 复核确认之后，派单 / 打卡 / 工时 三项结论就是签过字的结果，一律冻结；
+  /* 复核确认之后，派单 / 打卡 / 工时 / 加班 的结论就是签过字的结果，一律冻结；
    * 只有把复核状态改回「未确认」（撤销确认）才能再动。纯函数，UI 与批量路径都读它。 */
   const reviewLocked = p => !!(p && p.confirmedAt);
-  const confirmMissing = (data, p) => REVIEW_KEYS.filter(k => !rvOk(reviewStateOf(data, p, k)));
+  const confirmMissing = (data, p) => REVIEW_GATE_KEYS.filter(k => !rvOk(k, reviewStateOf(data, p, k)));
   const canConfirm = (data, p) => reviewComplete(data, p);
   function reviewStats(data, plans) {
     const retired = retiredStats(plans).total;
@@ -262,11 +333,21 @@ const SettleCore = (function () {
       const no = plans.length - yes;
       st[k] = { yes: yes, no: no, rate: plans.length ? Math.round(yes / plans.length * 100) : 0 };
     });
+    /* 加班单独一档：分母只算打了加班标记的安排，不能混进总条数，
+       否则「已申请率」会被一堆没加班的安排稀释成好看的数字。 */
+    const otPlans = plans.filter(isOt);
+    const otOk = otPlans.filter(p => rvOk('ot', reviewStateOf(data, p, 'ot'))).length;
+    st.ot = {
+      total: otPlans.length, yes: otOk, no: otPlans.length - otOk,
+      unapplied: otPlans.filter(p => reviewStateOf(data, p, 'ot') === 'no').length,
+      pending: otPlans.filter(p => reviewStateOf(data, p, 'ot') === 'pending').length,
+      rate: otPlans.length ? Math.round(otOk / otPlans.length * 100) : 0
+    };
     st.complete = plans.filter(p => reviewComplete(data, p)).length;
     st.confirmed = plans.filter(p => isConfirmed(p)).length;
-    st.ready = plans.filter(p => !isConfirmed(p) && canConfirm(data, p)).length;  // 三项齐了，等确认
+    st.ready = plans.filter(p => !isConfirmed(p) && canConfirm(data, p)).length;  // 各项齐了，等确认
     st.pending = plans.length - st.confirmed;                                    // 口径：确认了才算复核完成
-    st.bad = plans.filter(p => REVIEW_KEYS.some(k => !rvOk(reviewStateOf(data, p, k)))).length;
+    st.bad = plans.filter(p => REVIEW_GATE_KEYS.some(k => !rvOk(k, reviewStateOf(data, p, k)))).length;
     st.manual = plans.filter(p => isConfirmed(p) && p.confirmMode === 'manual').length;
     st.done = st.confirmed;
     st.rate = st.total ? Math.round(st.done / st.total * 100) : 0;
@@ -405,6 +486,8 @@ const SettleCore = (function () {
     hoursOf: hoursOf, hoursFilled: hoursFilled, checkinOk: checkinOk,
     isLeave: isLeave, leaveTypeOf: leaveTypeOf, leaveLabel: leaveLabel,
     LEAVE_TYPES: LEAVE_TYPES, workOnly: workOnly, leaveStats: leaveStats,
+    isOt: isOt, otKindOf: otKindOf, otLabel: otLabel, otApplyStateOf: otApplyStateOf,
+    otStats: otStats, OT_KINDS: OT_KINDS, OT_APPLY: OT_APPLY,
     RETIRE_STATUS: RETIRE_STATUS, isRetired: isRetired, effectivePlans: effectivePlans,
     retiredStats: retiredStats,
     RESOLVE_MIN: RESOLVE_MIN, resolveConclusionOk: resolveConclusionOk,
@@ -412,6 +495,7 @@ const SettleCore = (function () {
     planStage: planStage, dispatchOk: dispatchOk, managerKeyOfPlan: managerKeyOfPlan,
     batchesFor: batchesFor, activeBatchOf: activeBatchOf,
     reviewStateOf: reviewStateOf, reviewComplete: reviewComplete, reviewInitial: reviewInitial, rvOk: rvOk,
+    reviewKeysOf: reviewKeysOf,
     isConfirmed: isConfirmed, reviewLocked: reviewLocked,
     confirmMissing: confirmMissing, canConfirm: canConfirm,
     reviewStats: reviewStats, settleOf: settleOf, settleStats: settleStats
