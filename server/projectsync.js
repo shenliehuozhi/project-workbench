@@ -22,24 +22,57 @@ const TABLE = 'project';
 function createProjectSync({ dataDir, store, wecom, log }) {
   const stateFile = path.join(dataDir, 'wecom-project-sync.json');
   const patcher = createDbPatch({ store, log });
-  let state = { recordIds: {}, hashes: {}, lastRun: null };
+  let state = { recordIds: {}, hashes: {}, lastRun: null, lastAuto: null,
+    settings: { auto: false, mode: 'save' } };
   try { Object.assign(state, JSON.parse(fs.readFileSync(stateFile, 'utf8'))); } catch (e) { /* 首次 */ }
   if (!state.recordIds || typeof state.recordIds !== 'object') state.recordIds = {};
   /* projectId → 上次推送时的内容指纹：数据库行上的 wecomHash 为主，这里做兜底 */
   if (!state.hashes || typeof state.hashes !== 'object') state.hashes = {};
+  /* 自动同步设置：auto 开关 + mode = save 保存后 | daily 每天 | weekly 每周日。
+     与 wecomsync（任务表）分开存，互不影响。 */
+  if (!state.settings || typeof state.settings !== 'object') state.settings = { auto: false, mode: 'save' };
+  if (typeof state.settings.auto !== 'boolean') state.settings.auto = false;
+  if (['save', 'daily', 'weekly'].indexOf(state.settings.mode) < 0) state.settings.mode = 'save';
+  if (typeof state.settings.time !== 'string' || !/^\d{1,2}:\d{2}$/.test(state.settings.time)) state.settings.time = '23:30';
 
   function save() {
     try { writeAtomic(stateFile, JSON.stringify(state, null, 2)); }
     catch (e) { if (log) log('企微项目同步状态写入失败：' + e.message); }
   }
 
+  function getSettings() { return Object.assign({}, state.settings); }
+  function setSettings(patch) {
+    const p = patch || {};
+    if (typeof p.auto === 'boolean') state.settings.auto = p.auto;
+    if (['save', 'daily', 'weekly'].indexOf(p.mode) >= 0) state.settings.mode = p.mode;
+    if (typeof p.time === 'string' && /^\d{1,2}:\d{2}$/.test(p.time)) state.settings.time = p.time;
+    save();
+    /* 刚打开「保存后自动同步」就先补推一次当前改动，不用等下一次保存 */
+    if (state.settings.auto && state.settings.mode === 'save') onDataSaved(true);
+    return getSettings();
+  }
+  /* 下一次定时检查时间：save 模式靠保存触发，没有固定时刻；daily 每天；weekly 每周日 */
+  function nextRunAt() {
+    const s = state.settings;
+    if (!s.auto || s.mode === 'save') return new Date(0);
+    const [h, m] = s.time.split(':').map(Number);
+    const n = new Date();
+    const due = new Date(n.getFullYear(), n.getMonth(), n.getDate(), h, m, 0, 0);
+    if (s.mode === 'daily') return n < due ? due : new Date(due.getTime() + 86400000);
+    if (n < due && n.getDay() === 0) return due;
+    const d = new Date(n); d.setDate(d.getDate() + 1);
+    while (d.getDay() !== 0) { d.setDate(d.getDate() + 1); }
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate(), h, m, 0, 0);
+  }
   async function status() {
     const cfg = wecom.getTable(TABLE);
     let dbLinked = 0;
     try { dbLinked = Object.keys(linkIdsOf((await snapshotData()).projects)).length; }
     catch (e) { /* 数据库还没就绪就只看状态文件 */ }
     return { configured: cfg.configured, hasSchema: cfg.hasSchema,
-      linkedCount: Math.max(dbLinked, Object.keys(state.recordIds).length), lastRun: state.lastRun || null };
+      linkedCount: Math.max(dbLinked, Object.keys(state.recordIds).length),
+      lastRun: state.lastRun || null, lastAuto: state.lastAuto || null,
+      settings: getSettings(), nextRun: nextRunAt().getTime() || 0 };
   }
 
   async function snapshotData() {
@@ -219,7 +252,77 @@ function createProjectSync({ dataDir, store, wecom, log }) {
     return { ok: true, linkedCount: 0 };
   }
 
-  return { status, preview, pushRecords, clear, planProjects, hashOf, state: () => state };
+  /* ---- 自动同步：只写「新建 / 内容变了」的项目，没变的跳过 ---- */
+  const AUTO_GAP = 15000;
+  let autoTimer = 0, autoRunning = false, autoPending = false, lastAutoAt = 0;
+
+  async function runAuto(opts) {
+    const cfg = wecom.getTable(TABLE);
+    if (!cfg.configured || !cfg.hasSchema) return { ok: false, status: 'error', error: '项目信息表未配置' };
+    if (autoRunning) { autoPending = true; return { ok: true, status: 'busy' }; }
+    autoRunning = true;
+    const result = { at: Date.now(), status: '', count: 0, detail: '' };
+    try {
+      /* data 可注入供单测；线上不传则从 SQLite 快照读 */
+      const plan = await preview({ data: opts && opts.data });
+      if (!plan.records || !plan.records.length) {
+        result.status = 'skipped';
+        result.detail = '没有改动，未写入';
+      } else {
+        const out = await dispatchPush(plan.records, plan.projectIds, plan.rowIds);
+        result.status = 'ok';
+        result.count = out.count;
+        result.detail = '自动同步 ' + out.count + ' 条（新建 ' + out.added + ' / 更新 ' + out.updated + '）';
+      }
+    } catch (e) {
+      result.status = 'error';
+      result.detail = e.message;
+    } finally {
+      autoRunning = false;
+      lastAutoAt = Date.now();
+    }
+    state.lastAuto = result;
+    save();
+    if (log && result.status !== 'skipped') log('企微项目自动同步：' + result.detail);
+    if (autoPending) { autoPending = false; onDataSaved(true); }
+    return { ok: result.status !== 'error', status: result.status, count: result.count,
+      detail: result.detail, error: result.status === 'error' ? result.detail : '' };
+  }
+  /* 数据保存后调用（force 跳过节流，用于刚开启开关/手动立即同步） */
+  function onDataSaved(force) {
+    if (!state.settings.auto || state.settings.mode !== 'save') return;
+    if (autoRunning) { autoPending = true; return; }
+    if (autoTimer && !force) return;
+    if (autoTimer) { clearTimeout(autoTimer); autoTimer = 0; }
+    const wait = force ? 0 : Math.max(0, AUTO_GAP - (Date.now() - lastAutoAt));
+    autoTimer = setTimeout(function () {
+      autoTimer = 0;
+      runAuto().catch(function (e) { if (log) log('企微项目实时同步异常：' + e.message); });
+    }, wait);
+  }
+  /* 定时调度：每天 / 每周日到点执行一次，每 60 秒检查（save 模式不靠这里） */
+  let timer = 0, lastFireKey = '';
+  function tick() {
+    const s = state.settings;
+    if (!s.auto || s.mode === 'save') return;
+    const n = new Date();
+    const [h, m] = s.time.split(':').map(Number);
+    if (s.mode === 'weekly' && n.getDay() !== 0) return;
+    if (n.getHours() !== h || n.getMinutes() < m) return;
+    const key = n.getFullYear() + '-' + (n.getMonth() + 1) + '-' + n.getDate();
+    if (lastFireKey === key) return;
+    lastFireKey = key;
+    runAuto().catch(e => { if (log) log('企微项目定时同步异常：' + e.message); });
+  }
+  function start() { if (!timer) timer = setInterval(tick, 60 * 1000); }
+  function stop() {
+    if (timer) { clearInterval(timer); timer = 0; }
+    if (autoTimer) { clearTimeout(autoTimer); autoTimer = 0; }
+  }
+
+  return { status, preview, pushRecords, clear, planProjects, hashOf,
+    getSettings, setSettings, nextRunAt, onDataSaved, runAuto, start, stop, tick,
+    state: () => state };
 }
 
 module.exports = { createProjectSync, hashOf };
