@@ -276,6 +276,8 @@ function licRefreshUi() {
   const reject = document.getElementById('licRejectZone');
   if (reject) reject.innerHTML = licRejectHtml();
   refreshLicCustomerZone();
+  /* 文件中心把 License 也算归档文件：这里增删后要同步刷新，免得切回去看到旧清单 */
+  if (typeof fcRefreshList === 'function' && typeof state !== 'undefined' && state.view === 'files') fcRefreshList();
 }
 /* 证书绑定的 SN 已经在台账里：不用重新建档，直接把这批文件挂到那台设备上。
    但如果证书里的指纹和那台设备对不上，就不能顺着 SN 直接挂过去——SN 抄错时，

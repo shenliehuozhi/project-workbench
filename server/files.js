@@ -39,6 +39,7 @@ function createFileStore(dataDir, options = {}) {
   fs.mkdirSync(root, { recursive: true });
   syncDir(path.dirname(root));
   const byFileId = new Map();
+  const images = new Map(); // id -> 轻量元信息，管理面板列图用，不重复读文件字节
   const location = (kind, id) => path.join(root, kind + '-' + sha256(kind + ':' + id));
   function verify(dir) {
     const rec = readChecked(path.join(dir, 'record.json'));
@@ -56,6 +57,8 @@ function createFileStore(dataDir, options = {}) {
     const old = byFileId.get(rec.fileId);
     if (old && old !== rec.id) throw fail(409, '图片 fileId 碰撞');
     byFileId.set(rec.fileId, rec.id);
+    images.set(rec.id, { id: rec.id, fileId: rec.fileId, name: rec.name, type: rec.type,
+      size: rec.size, at: rec.at });
   }
   function checkCollision(id) {
     const fileId = imageId(id), other = byFileId.get(fileId);
@@ -101,6 +104,10 @@ function createFileStore(dataDir, options = {}) {
     const original = byFileId.get(id);
     return original ? get('img', original) : null;
   }
+  /* 列出本机原文件里的所有图片（常用资源 / 图片资源上传的），给管理面板统一展示 */
+  function listImages() {
+    return Array.from(images.values()).sort((a, b) => (Number(b.at) || 0) - (Number(a.at) || 0));
+  }
   function put(kind, id, bytes, options = {}) {
     validate(kind, id);
     const digest = digestHeader(options.sha256);
@@ -125,7 +132,22 @@ function createFileStore(dataDir, options = {}) {
     install(stage);
     return get(kind, id).rec;
   }
-  return { root, get, getByFileId, put, checkCollision, limits: LIMITS };
+  /* 物理删除一份原件。只给「确认没有任何引用」的受控清理用（见 /api/files/purge）：
+     先按 verify 校验目录完整，避免把异常目录当成待删文件。 */
+  function remove(kind, id) {
+    validate(kind, id);
+    const dir = location(kind, id);
+    if (!fs.existsSync(dir)) return false;
+    const got = verify(dir);
+    fs.rmSync(dir, { recursive: true, force: true });
+    syncDir(root);
+    if (got.rec.kind === 'img') {
+      if (byFileId.get(got.rec.fileId) === got.rec.id) byFileId.delete(got.rec.fileId);
+      images.delete(got.rec.id);
+    }
+    return true;
+  }
+  return { root, get, getByFileId, listImages, put, remove, checkCollision, limits: LIMITS };
 }
 
 module.exports = { createFileStore, ID, LIMITS, validate, digestHeader, imageId, safeMime, responseHeaders };

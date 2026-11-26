@@ -41,7 +41,7 @@ const CredVault = (function () {
   }
 
   async function deriveKey(pass, saltB64, iter) {
-    if (!SUBTLE) throw new Error('当前环境不支持 WebCrypto');
+    if (!SUBTLE) throw new Error('这个地址下浏览器关闭了加密能力（局域网 http 访问时会这样）：请在运行服务的那台电脑上开启 / 解锁加密');
     const km = await SUBTLE.importKey('raw', new TextEncoder().encode(String(pass)),
       'PBKDF2', false, ['deriveKey']);
     return SUBTLE.deriveKey(

@@ -32,6 +32,7 @@ const DB = (function () {
     engine: 'SQLite 3（sql.js 1.13）',
     mode: 'sqlite',              // sqlite | memory
     ready: false,
+    local: null,                 // 服务端判定：true=本机打开，false=局域网同事打开，null=未知
     boot: 'seeded',              // seeded | restored | legacy | imported
     savedAt: 0,
     rows: 0,
@@ -212,6 +213,7 @@ const DB = (function () {
         if (!r.ok) throw new Error('服务探测失败：HTTP ' + r.status);
         const j = await r.json();
         if (!j || j.app !== 'project-workbench') throw new Error('服务探测返回了未知应用');
+        status.local = j.local !== false;
         return true;
       }, 1500);
     })().catch(e => { status.mode = 'server'; throw rememberError(e); });
@@ -667,6 +669,7 @@ const DB = (function () {
     inspectFile: inspectFile, encodeData: encodeData, restoreFile: restoreFile,
     status: status, fileName: DB_FILE_NAME,
     name: DB_FILE_NAME, tables: TABLE_NAMES.slice(),
-    probe: probeServer, mode: () => MODE, serverVersion: () => SERVER_VERSION
+    probe: probeServer, mode: () => MODE, serverVersion: () => SERVER_VERSION,
+    isLocal: () => status.local !== false, lanMode: () => status.local === false
   };
 })();

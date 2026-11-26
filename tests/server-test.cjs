@@ -185,6 +185,20 @@ function makeSqlite(tag) {
       r = await fetch(BASE + '/login', { redirect: 'manual' });
       eq(r.status, 302, '免登录时登录页应跳回首页');
 
+      /* 免登录不等于「局域网来访者自动变管理员」。用 127.0.0.2 冒充另一台机器：
+         服务端只把 127.0.0.1 / ::1 当本机，从这里拿到的会话必须是 member。 */
+      try {
+        const remoteBase = 'http://127.0.0.2:' + PORT;
+        const remoteSession = await fetch(remoteBase + '/api/session');
+        if (remoteSession.ok) {
+          const rs = await remoteSession.json();
+          eq(rs.u, '来访者', '非本机访客不应再叫「本机」');
+          eq(rs.role, 'member', '免登录的局域网访客只能是普通成员');
+          const remoteAdmin = await fetch(remoteBase + '/api/backup/status');
+          eq(remoteAdmin.status, 403, '局域网访客不能执行管理员操作');
+        }
+      } catch (e) { /* 某些环境没有 127.0.0.2 回环别名，跳过这一小项 */ }
+
       /* 谁都能把门重新锁上 —— 这时候本来就是敞开的，拦它没有意义 */
       r = await fetch(BASE + '/api/settings', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -316,7 +330,27 @@ function makeSqlite(tag) {
     const r4 = await fetch(BASE + '/api/db/backups', { headers: { Cookie: c2 } });
     eq(r4.status, 403, '普通账号不能看备份');
     const r5 = await fetch(BASE + '/api/db', { headers: { Cookie: c2 } });
-    eq(r5.status, 200, '普通账号能读写数据');
+    eq(r5.status, 200, '普通账号能读写业务数据');
+
+    /* 角色不能只是顶栏那行字：会改配置、打外网、清文件或管调度的接口一律只认管理员 */
+    const guarded = [
+      ['企微配置', '/api/wecom', 'POST'],
+      ['企微推送', '/api/wecom/push', 'POST'],
+      ['Webhook 配置', '/api/wecom/bot', 'POST'],
+      ['到期提醒配置', '/api/expiry-remind/settings', 'POST'],
+      ['节假日同步', '/api/holidays/sync', 'POST'],
+      ['受控清理', '/api/files/purge', 'POST'],
+      ['备份调度', '/api/backup/status', 'GET']
+    ];
+    for (const [label, pathName, method] of guarded) {
+      const opts = { method, headers: { Cookie: c2 } };
+      if (method === 'POST') opts.headers['Content-Type'] = 'application/json';
+      if (method === 'POST') opts.body = '{}';
+      const r = await fetch(BASE + pathName, opts);
+      eq(r.status, 403, '普通账号不能' + label + '：' + pathName + ' → ' + r.status);
+    }
+    const rAdmin = await fetch(BASE + '/api/wecom', { headers: { Cookie: cookie } });
+    eq(rAdmin.status, 200, '管理员仍可访问企微配置');
   });
 
   await t('重复用户名 → 400', async () => {

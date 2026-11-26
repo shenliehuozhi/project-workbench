@@ -35,6 +35,7 @@ const { createWecom } = require('./wecom.js');
 const { createWecomSync } = require('./wecomsync.js');
 const { createProjectSync } = require('./projectsync.js');
 const { createWecomTable } = require('./wecomtable.js');
+const { createExpiryRemind } = require('./expiryremind.js');
 
 const ROOT = path.join(__dirname, '..');
 /* 数据目录可被环境变量覆盖，测试用临时目录，避免污染真实数据 */
@@ -69,6 +70,13 @@ try {
 } catch (e) { /* 忽略 */ }
 
 /* ---------------- 组件 ---------------- */
+/* 只读数据库用：vendor 自带的 sql.js，和企微同步、dbpatch 同一份引擎。
+   只在需要按 id 取项目档案时加载，不影响启动路径。 */
+let sqlEngineSingleton = null;
+function sqlEngine() {
+  return sqlEngineSingleton || (sqlEngineSingleton = require('../vendor/sql-asm.js')());
+}
+
 const store = createStore(DATA_DIR);
 const settings = createSettings(DATA_DIR, log);
 const auth = createAuth(DATA_DIR, log);
@@ -84,12 +92,16 @@ const wecom = createWecom(DATA_DIR, log);
 const wecomSync = createWecomSync({ dataDir: DATA_DIR, store, wecom, log });
 const projectSync = createProjectSync({ dataDir: DATA_DIR, store, wecom, log });
 const wecomTable = createWecomTable({ dataDir: DATA_DIR, store, wecom, log });
+const expiryRemind = createExpiryRemind({ dataDir: DATA_DIR, store, wecom, log });
 
 const boot = auth.ensureAdmin();
 
-/* 关掉登录后的「访客身份」：日志里记成「本机」，权限等同管理员，
-   因为这时候能打开页面的人本来就能改数据，再分成两个角色没有意义。 */
-const OPEN_USER = { u: '本机', role: 'admin', open: true };
+/* 关掉登录保护后的访客身份。
+   本机（坐在服务这台电脑前）沿用原来的「本机管理员」，单人使用时不用再切账号；
+   局域网来访者只能算普通成员 —— 「免登录」是省掉输密码，不是把别人变成管理员。
+   两个身份都带 open:true，前端据此显示「免登录」并允许重新上锁。 */
+const OPEN_LOCAL = { u: '本机', role: 'admin', open: true, local: true };
+const OPEN_REMOTE = { u: '来访者', role: 'member', open: true, local: false };
 
 /* ---------------- HTTP 工具 ---------------- */
 const MIME = {
@@ -185,9 +197,9 @@ function cookies(req) {
 }
 
 function currentUser(req) {
-  /* 关掉登录保护时，谁来都当「本机管理员」——这是开这个开关的字面意思。
-     注意这里必须每次现读设置，改完开关不用重启服务。 */
-  if (!settings.get().requireLogin) return OPEN_USER;
+  /* 每次现读设置，改完开关不用重启服务。免登录时按「请求来自哪台机器」分身份：
+     本机仍是管理员，局域网访客只是普通成员。 */
+  if (!settings.get().requireLogin) return isLocalRequest(req) ? OPEN_LOCAL : OPEN_REMOTE;
   return auth.session(cookies(req).wb_sid);
 }
 
@@ -198,6 +210,57 @@ function setCookie(res, token) {
 
 function clientIp(req) {
   return (req.socket && req.socket.remoteAddress) || '';
+}
+
+/* 是不是「坐在服务这台电脑前」打开的页面。局域网同事访问时不是本机，
+   像「打开资料文件夹」这种操作的是服务器的磁盘，对他们没有意义，前端要区别对待。 */
+function isLocalRequest(req) {
+  const ip = String(clientIp(req) || '');
+  return ip === '' || ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+}
+
+/* 项目档案里的资料目录：从服务端当前库现读，绝不相信前端传来的「根目录」。
+   /api/files/open 与 /api/docpath/open 共用这一条，避免两边收口尺度不一致。 */
+async function projectDocPath(pid) {
+  const SQL = await sqlEngine();
+  const cur = store.read();
+  if (!cur || !cur.bytes || !cur.bytes.length) return '';
+  const db = new SQL.Database(cur.bytes);
+  try {
+    const q = db.prepare('SELECT data FROM projects WHERE id = ?');
+    try {
+      q.bind([pid]);
+      if (!q.step()) return '';
+      const row = q.getAsObject();
+      const obj = JSON.parse(row.data || '{}');
+      return String(obj.docPath || '').trim();
+    } finally { try { q.free(); } catch (e) { /* 老版本 sql.js */ } }
+  } finally { try { db.close(); } catch (e) { /* 已关闭 */ } }
+}
+
+/* 角色边界：admin 是「管配置、管账号、管备份、往外推数据」，
+   member 照常读写业务数据。之前只有备份/账号做了检查，企微、推送、到期提醒、
+   节假日同步这些能改配置或打外网的接口谁都能调，角色等于白设。 */
+const ADMIN_PATH = [
+  /^\/api\/wecom(\/|$)/,
+  /^\/api\/expiry-remind(\/|$)/,
+  /^\/api\/db\/(backups|restore)$/,
+  /^\/api\/backup(\/|$)/,
+  /^\/api\/users(\/|$)/,
+  /^\/api\/files\/purge$/,
+  /^\/api\/holidays\/sync$/
+];
+function needsAdmin(pathname) {
+  return ADMIN_PATH.some(re => re.test(pathname));
+}
+/* 会读本地磁盘 / 唤起本机程序的接口，只能由坐在服务这台机器上的请求调用。
+   页面在局域网下已经隐藏这些按钮，服务端再拦一层，防止直接打接口。 */
+const LOCAL_PATH = [
+  /^\/api\/docpath\/(list|open)$/,
+  /^\/api\/files\/(open|scan)$/
+];
+function needsLocal(pathname) {
+  return LOCAL_PATH.some(re => re.test(pathname));
 }
 
 /* ---------------- 静态文件 ---------------- */
@@ -320,6 +383,7 @@ async function handleApi(req, res, pathname, query) {
     sendJson(res, 200, {
       ok: true, app: 'project-workbench', version: 1, protocol: 2,
       requireLogin: settings.get().requireLogin,
+      local: isLocalRequest(req),
       dataVersion: store.info().version,
       holidays: holidayJob.snapshot()
     });
@@ -421,6 +485,18 @@ async function handleApi(req, res, pathname, query) {
       sendJson(res, 200, { ok: true, requireLogin: want });
       return true;
     }
+  }
+
+  /* ---- 角色边界 ----
+   * 登录开关单独处理：免登录时任何人都可以重新上锁（否则把自己关在外面），
+   * 但其余管理接口一律只认管理员。普通成员仍可读写业务数据。 */
+  if (needsAdmin(pathname) && me.role !== 'admin') {
+    sendJson(res, 403, { error: '只有管理员能执行这个操作' });
+    return true;
+  }
+  if (needsLocal(pathname) && !isLocalRequest(req)) {
+    sendJson(res, 403, { error: '本地文件操作只能在运行服务的这台电脑上使用' });
+    return true;
   }
 
   /* ---- 企业微信智能表格 Webhook ----
@@ -533,6 +609,18 @@ async function handleApi(req, res, pathname, query) {
   if (pathname === '/api/wecom/project' && method === 'GET') {
     sendJson(res, 200, await projectSync.status()); return true;
   }
+  if (pathname === '/api/wecom/project/settings' && method === 'POST') {
+    const body = await readJson(req);
+    try { sendJson(res, 200, projectSync.setSettings(body)); }
+    catch (e) { sendJson(res, 400, { error: e.message }); }
+    return true;
+  }
+  /* 立即跑一次项目表自动同步：只写新建/内容有改动的项目 */
+  if (pathname === '/api/wecom/project/auto' && method === 'POST') {
+    try { sendJson(res, 200, await projectSync.runAuto()); }
+    catch (e) { sendJson(res, 400, { error: e.message }); }
+    return true;
+  }
   if (pathname === '/api/wecom/project/preview' && method === 'POST') {
     /* force=1 → 忽略内容指纹，全部按更新推送（企微表被手动改脏后强制覆盖用） */
     const force = query.get('force') === '1';
@@ -548,6 +636,48 @@ async function handleApi(req, res, pathname, query) {
   }
   if (pathname === '/api/wecom/project/clear' && method === 'POST') {
     sendJson(res, 200, await projectSync.clear()); return true;
+  }
+  /* ---- 到期主动提醒（企业微信群机器人）----
+   * bot 配置单独读写；提醒的开关/时间/阈值/范围/预览/推送/清指纹走 expiryRemind。 */
+  if (pathname === '/api/wecom/bot' && method === 'GET') {
+    sendJson(res, 200, wecom.getBot()); return true;
+  }
+  if (pathname === '/api/wecom/bot' && method === 'POST') {
+    const body = await readJson(req);
+    try { sendJson(res, 200, wecom.setBot(body)); }
+    catch (e) { sendJson(res, 400, { error: e.message }); }
+    return true;
+  }
+  if (pathname === '/api/wecom/bot/clear' && method === 'POST') {
+    sendJson(res, 200, wecom.clearBot()); return true;
+  }
+  if (pathname === '/api/expiry-remind' && method === 'GET') {
+    sendJson(res, 200, expiryRemind.status()); return true;
+  }
+  if (pathname === '/api/expiry-remind/settings' && method === 'POST') {
+    const body = await readJson(req);
+    try { sendJson(res, 200, expiryRemind.setSettings(body)); }
+    catch (e) { sendJson(res, 400, { error: e.message }); }
+    return true;
+  }
+  if (pathname === '/api/expiry-remind/preview' && method === 'POST') {
+    try { sendJson(res, 200, await expiryRemind.preview()); }
+    catch (e) { sendJson(res, 400, { error: e.message }); }
+    return true;
+  }
+  if (pathname === '/api/expiry-remind/send' && method === 'POST') {
+    const body = await readJson(req);
+    try { sendJson(res, 200, await expiryRemind.runAuto({ force: !!body.force })); }
+    catch (e) { sendJson(res, 400, { error: e.message }); }
+    return true;
+  }
+  if (pathname === '/api/expiry-remind/test' && method === 'POST') {
+    try { sendJson(res, 200, await expiryRemind.sendTest()); }
+    catch (e) { sendJson(res, 400, { error: e.message }); }
+    return true;
+  }
+  if (pathname === '/api/expiry-remind/clear' && method === 'POST') {
+    sendJson(res, 200, expiryRemind.clearSent()); return true;
   }
 
   if (pathname === '/api/password' && method === 'POST') {
@@ -607,6 +737,8 @@ async function handleApi(req, res, pathname, query) {
     sendJson(res, 200, { ok: true, version: r.version, size: r.size }, { 'X-DB-Version': String(r.version) });
     /* 开了「实时推送」就顺手排一次增量同步（节流、不阻塞保存、也不写库，不会引发版本冲突） */
     try { wecomSync.onDataSaved(); } catch (e) { log('实时推送调度失败：' + e.message); }
+    /* 项目信息表同样支持「保存后自动同步」（开关在前端控制，未开时这里直接返回） */
+    try { projectSync.onDataSaved(); } catch (e) { log('项目实时同步调度失败：' + e.message); }
     return true;
   }
 
@@ -735,8 +867,24 @@ async function handleApi(req, res, pathname, query) {
   if (pathname === '/api/mdimg/list') {
     const rel = path.relative(ROOT, mdimg.root);
     const shown = rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel.replace(/\\/g, '/') : mdimg.root;
-    sendJson(res, 200, { total: mdimg.list().length, bytes: mdimg.list().reduce((n, r) => n + (r.size || 0), 0),
-      groups: mdimg.groups(), root: shown || 'uploads' });
+    /* 两条链一起列：① Markdown 粘贴截图 data/uploads（按项目分目录）
+     *              ② 常用资源 / 图片资源上传的原件 data/files（按 fileId 反查） */
+    const uploadList = mdimg.list();
+    const uploadGroups = mdimg.groups().map(g => Object.assign({ source: 'upload' }, g));
+    const resourceImages = files.listImages();
+    const groups = uploadGroups.slice();
+    if (resourceImages.length) {
+      groups.push({ projectId: '__resource__', projectName: '图片资源 / 常用资源上传',
+        folder: path.relative(ROOT, files.root).replace(/\\/g, '/') || 'data/files',
+        source: 'resource', count: resourceImages.length,
+        bytes: resourceImages.reduce((n, r) => n + (r.size || 0), 0),
+        files: resourceImages.map(r => ({ id: r.fileId, fileId: r.fileId, file: r.name || r.fileId,
+          name: r.name, size: r.size, at: r.at })) });
+    }
+    const bytes = uploadList.reduce((n, r) => n + (r.size || 0), 0) +
+      resourceImages.reduce((n, r) => n + (r.size || 0), 0);
+    sendJson(res, 200, { total: uploadList.length + resourceImages.length, bytes, groups,
+      root: shown || 'uploads', uploadTotal: uploadList.length, resourceTotal: resourceImages.length });
     return true;
   }
 
@@ -746,6 +894,56 @@ async function handleApi(req, res, pathname, query) {
     sendJson(res, 200, { ok: true, retained: true, exists, message: '为避免破坏现有引用，原图片保留，不执行物理删除' });
     return true;
   }
+
+  /* ---- 受控清理：只删「当前业务数据确实没引用」的文件 ----
+   * 唯一用途是恢复完整备份失败后的回滚：那批文件是本次刚上传的暂存件，
+   * 不清理就会在 data/files 里越攒越多。这里不做「调用方说删就删」，
+   * 而是逐份查当前数据库：只要编号还出现在业务数据里，一律保留。 */
+  if (pathname === '/api/files/purge' && method === 'POST') {
+    let body = null;
+    try { body = await readJson(req); } catch (e) { sendJson(res, 400, { error: '请求体不合法' }); return true; }
+    const images = Array.isArray(body && body.images) ? body.images : [];
+    const plain = Array.isArray(body && body.files) ? body.files : [];
+    if (!images.length && !plain.length) { sendJson(res, 400, { error: '没有要清理的文件' }); return true; }
+    if (images.length + plain.length > 200) { sendJson(res, 413, { error: '一次最多清理 200 份文件' }); return true; }
+    if (images.some(id => typeof id !== 'string' || !/^[a-f0-9]{16}$/.test(id))) {
+      sendJson(res, 400, { error: '图片编号不合法' }); return true;
+    }
+    if (plain.some(ref => !ref || !Object.hasOwn({ license: 1, attachment: 1 }, ref.kind) ||
+        typeof ref.id !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(ref.id))) {
+      sendJson(res, 400, { error: '文件种类或编号不合法' }); return true;
+    }
+    let raw;
+    try {
+      const cur = store.read();
+      /* 还没有数据库（全新安装）时按“没有引用”处理；读失败才算异常，一律不删 */
+      raw = cur && cur.bytes ? cur.bytes.toString('utf8') : '';
+    } catch (e) { sendJson(res, 409, { error: '读取当前业务数据失败，未删除任何文件' }); return true; }
+    const removed = [], retained = [], missing = [];
+    const keep = label => retained.push(label);
+    const gone = label => removed.push(label);
+    for (const id of images) {
+      const got = files.getByFileId(id);
+      if (!got) { missing.push(id); continue; }
+      if (raw.includes(id) || raw.includes(got.rec.id)) { keep(id); continue; }
+      files.remove('img', got.rec.id) ? gone(id) : keep(id);
+    }
+    for (const ref of plain) {
+      const label = ref.kind + ':' + ref.id;
+      if (raw.includes(ref.id)) { keep(label); continue; }
+      const legacy = mdimg.get(ref.id);           // 图片资源链里同编号的截图
+      if (legacy) { mdimg.remove(ref.id) ? gone(label) : keep(label); continue; }
+      if (!files.get(ref.kind, ref.id)) { missing.push(label); continue; }
+      files.remove(ref.kind, ref.id) ? gone(label) : keep(label);
+    }
+    if (removed.length || retained.length) {
+      log('受控清理暂存文件：删除 ' + removed.length + ' 份，保留 ' + retained.length + ' 份 by ' + me.u);
+    }
+    sendJson(res, 200, { ok: true, removed, retained, missing,
+      message: '已删除 ' + removed.length + ' 份未被引用的暂存文件' + (retained.length ? '，保留 ' + retained.length + ' 份仍被引用的' : '') });
+    return true;
+  }
+
 
   /* ---- 浏览本机目录（只列子目录，不读文件内容） ----
    * 网页拿不到本地绝对路径，所以由本机服务端列目录给前端选择；选中后前端自动回填路径。 */
@@ -798,15 +996,17 @@ async function handleApi(req, res, pathname, query) {
    * 浏览器不允许网页直跳 file://（Chrome 会报 Not allowed to load local resource），
    * 所以由本机服务端替用户唤起资源管理器。
    *
-   * 路径来自项目档案里人工填的那一栏，但接口能被任意请求打到，所以只做最低限度的收口：
-   *   · 必须是绝对路径（盘符或 UNC），且真实存在、确实是目录；
-   *   · 不能是盘符根（避免一下掀开 C:\）；
-   *   · 用 spawn 传参数数组，不经 shell，路径里的 & | ^ 不会被当成命令。
-   * 它只弹一个资源管理器窗口，不读不写文件，风险面就到这里。 */
+   * 以前只校验「绝对路径存在」，等于给本机上任意目录开了一个按钮；现在和
+   * /api/files/open 同一套收口：必须带项目 id，目标必须落在该项目登记的
+   * docPath 内（realpath 后比，符号链接也绕不过去），盘符根和文件一律拒绝。
+   * 用 spawn 传参数数组，不经 shell，路径里的 & | ^ 不会被当成命令。 */
   if (pathname === '/api/docpath/open' && method === 'POST') {
-    const body = await readJson(req);
+    let body = null;
+    try { body = await readJson(req); } catch (e) { sendJson(res, 400, { error: '请求体不合法' }); return true; }
+    const pid = String((body && body.projectId) || '').trim();
     const raw = String((body && body.path) || '').trim();
-    if (!raw || raw.length > 300) { sendJson(res, 400, { error: '路径为空或过长' }); return true; }
+    if (!pid || pid.length > 200) { sendJson(res, 400, { error: '缺少项目 id' }); return true; }
+    if (!raw || raw.length > 500) { sendJson(res, 400, { error: '路径为空或过长' }); return true; }
     if (!/^[a-zA-Z]:[\\/]/.test(raw) && !/^\\\\/.test(raw) && !raw.startsWith('/')) {
       sendJson(res, 400, { error: '不是绝对路径' }); return true;
     }
@@ -816,22 +1016,150 @@ async function handleApi(req, res, pathname, query) {
     let st;
     try { st = fs.statSync(target); } catch (e) { sendJson(res, 404, { error: '这个文件夹不存在，可能被移动或改名了' }); return true; }
     if (!st.isDirectory()) { sendJson(res, 400, { error: '这个路径是文件，不是文件夹' }); return true; }
+    /* 从库里现读项目登记的目录，不信前端传来的任何「根目录」 */
+    let root = '';
+    try { root = await projectDocPath(pid); }
+    catch (e) { sendJson(res, 500, { error: '读取项目档案失败：' + e.message }); return true; }
+    if (!root) { sendJson(res, 404, { error: '这个项目还没登记资料文件夹' }); return true; }
+    let rootReal, targetReal;
+    try { rootReal = fs.realpathSync(path.resolve(root)); }
+    catch (e) { sendJson(res, 404, { error: '项目登记的资料文件夹已不存在' }); return true; }
+    try { targetReal = fs.realpathSync(target); }
+    catch (e) { sendJson(res, 404, { error: '这个文件夹读不到，可能被移动或改名了' }); return true; }
+    const rel = path.relative(rootReal, targetReal);
+    if (rel.startsWith('..') || path.isAbsolute(rel)) {
+      sendJson(res, 403, { error: '这个文件夹不在项目登记的资料文件夹里' }); return true;
+    }
     /* 自动化测试里不让它真的弹窗：WB_DOCPATH_DRYRUN=1 时只校验不唤起 */
     if (process.env.WB_DOCPATH_DRYRUN === '1') {
-      sendJson(res, 200, { ok: true, path: target, dryRun: true }); return true;
+      sendJson(res, 200, { ok: true, path: targetReal, dryRun: true }); return true;
     }
     try {
       const cmd = process.platform === 'win32' ? 'explorer.exe'
         : process.platform === 'darwin' ? 'open' : 'xdg-open';
-      const child = require('child_process').spawn(cmd, [target], { stdio: 'ignore' });
+      const child = require('child_process').spawn(cmd, [targetReal], { stdio: 'ignore' });
       /* explorer.exe 打开成功也常返回 1，不能拿退出码判断成败；不监听 exit，也不让子进程拖住服务 */
       child.on('error', () => {});
       child.unref();
-      log('打开资料文件夹：' + target + ' by ' + me.u);
-      sendJson(res, 200, { ok: true, path: target });
+      log('打开资料文件夹：' + targetReal + '（项目 ' + pid + '）by ' + me.u);
+      sendJson(res, 200, { ok: true, path: targetReal });
     } catch (e) {
       sendJson(res, 500, { error: '唤起资源管理器失败：' + e.message });
     }
+    return true;
+  }
+
+  /* ---- 打开项目资料目录里的某个文件（用系统默认程序） ----
+   * 文件中心的本地文件行从「纯文字」变成「点一下就打开原件」。
+   * 浏览器不能自己起本地程序，只能由服务端代劳；也正因为能起程序，
+   * 限制比扫描更死：必须登录、必须带项目 id、路径必须落在该项目登记的
+   * docPath 内、必须是真实文件。目录会被移走，所以属主目录也要现读现校验。 */
+  if (pathname === '/api/files/open' && method === 'POST') {
+    let body = null;
+    try { body = await readJson(req); } catch (e) { sendJson(res, 400, { error: '请求体不合法' }); return true; }
+    const pid = String((body && body.projectId) || '').trim();
+    const raw = String((body && body.path) || '').trim();
+    if (!pid || !raw || pid.length > 200 || raw.length > 500) {
+      sendJson(res, 400, { error: '缺少项目或文件路径' }); return true;
+    }
+    if (!/^[a-zA-Z]:[\\/]/.test(raw) && !/^\\\\/.test(raw) && !raw.startsWith('/')) {
+      sendJson(res, 400, { error: '不是绝对路径' }); return true;
+    }
+    /* 从库里读该项目的登记目录，绝不相信前端传来的「根目录」 */
+    let root = '';
+    try { root = await projectDocPath(pid); }
+    catch (e) { sendJson(res, 500, { error: '读取项目档案失败：' + e.message }); return true; }
+    if (!root) { sendJson(res, 404, { error: '这个项目还没登记资料文件夹' }); return true; }
+
+    let target, rootReal, targetReal;
+    try { target = path.resolve(raw); } catch (e) { sendJson(res, 400, { error: '路径不合法' }); return true; }
+    try { rootReal = fs.realpathSync(path.resolve(root)); }
+    catch (e) { sendJson(res, 404, { error: '项目登记的资料文件夹已不存在' }); return true; }
+    try { targetReal = fs.realpathSync(target); }
+    catch (e) { sendJson(res, 404, { error: '这个文件不存在，可能被移动或改名了' }); return true; }
+    const within = base => {
+      const rel = path.relative(base, targetReal);
+      return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+    };
+    if (!within(rootReal)) {
+      sendJson(res, 403, { error: '这个文件不在项目登记的资料文件夹里' }); return true;
+    }
+    let st;
+    try { st = fs.statSync(targetReal); } catch (e) { sendJson(res, 404, { error: '文件读不到' }); return true; }
+    if (!st.isFile()) { sendJson(res, 400, { error: '这是一个文件夹，不是文件' }); return true; }
+
+    if (process.env.WB_DOCPATH_DRYRUN === '1') {
+      sendJson(res, 200, { ok: true, path: targetReal, dryRun: true }); return true;
+    }
+    try {
+      const cmd = process.platform === 'win32' ? 'explorer.exe'
+        : process.platform === 'darwin' ? 'open' : 'xdg-open';
+      const child = require('child_process').spawn(cmd, [targetReal], { stdio: 'ignore' });
+      child.on('error', () => {});
+      child.unref();
+      log('打开项目文件：' + targetReal + ' by ' + me.u);
+      sendJson(res, 200, { ok: true, path: targetReal });
+    } catch (e) {
+      sendJson(res, 500, { error: '唤起默认程序失败：' + e.message });
+    }
+    return true;
+  }
+
+  /* ---- 扫描本地资料目录（只读一层清单，不读文件内容） ----
+   * 文件中心要把「本地文件夹」从一串路径变成看得见的东西：里面有几个文件、多大、
+   * 最近什么时候动过。不递归、不读内容 —— 这一层就是「够用」和「越界」的分界。
+   * 目录来自项目档案里人工填的 docPath，也来自文件中心里现场指定的文件夹，
+   * 所以这里不收白名单；靠的是：必须登录、批量上限、单目录上限、全量记日志。 */
+  if (pathname === '/api/files/scan' && method === 'POST') {
+    let body = null;
+    try { body = await readJson(req); } catch (e) { sendJson(res, 400, { error: '请求体不合法' }); return true; }
+    const paths = Array.isArray(body && body.paths) ? body.paths : [];
+    if (!paths.length) { sendJson(res, 400, { error: '没有要检查的目录' }); return true; }
+    if (paths.length > 50) { sendJson(res, 413, { error: '一次最多检查 50 个目录' }); return true; }
+    const DETAIL_MAX = 200;      // 明细（前端能看到的行）
+    const SCAN_MAX = 2000;       // 计数上限：再大就不数了，避免把服务拖住
+    const dirs = paths.map(raw => {
+      const one = { path: '', exists: false, error: '', count: 0, fileCount: 0, dirCount: 0,
+        bytes: 0, newest: 0, files: [], truncated: false, more: false };
+      if (typeof raw !== 'string') { one.error = '路径不合法'; return one; }
+      const p = raw.trim();
+      if (!p) { one.error = '路径为空'; return one; }
+      if (p.length > 300) { one.error = '路径过长'; return one; }
+      one.path = p;
+      if (!/^[a-zA-Z]:[\\/]/.test(p) && !/^\\\\/.test(p) && !p.startsWith('/')) { one.error = '不是绝对路径'; return one; }
+      let target;
+      try { target = path.resolve(p); } catch (e) { one.error = '路径不合法'; return one; }
+      one.path = target;
+      if (path.parse(target).root === target) { one.error = '这是盘符根目录，不扫描'; return one; }
+      let st;
+      try { st = fs.statSync(target); } catch (e) { one.error = '文件夹不存在，可能被移动或改名了'; return one; }
+      if (!st.isDirectory()) { one.error = '这个路径是文件，不是文件夹'; return one; }
+      let entries = [];
+      try { entries = fs.readdirSync(target, { withFileTypes: true }); }
+      catch (e) { one.error = '没有权限读取这个文件夹'; return one; }
+      one.exists = true;
+      const detail = [];
+      for (const ent of entries) {
+        if (one.count >= SCAN_MAX) { one.more = true; break; }
+        const full = path.join(target, ent.name);
+        let s = null;
+        try { s = fs.statSync(full); } catch (e) { continue; }
+        const isDir = s.isDirectory();
+        one.count++;
+        if (isDir) one.dirCount++; else { one.fileCount++; one.bytes += s.size; }
+        if (s.mtimeMs > one.newest) one.newest = Math.round(s.mtimeMs);
+        if (detail.length < DETAIL_MAX) {
+          detail.push({ name: ent.name.slice(0, 200), size: isDir ? 0 : s.size,
+            dir: isDir, at: Math.round(s.mtimeMs) });
+        } else one.truncated = true;
+      }
+      /* 最近动过的排前面：文件中心默认就想知道「这份资料最后更新到哪一步」 */
+      detail.sort((a, b) => (b.dir - a.dir) || (b.at - a.at));
+      one.files = detail;
+      return one;
+    });
+    log('扫描资料目录 ' + dirs.length + ' 个 by ' + me.u);
+    sendJson(res, 200, { ok: true, dirs });
     return true;
   }
 
@@ -946,6 +1274,32 @@ function probeSelf(ip, port) {
   });
 }
 
+/* 主用出口地址：UDP connect 不会真的发包，只是让系统按默认路由选出主网卡。
+   这台机器常挂着虚拟机 / VPN 网卡，按名字筛完还是有好几个 192.168.x，
+   拿不到就返回空串，上层退回按网段排序。 */
+function primaryLocalIp() {
+  return new Promise(resolve => {
+    let done = false;
+    let sock = null;
+    const finish = ip => {
+      if (done) return;
+      done = true;
+      try { if (sock) sock.close(); } catch (e) { /* 已关闭 */ }
+      resolve(ip || '');
+    };
+    try {
+      sock = require('dgram').createSocket('udp4');
+      sock.on('error', () => finish(''));
+      const timer = setTimeout(() => finish(''), 600);
+      if (timer.unref) timer.unref();
+      sock.connect(53, '223.5.5.5', () => {
+        clearTimeout(timer);
+        try { finish(sock.address().address); } catch (e) { finish(''); }
+      });
+    } catch (e) { finish(''); }
+  });
+}
+
 /* 返回真正可达的局域网地址，家庭 / 办公网段排前面，虚拟网卡排后面 */
 const VIRTUAL_IF = /vmware|virtualbox|hyper-?v|vethernet|loopback|tap|nstun|tailscale|^wt0$|^tun\d|^utun/i;
 async function lanAddresses(port) {
@@ -958,6 +1312,7 @@ async function lanAddresses(port) {
       cand.push({ name: name, ip: n.address });
     });
   });
+  const primary = await primaryLocalIp();
   const hits = await Promise.all(cand.map(c => probeSelf(c.ip, port).then(ok => ({ c: c, ok: ok }))));
   const live = hits.filter(h => h.ok).map(h => h.c);
   /* Windows 上「连自己」的包根本不出网卡，VMware 那种断开的虚拟网卡也测得出 200，
@@ -965,8 +1320,9 @@ async function lanAddresses(port) {
      宁可把探测结果全给出来，也不要一个都不显示。 */
   const real = live.filter(c => !VIRTUAL_IF.test(c.name));
   const out = real.length ? real : live;
+  out.forEach(c => { c.primary = !!primary && c.ip === primary; });
   const rank = ip => (/^192\.168\./.test(ip) ? 0 : /^10\./.test(ip) ? 1 : 2);
-  out.sort((a, b) => (rank(a.ip) - rank(b.ip)) || a.ip.localeCompare(b.ip));
+  out.sort((a, b) => (b.primary - a.primary) || (rank(a.ip) - rank(b.ip)) || a.ip.localeCompare(b.ip));
   return out;
 }
 
@@ -988,8 +1344,9 @@ function listen() {
     lines.push('    本机    http://localhost:' + tryPort + '/');
     const lans = await lanAddresses(tryPort);
     if (lans.length) {
-      lans.forEach(a => lines.push('    局域网  http://' + a.ip + ':' + tryPort + '/'));
-      if (lans.length > 1) lines.push('            （同一网络下的手机 / 其它电脑用上面任意一个）');
+      lans.forEach(a => lines.push('    局域网  http://' + a.ip + ':' + tryPort + '/' +
+        (a.primary ? '   ← 同一网络下的同事用这个' : '')));
+      if (lans.length > 1) lines.push('            （列了多块网卡；给同事发地址时用标了箭头的那条，连不通再换一条）');
     } else {
       lines.push('    局域网  —— 没探测到可用的局域网地址，只能本机访问');
     }
@@ -1001,13 +1358,19 @@ function listen() {
     }
     if (!settings.get().requireLogin) {
       lines.push('', '  注意：登录保护是关着的 —— 同一个网络下谁打开上面的地址都能直接用。');
-      lines.push('  想重新锁上：右上角点「免登录」→ 打开登录保护，或双击 登录保护.bat');
+      lines.push('  想要别人先登录：右上角点「免登录」→ 打开登录保护，或双击 登录保护.bat');
+    } else {
+      lines.push('', '  局域网已开放：同事打开上面的地址会先要求登录（用工作台的账号密码）。');
+      lines.push('  别人打不开时，多半是这台电脑的防火墙拦了 ' + tryPort + ' 端口 ——');
+      lines.push('  双击 允许局域网访问.bat（需要管理员权限）放行一次即可。');
     }
     lines.push('', '  按 Ctrl+C 停止服务', '');
     lines.forEach(log);
     holidayJob.start();
     backupJob.start();
     wecomSync.start();
+    projectSync.start();
+    expiryRemind.start();
     /* 双击启动时自动开浏览器；用 --open 才会触发，服务被别处拉起时不打扰 */
     if (process.argv.indexOf('--open') >= 0) {
       try {
@@ -1025,6 +1388,8 @@ function shutdown(sig) {
   try { holidayJob.stop(); } catch (e) { /* 忽略 */ }
   try { backupJob.stop(); } catch (e) { /* 忽略 */ }
   try { wecomSync.stop(); } catch (e) { /* 忽略 */ }
+  try { projectSync.stop(); } catch (e) { /* 忽略 */ }
+  try { expiryRemind.stop(); } catch (e) { /* 忽略 */ }
   server.close(() => { log('已停止'); process.exit(0); });
   setTimeout(() => process.exit(0), 3000).unref();
 }

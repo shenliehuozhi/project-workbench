@@ -7,9 +7,14 @@ const FileTransfer = (function () {
     return '/api/files/' + kind + '/' + id;
   }
   async function digest(bytes) {
-    if (!globalThis.crypto || !crypto.subtle) throw new Error('校验文件需要安全页面，请通过 localhost 或 HTTPS 打开');
-    const hash = await crypto.subtle.digest('SHA-256', bytes);
-    return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
+    /* 优先 WebCrypto（快）；局域网 http://内网IP 不算安全上下文，crypto.subtle 不存在，
+       退到纯 JS 实现。两条路径算出的十六进制完全一致，服务端不区分来源。 */
+    if (globalThis.crypto && crypto.subtle) {
+      const hash = await crypto.subtle.digest('SHA-256', bytes);
+      return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
+    }
+    if (typeof Sha256 !== 'undefined') return Sha256.hex(bytes);
+    throw new Error('这个浏览器算不了文件校验，请换 Chrome / Edge 打开');
   }
   async function json(url, options) {
     const response = await fetch(url, Object.assign({ credentials: 'same-origin', cache: 'no-store' }, options));

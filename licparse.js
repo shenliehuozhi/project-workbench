@@ -532,7 +532,7 @@ const LicParse = (function () {
     step(true, 'SHA-256 折叠校验通过（' + hexOf(calc) + '）');
 
     if (!SUBTLE) {
-      res.error = '当前浏览器不支持 WebCrypto，无法解密这个容器';
+      res.error = '这个地址下浏览器关闭了加密能力（局域网 http 访问时会这样）：请在这台服务器本机打开工作台再解析';
       return false;
     }
     const r = bytes.subarray(0x10, 0x30);
@@ -580,7 +580,7 @@ const LicParse = (function () {
       return false;
     }
     if (!SUBTLE) {
-      res.error = '当前浏览器不支持 WebCrypto，无法解密 v2 容器';
+      res.error = '这个地址下浏览器关闭了加密能力（局域网 http 访问时会这样）：请在这台服务器本机打开工作台再解析 v2 容器';
       return false;
     }
     for (const k of rsaPubs) {
