@@ -9,7 +9,7 @@
 
   function hits(data, kw, env) {
     const q = String(kw || '').trim().toLowerCase();
-    const out = { project: [], plan: [], issue: [], todo: [], memo: [], person: [], asset: [], account: [], batch: [], knowledge: [], attach: [], ticket: [] };
+    const out = { project: [], plan: [], issue: [], todo: [], memo: [], work: [], person: [], asset: [], account: [], batch: [], knowledge: [], attach: [], ticket: [], resource: [] };
     if (!q) return out;
     const has = t => String(t == null ? '' : t).toLowerCase().indexOf(q) >= 0;
     const L = env.labels, F = env.fmt;
@@ -26,7 +26,9 @@
     });
     data.logs.forEach(l => {
       if (!(has(l.title) || has(l.detail) || has(l.nextAction) || has(l.solution) || has(l.owner))) return;
-      const key = l.kind === 'todo' ? 'todo' : l.kind === 'note' ? 'memo' : 'issue';
+      /* 小事是做完即记的流水，不是「问题」：单独成桶，否则搜出来挂在问题里，
+         点开还带着「重新打开 / 追加跟进」这一套，语义就错了。 */
+      const key = l.kind === 'todo' ? 'todo' : l.kind === 'note' ? 'memo' : l.kind === 'work' ? 'work' : 'issue';
       out[key].push({ id: l.id, sub: (L.logKind[l.kind] || {}).label + ' · ' + (L.logStatus[l.status] || {}).label + ' · ' + F.cn(l.date) });
     });
     data.people.forEach(x => {
@@ -61,6 +63,12 @@
           has(p && p.name) || has(p && p.code) || has(a && a.sn) || has(a && a.model))
         out.ticket.push({ id: t.id, sub: (L.ticketStatus[t.status] || {}).label + ' · ' +
           (t.vendor ? t.vendor + ' · ' : '') + (p ? p.name : '未关联项目') });
+    });
+    /* 常用资源：地址、命令、账号说明都收在这里，找「那个系统地址」时应该搜得到 */
+    (data.resources || []).forEach(r => {
+      if (!r) return;
+      if (has(r.title) || has(r.url) || has(r.body) || has(r.note) || has(r.group))
+        out.resource.push({ id: r.id, sub: [r.group, ((L.resKind || {})[r.kind] || {}).label].filter(Boolean).join(' · ') });
     });
     return out;
   }

@@ -24,6 +24,15 @@
     settleConfirm(confirmThirdValue == null ? 'third' : confirmThirdValue); return;
   });
 
+  /* 属性行 / 表格格悬停露出的复制按钮：复制这一项的纯文本，不改任何业务数据 */
+  def(['field-copy'], async (__ctx) => {
+    const { el } = __ctx;
+    const text = el && el.dataset ? String(el.dataset.copy || '') : '';
+    if (!text.trim()) { toast('这一项没有可复制的内容', 'warn'); return; }
+    copyText(text, '已复制：' + (text.length > 24 ? text.slice(0, 24) + '…' : text));
+    return;
+  });
+
   def(['list-pick'], async (__ctx) => {
     const { el, e } = __ctx;
 
@@ -73,6 +82,35 @@
     openSearchModal(); return;
   });
 
+  /* 最近搜索 chip：点一下填回输入框并立即搜 */
+  def(['search-recent'], async (__ctx) => {
+    const { el } = __ctx;
+    const input = document.getElementById('globalSearchInput');
+    const box = document.getElementById('searchResults');
+    if (!input || !box) return;
+    input.value = el.dataset.value || '';
+    box.innerHTML = searchResultsHtml(input.value);
+    input.focus();
+    return;
+  });
+
+  def(['search-recent-clear'], async (__ctx) => {
+    try { localStorage.removeItem(SEARCH_RECENT_KEY); } catch (e) { /* ignore */ }
+    const box = document.getElementById('searchResults');
+    if (box) box.innerHTML = searchResultsHtml('');
+    return;
+  });
+
+  /* 底部「记住这个词」：把当前输入词存进最近搜索，下次空输入就能一键回填 */
+  def(['search-remember'], async (__ctx) => {
+    const input = document.getElementById('globalSearchInput');
+    const q = input ? String(input.value || '').trim() : '';
+    if (q.length < 2) { toast('先输入至少两个字再记住', 'warn'); return; }
+    searchRecentPush(q);
+    toast('已记住「' + q + '」，下次打开搜索可一键回填');
+    return;
+  });
+
   def(['goto'], async (__ctx) => {
     const { el } = __ctx;
     state.view = el.dataset.view;
@@ -82,7 +120,7 @@
       state.issueFilter = el.dataset.filter;
       if (state.view === 'ops') state.opsTab = 'list';
     }
-    if (el.dataset.tab) state.issueTab = el.dataset.tab === 'memo' ? 'memo' : 'todo';
+    if (el.dataset.tab) state.issueTab = ['memo', 'work', 'archive'].indexOf(el.dataset.tab) >= 0 ? el.dataset.tab : 'todo';
     if (el.dataset.opsTab) {
       state.opsTab = ['list', 'tickets', 'archive'].indexOf(el.dataset.opsTab) >= 0 ? el.dataset.opsTab : 'board';
     }
@@ -218,6 +256,139 @@
       state.personType = 'all'; state.personStatus = 'all'; state.personKeyword = '';
       commit('数据已清空');
     }
+    return;
+  });
+
+  /* ---- 文件中心：本地文件夹与已归档附件合到一处 ---- */
+  def(['files-filter'], async (__ctx) => {
+    const v = __ctx.el.dataset.value || 'all';
+    state.filesFilter = ['all', 'local', 'att', 'empty'].indexOf(v) >= 0 ? v : 'all';
+    render();
+    return;
+  });
+
+  def(['files-toggle'], async (__ctx) => {
+    const el = __ctx.el;
+    const id = el.dataset.id;
+    if (!id) return;
+    const part = ['att', 'lic'].indexOf(el.dataset.part) >= 0 ? el.dataset.part : 'local';
+    /* 按钮上带着当前实际状态：默认展开是按数量推出来的，不能直接取反一个没存过的值 */
+    state.filesOpen[id + ':' + part] = el.dataset.open !== '1';
+    fcRefreshList();
+    return;
+  });
+
+  def(['files-rescan'], async (__ctx) => {
+    fcEnsureScan(true);
+    toast('正在重新读本地文件夹…');
+    return;
+  });
+
+  /* 文件中心里点子文件夹：就地深入，不打开新的资源管理器窗口 */
+  def(['files-browse'], async (__ctx) => {
+    const d = __ctx.el.dataset;
+    fcBrowseInto(d.id, d.path);
+    return;
+  });
+
+  def(['files-browse-root'], async (__ctx) => {
+    fcBrowseRoot(__ctx.el.dataset.id);
+    return;
+  });
+
+  def(['files-open-here'], async (__ctx) => {
+    const d = __ctx.el.dataset;
+    openLocalFolder(d.path, '没有可打开的文件夹', d.id);
+    return;
+  });
+
+  /* 文件中心里点某个文件：用系统默认程序打开原件（失败退成复制路径） */
+  def(['files-open-file'], async (__ctx) => {
+    const d = __ctx.el.dataset;
+    openLocalFile(d.id, d.path, d.name);
+    return;
+  });
+
+  def(['files-copy-here'], async (__ctx) => {
+    const p = __ctx.el.dataset.path || '';
+    if (p) copyText(p, '已复制当前文件夹路径', null, '复制失败，可手动选中路径复制');
+    return;
+  });
+
+  def(['files-copy-file'], async (__ctx) => {
+    const p = __ctx.el.dataset.path || '';
+    if (p) copyText(p, '文件在服务那台电脑上，路径已复制', null, '复制失败，可手动选中路径复制');
+    return;
+  });
+
+  def(['files-set-path'], async (__ctx) => {
+    fcSetProjectPath(__ctx.el.dataset.id);
+    return;
+  });
+
+  def(['files-lic-upload'], async (__ctx) => {
+    fcOpenLicUpload(__ctx.el.dataset.id);
+    return;
+  });
+
+  def(['files-lic-pick'], async (__ctx) => {
+    const id = __ctx.el.dataset.id || '';
+    if (!assetById(id)) { toast('设备不存在'); return; }
+    openAssetDetail(id);
+    return;
+  });
+
+  /* 当日小结：从任何页面一键看「这一天做了什么」，并逐日翻 */
+  def(['daily-today'], async (__ctx) => {
+    openDailyModal(todayKey());
+    return;
+  });
+
+  def(['daily-shift'], async (__ctx) => {
+    const base = currentDailyDate() || todayKey();
+    openDailyModal(toKey(addDays(fromKey(base), Number(__ctx.el.dataset.delta) || 0)));
+    return;
+  });
+
+  def(['daily-worklog'], async (__ctx) => {
+    openWorkLogModal('', __ctx.el.dataset.date || todayKey());
+    return;
+  });
+
+  /* 时间线超过 60 条时给展开 / 收起入口，按日期记住展开状态 */
+  def(['daily-activity-toggle'], async (__ctx) => {
+    const date = __ctx.el.dataset.date || currentDailyDate() || todayKey();
+    state.dayActivityFull = state.dayActivityFull || {};
+    state.dayActivityFull[date] = !state.dayActivityFull[date];
+    openDailyModal(date);
+    return;
+  });
+
+  def(['worklog-new'], async (__ctx) => {
+    openWorkLogModal(__ctx.el.dataset.project || '');
+    return;
+  });
+
+  /* 编辑小事：走专用轻表单，不进问题的状态 / 排期 / 跟进那一套 */
+  def(['worklog-edit'], async (__ctx) => {
+    openWorkLogModal('', '', __ctx.el.dataset.id || '');
+    return;
+  });
+
+  /* 从「看今天」进全部小事：定位到这一天所在的月份，省得再翻一次 */
+  def(['work-list-all'], async (__ctx) => {
+    const date = __ctx.el.dataset.date || todayKey();
+    state.issueTab = 'work';
+    state.workMonth = String(date).slice(0, 7) || 'all';
+    state.workProject = 'all';
+    state.workKeyword = '';
+    state.view = 'issues';
+    render();
+    return;
+  });
+
+  def(['export-work-csv'], async (__ctx) => {
+    exportWorkCsv();
     return;
   });
 })();

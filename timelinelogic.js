@@ -46,12 +46,19 @@
       });
     });
     logsOf(pid).forEach(l => {
+      /* 小事是做完即记的流水，不是待处理的问题：单独占一个时间线类型，
+         既跟着项目走，又不会混进「问题 / 待办」里被当成还要推进的事。 */
+      const isWork = l.kind === 'work';
       items.push({
-        at: dayStamp(l.date, 10) || Number(l.createdAt) || 0, kind: 'log',
-        title: '登记' + (L.logKind[l.kind] || L.logKind.issue).label + '：' + l.title,
-        sub: (L.logStatus[l.status] || {}).label || '',
+        at: dayStamp(l.date, isWork ? 11 : 10) || Number(l.createdAt) || 0,
+        kind: isWork ? 'work' : 'log',
+        title: isWork ? '小事：' + l.title
+          : '登记' + (L.logKind[l.kind] || L.logKind.issue).label + '：' + l.title,
+        sub: isWork ? (tlClip(l.detail, 42) || (L.logStatus[l.status] || {}).label || '')
+          : (L.logStatus[l.status] || {}).label || '',
         refType: 'log', refId: l.id
       });
+      if (isWork) return;
       updatesOf(l).forEach(u => {
         items.push({
           at: Number(u.at) || dayStamp(u.date, 10), kind: 'log',

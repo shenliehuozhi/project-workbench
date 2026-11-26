@@ -231,6 +231,92 @@ t('leaveStats：一条请假挂两个人，两个人各算一次（按人汇总�
   assert.strictEqual(per('pe2').byType.personal, 1);
 });
 
+group('SettleCore · 加班');
+t('isOt / otKindOf / otLabel / OT_APPLY：没标的算普通安排，档位非法回退工作日', () => {
+  assert.strictEqual(SettleCore.isOt({}), false);
+  assert.strictEqual(SettleCore.isOt(null), false);
+  assert.strictEqual(SettleCore.isOt({ ot: true }), true);
+  assert.strictEqual(SettleCore.otKindOf({ ot: true, otKind: 'holiday' }), 'holiday');
+  assert.strictEqual(SettleCore.otKindOf({ ot: true, otKind: '不存在的档位' }), 'workday');
+  assert.strictEqual(SettleCore.otKindOf({ ot: true }), 'workday');
+  assert.strictEqual(SettleCore.otLabel({ ot: true, otKind: 'restday' }), '休息日加班');
+  assert.strictEqual(SettleCore.OT_APPLY.none, '无需申请');
+});
+
+t('otApplyStateOf：默认「待确认」，读 otRv 的 yes / no / none', () => {
+  assert.strictEqual(SettleCore.otApplyStateOf({ ot: true }), 'pending', '不预设已申请，也不预设未申请');
+  assert.strictEqual(SettleCore.otApplyStateOf({ ot: true, otRv: 'yes' }), 'yes');
+  assert.strictEqual(SettleCore.otApplyStateOf({ ot: true, otRv: 'no' }), 'no');
+  assert.strictEqual(SettleCore.otApplyStateOf({ ot: true, otRv: 'none' }), 'none');
+  assert.strictEqual(SettleCore.otApplyStateOf({ ot: true, otRv: '乱填' }), 'pending');
+});
+
+t('reviewKeysOf：普通三项、加班四项；rvOk 认「无需申请」但双参调用不串项', () => {
+  assert.deepStrictEqual(SettleCore.reviewKeysOf({}), ['dispatch', 'checkin', 'hours']);
+  assert.deepStrictEqual(SettleCore.reviewKeysOf({ ot: true }), ['dispatch', 'checkin', 'hours', 'ot']);
+  assert.strictEqual(SettleCore.rvOk('ot', 'yes'), true);
+  assert.strictEqual(SettleCore.rvOk('ot', 'none'), true, '「无需申请」也算过了这一项');
+  assert.strictEqual(SettleCore.rvOk('ot', 'pending'), false);
+  assert.strictEqual(SettleCore.rvOk('ot', 'no'), false);
+  assert.strictEqual(SettleCore.rvOk('checkin', 'none'), false, '别的项不吃「无需申请」');
+  assert.strictEqual(SettleCore.rvOk('yes'), true, '老的单参调用照样能用');
+  assert.strictEqual(SettleCore.rvOk('no'), false);
+});
+
+t('reviewStateOf / confirmMissing：加班项只是提醒，不参与签字判定', () => {
+  const d = fixture();
+  const ot = { id: 'ot1', date: '2026-11-28', period: 'evening', projectId: 'p1', title: '夜间割接',
+    checkin: 'yes', dispatch: 'yes', ot: true, otKind: 'restday' };
+  d.plans.push(ot);
+  SettleCore.setSlotHours(d, ot, 4);
+  assert.strictEqual(SettleCore.reviewStateOf(d, ot, 'ot'), 'pending', '不替人填「已申请」，留着提醒');
+  assert.deepStrictEqual(SettleCore.confirmMissing(d, ot), [], '待确认不算缺口');
+  assert.strictEqual(SettleCore.reviewComplete(d, ot), true, '三项齐就能签');
+  ot.otRv = 'no';
+  assert.deepStrictEqual(SettleCore.confirmMissing(d, ot), [], '选「未申请」也只是提醒，照样能签');
+  assert.strictEqual(SettleCore.otApplyStateOf(ot), 'no', '但结论要记下来进台账');
+  assert.strictEqual(SettleCore.reviewInitial(d, ot), false, '三项已填过，不算全初始');
+});
+
+t('otStats：工时按「日期 + 时段」去重，人数按人，没指派单记一笔', () => {
+  const d = fixture();
+  d.people.push({ id: 'pe2', name: '张伟' });
+  d.plans.push(
+    { id: 'ot1', date: '2026-11-28', period: 'evening', projectId: 'p1', title: '夜间割接', staffIds: ['pe1'], ot: true, otKind: 'restday', otRv: 'yes' },
+    { id: 'ot2', date: '2026-11-28', period: 'evening', projectId: 'p1', title: '夜间割接（同段第二人）', staffIds: ['pe2'], ot: true, otKind: 'restday', otRv: 'no' },
+    { id: 'ot3', date: '2026-11-24', period: 'evening', projectId: 'p1', title: '核心库升级', staffIds: [], ot: true }
+  );
+  const s = SettleCore.otStats(d, d.plans);
+  assert.strictEqual(s.total, 3);
+  assert.strictEqual(s.slots, 2, '同一天同一时段两条只算一个时段');
+  assert.strictEqual(s.hours, 8, '晚上 4h + 晚上 4h，同段不重复计');
+  assert.strictEqual(s.byKind.restday, 2);
+  assert.strictEqual(s.byKind.workday, 1, '没填档位按工作日');
+  assert.strictEqual(s.byPerson.pe1, 1);
+  assert.strictEqual(s.byPerson.pe2, 1);
+  assert.strictEqual(s.noStaff, 1, '没指派人员的单独记一笔，别让「加班人数」凭空变 0');
+  assert.strictEqual(s.appliedTotal, 1);
+  assert.strictEqual(s.unapplied, 1);
+  assert.strictEqual(s.needConfirm, 1, '没填结论的算待确认');
+  assert.strictEqual(s.dayCount, 2);
+  assert.strictEqual(SettleCore.otStats(d, d.plans.filter(p => !SettleCore.isOt(p))).total, 0, '普通安排不进加班台账');
+});
+
+t('reviewStats：加班单独一档，分母只算加班安排，不稀释整体完成率', () => {
+  const d = fixture();
+  d.plans.push(
+    { id: 'ot1', date: '2026-11-28', period: 'evening', projectId: 'p1', title: '夜间割接', checkin: 'yes', dispatch: 'yes', ot: true, otKind: 'restday', otRv: 'yes' },
+    { id: 'ot2', date: '2026-11-24', period: 'evening', projectId: 'p1', title: '核心库升级', checkin: 'no', dispatch: 'no', ot: true, otRv: 'no' }
+  );
+  const st = SettleCore.reviewStats(d, d.plans);
+  assert.strictEqual(st.total, 6, '整体分母 = 4 条普通 + 2 条加班');
+  assert.strictEqual(st.ot.total, 2, '加班这一档只看这 2 条');
+  assert.strictEqual(st.ot.yes, 1);
+  assert.strictEqual(st.ot.no, 1);
+  assert.strictEqual(st.ot.unapplied, 1);
+  assert.strictEqual(st.ot.rate, 50, '已申请 1 / 2 = 50%');
+});
+
 group('SettleCore · 复核状态机');
 t('reviewOf / checkinOk：只有「已」算打卡，老数据 na 并入已', () => {
   const d = fixture();
@@ -2872,12 +2958,13 @@ t('导出用的 ****** 掩码不会覆盖已有密码', () => {
 group('SearchLogic · 全局搜索分桶');
 const SL_LABELS = {
   planPeriod: { morning: { label: '上午' }, allday: { label: '全天' } },
-  logKind: { issue: { label: '问题' }, todo: { label: '待办' }, note: { label: '备忘' } },
+  logKind: { issue: { label: '问题' }, todo: { label: '待办' }, note: { label: '备忘' }, work: { label: '小事' } },
   logStatus: { open: { label: '待处理' }, resolved: { label: '已解决' } },
   batchStatus: { sent: { label: '已发出' } },
   knowledgeCat: { case: { label: '故障案例' } },
   attachKind: { pdf: { label: 'PDF' }, other: { label: '文件' } },
-  ticketStatus: { open: { label: '已报单' }, waiting: { label: '待厂商回复' } }
+  ticketStatus: { open: { label: '已报单' }, waiting: { label: '待厂商回复' } },
+  resKind: { link: { label: '链接' }, note: { label: '文本' } }
 };
 function searchData() {
   return {
@@ -2886,7 +2973,11 @@ function searchData() {
     logs: [
       { id: 'l1', projectId: 'p1', kind: 'issue', status: 'open', date: '2026-11-09', title: '策略未生效', detail: 'NAT 不通', solution: '', owner: '孙浩' },
       { id: 'l2', projectId: 'p1', kind: 'todo', status: 'open', date: '2026-11-09', title: '补齐验收单', detail: '', owner: '' },
-      { id: 'l3', projectId: 'p1', kind: 'note', status: 'open', date: '2026-11-09', title: '机房准入备忘', detail: '', owner: '' }
+      { id: 'l3', projectId: 'p1', kind: 'note', status: 'open', date: '2026-11-09', title: '机房准入备忘', detail: '', owner: '' },
+      { id: 'l4', projectId: 'p1', kind: 'work', status: 'resolved', date: '2026-11-09', title: '补发 IPS 升级包', detail: '客户已确认收到', owner: '' }
+    ],
+    resources: [
+      { id: 'r1', title: '堡垒机跳板地址', kind: 'link', url: 'https://jumphost', note: '运维入口', group: '运维', body: '' }
     ],
     people: [{ id: 'pe1', name: '刘洋', code: 'ENG-01', department: '安全交付部', role: '实施工程师', phone: '13800001111' }],
     assets: [{ id: 'a1', projectId: 'p1', model: 'F5000-AI', sn: 'XH-HW-001', hash: 'H1', assetNo: 'ZC-9', location: 'A机房', ip: '10.0.0.1', brand: 'H3C', swVersion: 'R9660', sigVersion: 'S1', licType: '永久授权', svcLevel: '金牌' }],
@@ -2941,6 +3032,24 @@ t('问题 / 待办 / 备忘按 kind 分桶', () => {
   assert.equal(SearchLogic.hits(d, '验收单', e).todo.length, 1);
   assert.equal(SearchLogic.hits(d, '准入', e).memo.length, 1);
   assert.equal(SearchLogic.hits(d, '孙浩', e).issue.length, 1, '按跟进人命中问题');
+});
+
+t('小事单独成桶，不再混进问题', () => {
+  const d = searchData();
+  const e = searchEnv(d);
+  const r = SearchLogic.hits(d, '补发', e);
+  assert.equal(r.work.length, 1);
+  assert.equal(r.issue.length, 0, '小事不能被当成问题搜出来');
+  assert.equal(r.work[0].sub.indexOf('小事'), 0, '分组副标题写明是小事');
+});
+
+t('常用资源按标题 / 地址 / 备注 / 分组命中', () => {
+  const d = searchData();
+  const e = searchEnv(d);
+  assert.equal(SearchLogic.hits(d, '跳板', e).resource.length, 1);
+  assert.equal(SearchLogic.hits(d, 'jumphost', e).resource.length, 1);
+  assert.equal(SearchLogic.hits(d, '运维入口', e).resource.length, 1);
+  assert.equal(SearchLogic.hits(d, '运维', e).resource[0].sub.indexOf('链接') > 0, true, '副标题带类型');
 });
 
 t('人员按工号 / 部门 / 电话命中', () => {
@@ -3021,6 +3130,21 @@ t('各实体聚合为时间线条目，种类齐全', () => {
     assert.ok(kinds.indexOf(k) >= 0, '缺少条目种类 ' + k));
   assert.equal(items.filter(x => x.kind === 'log').length, 2, '登记 + 跟进各一条');
   assert.equal(items.filter(x => x.kind === 'ticket').length, 2, '登记 + 支持单跟进各一条');
+});
+
+t('小事独立成一类时间线，不混进问题 / 待办', () => {
+  const d = tlData();
+  d.logs.push({ id: 'lw1', projectId: 'p1', date: '2026-11-11', kind: 'work', status: 'resolved',
+    title: '补发升级包', detail: '发给星海供应链', updates: [] });
+  const items = TimelineLogic.build(d, 'p1', tlEnv());
+  const work = items.filter(x => x.kind === 'work');
+  assert.equal(work.length, 1, '小事在时间线里有一条');
+  assert.equal(work[0].title, '小事：补发升级包', '标题带小事前缀，和问题区分开');
+  assert.equal(work[0].sub, '发给星海供应链', '补充说明进副标题');
+  assert.equal(work[0].refType, 'log', '仍指回原始记录，可以点开查看');
+  assert.equal(items.filter(x => x.kind === 'log').length, 2, '小事没有被算成问题登记或跟进');
+  assert.equal(HubLogic.filterTimeline(items, 'work').length, 1, '按小事筛选只留下这一条');
+  assert.equal(HubLogic.filterTimeline(items, 'log').length, 2, '按问题筛选看不到小事');
 });
 
 t('按时间倒序合并', () => {
@@ -3356,6 +3480,52 @@ t('统计各动作数量', () => {
   assert.equal(r.stats.update, 1);
   assert.equal(r.stats.invalid, 1);
   assert.equal(r.stats.mismatch, 1);
+});
+
+/* ================= 样式：类名不许劫持表格单元格 =================
+ * 真实事故：小事流水为了排版用了 .wk-proj（inline-flex + nowrap），
+ * 而工作安排 / 复核 / 结算三张表也把 wk-proj 挂在 <td> 上，
+ * 于是 td 被改成 inline-flex + 不换行：长项目名撑出列宽、压到「实施人员」列，
+ * 看起来像文字重影。这里把「td 类名不得被组件样式改掉 display」钉住。 */
+group('样式 · 表格单元格类名');
+function cssText() {
+  return fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+}
+function appText() { return fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8'); }
+
+t('用在 <td> 上的类名不会被设成 flex / block（否则会撑出列宽压住隔壁列）', () => {
+  const css = cssText(), app = appText();
+  const tdCls = new Set();
+  const reTd = /<td[^>]*\sclass="([^"]+)"/g;
+  let m;
+  while ((m = reTd.exec(app))) m[1].split(/\s+/).forEach(c => { if (c) tdCls.add(c); });
+  assert.ok(tdCls.size > 5, '应该能从 app.js 里认出若干 td 类名，实际 ' + tdCls.size);
+  const bad = [];
+  const reRule = /(?:^|\})\s*\.([\w-]+)\s*\{([^}]*)\}/g;
+  while ((m = reRule.exec(css))) {
+    const name = m[1], body = m[2];
+    if (!tdCls.has(name)) continue;
+    const dm = /(?:^|;)\s*display\s*:\s*([a-z-]+)/.exec(body);
+    if (dm && /^(inline-)?(flex|grid|block|inline-block)$/.test(dm[1])) bad.push('.' + name + ' → ' + dm[1]);
+  }
+  assert.deepEqual(bad, [], '这些类既用作 td 又被设成非表格显示：' + bad.join('，'));
+});
+
+t('小事流水只用 wf- 前缀，不占用工作安排表格的 wk- 类名', () => {
+  const app = appText(), css = cssText();
+  const start = app.indexOf('function workRowHtml');
+  const end = app.indexOf('function workBody');
+  assert.ok(start > 0 && end > start, '找不到 workRowHtml / workBody');
+  const src = app.slice(start, end);
+  const leaked = src.match(/wk-[a-z-]+/g) || [];
+  assert.deepEqual(leaked, [], '小事流水行里又出现了 wk- 类名：' + leaked.join('，'));
+  ['wf-row', 'wf-proj', 'wf-title', 'wf-acts', 'wf-day', 'wf-day-head'].forEach(c => {
+    assert.ok(new RegExp('\\.' + c + '\\s*\\{').test(css), '样式里缺少 .' + c);
+  });
+  /* wk-row / wk-day / wk-title 这类只属于小事流水的名字，不应再有人定义 */
+  ['wk-row', 'wk-day', 'wk-title', 'wk-acts'].forEach(c => {
+    assert.ok(!new RegExp('\\.' + c + '\\s*\\{').test(css), '样式里残留了已弃用的 .' + c);
+  });
 });
 
 /* ================= 汇总 ================= */

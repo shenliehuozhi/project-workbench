@@ -127,44 +127,113 @@ function cleanup() {
     check(mods.s, 'SearchLogic 模块随页面挂载');
     check(mods.t, 'TimelineLogic 模块随页面挂载');
 
-    /* 1. 全局搜索弹窗：关键词命中分桶 */
-    const sr = await ev(`(() => {
+    /* 1. 全局搜索弹窗：关键词命中分桶（输入有 90ms 防抖，等一拍再读） */
+    const sr = await ev(`(async () => {
+      localStorage.removeItem('pwb_search_recent_v1');
       openSearchModal();
       const input = document.getElementById('globalSearchInput');
       if (!input) return { opened: false };
       input.value = '割接';
       input.dispatchEvent(new Event('input', { bubbles: true }));
-      const text = document.getElementById('searchResults').textContent;
-      return { opened: true, project: /项目档案（1）/.test(text), plan: /工作安排/.test(text) && /割接前检查/.test(text) };
+      await new Promise(r => setTimeout(r, 160));
+      const box = document.getElementById('searchResults');
+      const text = box.textContent;
+      return { opened: true, project: /项目档案（1）/.test(text), plan: /工作安排/.test(text) && /割接前检查/.test(text),
+        hl: box.querySelectorAll('mark.sr-hit').length };
     })()`);
     check(sr.opened, '全局搜索弹窗打开');
     check(sr.project, '关键词「割接」命中项目分组');
     check(sr.plan, '关键词「割接」命中工作安排分组');
+    check(sr.hl >= 2, '命中关键词高亮（mark.sr-hit 共 ' + sr.hl + ' 处）');
 
     /* 2. 支持单按工单号 / 厂商命中 */
-    const s2 = await ev(`(() => {
+    const s2 = await ev(`(async () => {
       const input = document.getElementById('globalSearchInput');
       input.value = 'h3c';
       input.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 160));
       const text = document.getElementById('searchResults').textContent;
       return { group: /外部支持单（1）/.test(text), no: /CASE-H3C-001/.test(text), vendor: /H3C/.test(text) };
     })()`);
     check(s2.group && s2.no && s2.vendor, '支持单按厂商与工单号命中');
 
-    /* 3. 空关键词显示最近动态，无匹配显示空提示 */
-    const s3 = await ev(`(() => {
+    /* 3. 回车记入最近搜索；空关键词显示 chip，点 chip 回填并重新高亮 */
+    const s3 = await ev(`(async () => {
+      const input = document.getElementById('globalSearchInput');
+      input.value = '割接';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 120));
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await new Promise(r => setTimeout(r, 60));
+      const saved = searchRecentList();
+      input.value = '';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 160));
+      const chip = document.querySelector('.sr-recent-chip');
+      const chipText = chip ? chip.textContent : '';
+      /* 标题要在点 chip 之前读：点完结果区就被命中列表替换了 */
+      const hasRecentHead = /最近搜索/.test(document.getElementById('searchResults').textContent);
+      let backfill = null;
+      if (chip) {
+        chip.click();
+        await new Promise(r => setTimeout(r, 60));
+        backfill = { val: input.value, marks: document.querySelectorAll('#searchResults mark.sr-hit').length };
+      }
+      return { saved, chipText, backfill, hasRecentHead };
+    })()`);
+    check(s3.saved.indexOf('割接') >= 0, '回车把关键词记入最近搜索');
+    check(s3.chipText === '割接' && s3.hasRecentHead, '空输入时显示最近搜索 chip');
+    check(s3.backfill && s3.backfill.val === '割接' && s3.backfill.marks >= 2, '点最近搜索 chip 回填并重新高亮');
+
+    /* 4. 空关键词显示最近动态，无匹配显示空提示 */
+    const s4 = await ev(`(async () => {
       const input = document.getElementById('globalSearchInput');
       input.value = '';
       input.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 160));
       const recent = document.getElementById('searchResults').textContent;
       input.value = '不存在的关键词xyz';
       input.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 160));
       const empty = document.getElementById('searchResults').textContent;
       return { recent: /最近的关联动态/.test(recent) && /项目已创建/.test(recent), empty: /没有匹配/.test(empty) };
     })()`);
-    check(s3.recent, '空关键词显示最近的关联动态');
-    check(s3.empty, '无匹配显示空提示');
-    await ev('closeModal();true');
+    check(s4.recent, '空关键词显示最近的关联动态');
+    check(s4.empty, '无匹配显示空提示');
+    /* 清空最近搜索，避免影响后续用例 */
+    await ev(`(function(){ localStorage.removeItem('pwb_search_recent_v1'); closeModal(); return true; })()`);
+
+    /* 4.5 小事 / 常用资源进搜索；一组超过 6 条要能展开看完 */
+    const sres = await ev(`(async () => {
+      const now = Date.now();
+      for (let i = 1; i <= 9; i++) {
+        DATA.logs.push({ id: 'wk-sp-' + i, kind: 'work', status: 'resolved', date: todayKey(),
+          title: '批量测试小事 ' + i, detail: '', projectId: '', planIds: [], updates: [], createdAt: now + i });
+      }
+      DATA.resources = DATA.resources || [];
+      DATA.resources.push({ id: 'res-sp-1', title: '跳板机地址', kind: 'link',
+        url: 'https://jump.example', group: '运维', note: '', body: '' });
+      const h = searchHits('批量测试小事');
+      const r = searchHits('跳板机');
+      openSearchModal();
+      const input = document.getElementById('globalSearchInput');
+      input.value = '批量测试小事';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(x => setTimeout(x, 180));
+      const box = document.getElementById('searchResults');
+      const before = box.querySelectorAll('.sr-row').length;
+      const more = box.querySelector('.sr-more');
+      if (more) more.click();
+      await new Promise(x => setTimeout(x, 80));
+      const after = box.querySelectorAll('.sr-row').length;
+      const group = /小事（9）/.test(box.textContent);
+      closeModal();
+      return { work: h.work.length, issue: h.issue.length, res: r.resource.length,
+        before, after, hasMore: !!more, group };
+    })()`);
+    check(sres.work === 9 && sres.issue === 0 && sres.group, '小事在搜索里独立成组，不混进问题');
+    check(sres.res === 1, '常用资源能被搜索命中');
+    check(sres.hasMore && sres.before === 6 && sres.after === 9, '结果超过 6 条可展开看完（' + sres.before + ' → ' + sres.after + '）');
 
     /* 4. 项目页时间线聚合渲染 */
     const tl = await ev(`(() => {
