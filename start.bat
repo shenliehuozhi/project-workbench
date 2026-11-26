@@ -1,14 +1,14 @@
 @echo off
-chcp 65001 >nul
-title é¡¹ç›®å·¥ä½œå°
+chcp 936 >nul
+title ÏîÄ¿¹¤×÷Ì¨
 cd /d "%~dp0"
 
-rem WorkBuddy ç­‰å·¥å…·ä¼šç»™è‡ªå·±çš„ç»ˆç«¯æ³¨å…¥ NODE_OPTIONS æ²™ç®± shimï¼Œ
-rem å®ƒä¼šæ‹¦ä½æœåŠ¡ç«¯æ¸…ç†æ•°æ®åº“æ¢å¤æ–‡ä»¶ï¼Œå¯¼è‡´å¥åº·æ£€æŸ¥å’Œå¤‡ä»½æŠ¥ safe-delete é”™ã€‚
-rem åŒå‡»å¯åŠ¨æ—¶æ˜¾å¼æ¸…æŽ‰ï¼Œå§‹ç»ˆç”¨å¹²å‡€çŽ¯å¢ƒè·‘æœåŠ¡ã€‚
+rem WorkBuddy µÈ¹¤¾ß»á¸ø×Ô¼ºµÄÖÕ¶Ë×¢Èë NODE_OPTIONS É³Ïä shim£¬
+rem Ëü»áÀ¹×¡·þÎñ¶ËÇåÀíÊý¾Ý¿â»Ö¸´ÎÄ¼þ£¬µ¼ÖÂ½¡¿µ¼ì²éºÍ±¸·Ý±¨ safe-delete ´í¡£
+rem Ë«»÷Æô¶¯Ê±ÏÔÊ½Çåµô£¬Ê¼ÖÕÓÃ¸É¾»»·¾³ÅÜ·þÎñ¡£
 set "NODE_OPTIONS="
 
-rem ä¼˜å…ˆç”¨ç³»ç»Ÿ Nodeï¼Œé¿å… PATH é‡ŒæŽ’åœ¨å‰é¢çš„ WorkBuddy å†…ç½® Node
+rem ÓÅÏÈÓÃÏµÍ³ Node£¬±ÜÃâ PATH ÀïÅÅÔÚÇ°ÃæµÄ WorkBuddy ÄÚÖÃ Node
 set "NODE_EXE="
 if exist "C:\Program Files\nodejs\node.exe" (
   set "NODE_EXE=C:\Program Files\nodejs\node.exe"
@@ -17,32 +17,34 @@ if exist "C:\Program Files\nodejs\node.exe" (
 )
 if not defined NODE_EXE (
   echo.
-  echo   æ²¡æ‰¾åˆ° Node.jsã€‚è¯·å…ˆå®‰è£… Node.js 18 æˆ–æ›´é«˜ç‰ˆæœ¬ï¼šhttps://nodejs.org/
+  echo   Ã»ÕÒµ½ Node.js¡£ÇëÏÈ°²×° Node.js 18 »ò¸ü¸ß°æ±¾£ºhttps://nodejs.org/
   echo.
   pause
   exit /b 1
 )
 
-rem å·²åœ¨è¿è¡Œå°±å…ˆåœæŽ‰ï¼Œåˆ«è®©æœåŠ¡æ‚„æ‚„æ”¹ç”¨ 8788ï¼Œæµè§ˆå™¨å´è¿˜å¼€ç€æ—§åœ°å€
+rem ÒÑÔÚÔËÐÐ¾ÍÏÈÍ£µô£¬±ðÈÃ·þÎñÇÄÇÄ¸ÄÓÃ 8788£¬ä¯ÀÀÆ÷È´»¹¿ª×Å¾ÉµØÖ·
 set "OLD_PID="
 for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":8787" ^| findstr "LISTENING"') do set "OLD_PID=%%a"
 if defined OLD_PID (
-  echo   å‘çŽ°æ—§æœåŠ¡ PID=%OLD_PID%ï¼Œæ­£åœ¨åœæ­¢â€¦
+  echo   ·¢ÏÖ¾É·þÎñ PID=%OLD_PID%£¬ÕýÔÚÍ£Ö¹¡­
   taskkill /F /PID %OLD_PID% >nul 2>nul
 )
 
 echo.
-echo   æ­£åœ¨å¯åŠ¨é¡¹ç›®å·¥ä½œå°æœåŠ¡â€¦
-echo   å…³é—­è¿™ä¸ªçª—å£å³åœæ­¢æœåŠ¡ï¼›éœ€è¦åŽå°å¸¸é©»è¯·è¿è¡Œ install-autostart.bat
-echo   å¯åŠ¨åœ°å€ï¼šhttp://localhost:8787/
+echo   ÕýÔÚÆô¶¯ÏîÄ¿¹¤×÷Ì¨·þÎñ¡­
+echo   ¹Ø±ÕÕâ¸ö´°¿Ú¼´Í£Ö¹·þÎñ£»ÐèÒªºóÌ¨³£×¤ÇëÔËÐÐ install-autostart.bat
+echo   Æô¶¯µØÖ·£ºhttp://localhost:8787/
+echo   ¾ÖÓòÍø·ÃÎÊ£º·þÎñÆô¶¯ºó»áÁÐ³öÍ¬ÊÂ¿ÉÓÃµÄÄÚÍøµØÖ·£»±ðÈË´ò²»¿ªÊ±
+echo               Ë«»÷ ÔÊÐí¾ÖÓòÍø·ÃÎÊ.bat ·ÅÐÐ·À»ðÇ½£¨ÐèÒª¹ÜÀíÔ±È¨ÏÞ£©
 echo.
 
 "%NODE_EXE%" server\server.js --open
 set "RC=%ERRORLEVEL%"
 if not "%RC%"=="0" (
   echo.
-  echo   æœåŠ¡å¯åŠ¨å¤±è´¥ï¼Œé€€å‡ºç  %RC%ã€‚è¯·çœ‹ä¸Šé¢çš„é”™è¯¯æç¤ºã€‚
+  echo   ·þÎñÆô¶¯Ê§°Ü£¬ÍË³öÂë %RC%¡£Çë¿´ÉÏÃæµÄ´íÎóÌáÊ¾¡£
 )
 echo.
-echo   æœåŠ¡å·²åœæ­¢ã€‚
+echo   ·þÎñÒÑÍ£Ö¹¡£
 pause

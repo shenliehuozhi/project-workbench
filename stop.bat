@@ -1,19 +1,19 @@
 @echo off
-chcp 65001 >nul
-title 停止服务 - 项目工作台
+chcp 936 >nul
+title ֹͣ���� - ��Ŀ����̨
 
 echo.
-echo   正在查找监听 8787 端口的服务进程…
+echo   ���ڲ��Ҽ��� 8787 �˿ڵķ�����̡�
 set FOUND=0
 for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":8787" ^| findstr "LISTENING"') do (
-  echo   结束进程 PID=%%a
+  echo   �������� PID=%%a
   taskkill /F /PID %%a >nul 2>nul
   set FOUND=1
 )
 if "%FOUND%"=="0" (
-  echo   没有找到正在运行的服务。
+  echo   û���ҵ��������еķ���
 ) else (
-  echo   服务已停止。
+  echo   ������ֹͣ��
 )
 echo.
 pause

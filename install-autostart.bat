@@ -1,41 +1,41 @@
 @echo off
-chcp 65001 >nul
-title å®‰è£…å¼€æœºè‡ªå¯ - é¡¹ç›®å·¥ä½œå°
+chcp 936 >nul
+title °²×°¿ª»ú×ÔÆô - ÏîÄ¿¹¤×÷Ì¨
 cd /d "%~dp0"
 
 echo.
-echo   è¿™ä¸€æ­¥ä¼šæŠŠã€Œé¡¹ç›®å·¥ä½œå°ã€æ³¨å†Œåˆ°å½“å‰ç”¨æˆ·çš„å¼€æœºå¯åŠ¨é¡¹
-echo   ï¼ˆHKCU\Software\Microsoft\Windows\CurrentVersion\Runï¼‰ï¼Œ
-echo   å¼€æœºåç”± wscript é™é»˜æ‹‰èµ·æœåŠ¡ï¼Œä¸å¼¹çª—ã€ä¸éœ€è¦ç®¡ç†å‘˜æƒé™ã€‚
+echo   ÕâÒ»²½»á°Ñ¡¸ÏîÄ¿¹¤×÷Ì¨¡¹×¢²áµ½µ±Ç°ÓÃ»§µÄ¿ª»úÆô¶¯Ïî
+echo   £¨HKCU\Software\Microsoft\Windows\CurrentVersion\Run£©£¬
+echo   ¿ª»úºóÓÉ wscript ¾²Ä¬À­Æğ·şÎñ£¬²»µ¯´°¡¢²»ĞèÒª¹ÜÀíÔ±È¨ÏŞ¡£
 echo.
 
 if not exist "%~dp0autostart.vbs" (
-  echo   ç¼ºå°‘ autostart.vbsï¼Œå®‰è£…ä¸­æ­¢ã€‚
+  echo   È±ÉÙ autostart.vbs£¬°²×°ÖĞÖ¹¡£
   pause
   exit /b 1
 )
 where node >nul 2>nul
 if errorlevel 1 (
-  echo   æ²¡æ‰¾åˆ° Node.jsã€‚è¯·å…ˆå®‰è£… Node.js 18 æˆ–æ›´é«˜ç‰ˆæœ¬ï¼šhttps://nodejs.org/
+  echo   Ã»ÕÒµ½ Node.js¡£ÇëÏÈ°²×° Node.js 18 »ò¸ü¸ß°æ±¾£ºhttps://nodejs.org/
   pause
   exit /b 1
 )
 
 reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v "ProjectWorkbench" /t REG_SZ /d "wscript.exe \"%~dp0autostart.vbs\"" /f >nul
 if errorlevel 1 (
-  echo   æ³¨å†Œå¤±è´¥ï¼Œè¯·æ£€æŸ¥æƒé™ã€‚
+  echo   ×¢²áÊ§°Ü£¬Çë¼ì²éÈ¨ÏŞ¡£
   pause
   exit /b 1
 )
 
-echo   å·²æ³¨å†Œå¼€æœºè‡ªå¯ã€‚
-echo   ç°åœ¨ç«‹åˆ»å¯åŠ¨ä¸€æ¬¡â€¦
+echo   ÒÑ×¢²á¿ª»ú×ÔÆô¡£
+echo   ÏÖÔÚÁ¢¿ÌÆô¶¯Ò»´Î¡­
 start "" wscript.exe "%~dp0autostart.vbs"
 timeout /t 2 >nul
 start "" http://localhost:8787/
 
 echo.
-echo   ä»¥åå¼€æœºå°±ä¼šè‡ªåŠ¨è¿è¡Œï¼Œæµè§ˆå™¨æ‰“å¼€ http://localhost:8787/ å³å¯ã€‚
-echo   å–æ¶ˆè‡ªå¯è¯·è¿è¡Œ uninstall-autostart.batã€‚
+echo   ÒÔºó¿ª»ú¾Í»á×Ô¶¯ÔËĞĞ£¬ä¯ÀÀÆ÷´ò¿ª http://localhost:8787/ ¼´¿É¡£
+echo   È¡Ïû×ÔÆôÇëÔËĞĞ uninstall-autostart.bat¡£
 echo.
 pause

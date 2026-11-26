@@ -514,7 +514,10 @@ function pageHarness() {
   T.checkStagedGone = async () => {
     for (const ref of T.staged) {
       if (DB.mode() === 'server') {
-        if (ref.kind === 'license' || ref.kind === 'attachment' || ref.kind === 'img') T.assert(await FileTransfer.get(ref.kind, ref.id), '服务端暂存原件保留');
+        /* 回滚必须“不留痕”：本次上传的暂存件由 /api/files/purge 清掉。
+           旧的实现是保留不删，但那既让快照不可能不变，也会在 data/files 里攒孤儿文件。 */
+        if (ref.kind === 'file') T.assert((await fetch('/api/mdimg/file/' + ref.id)).status === 404, '暂存服务端图已清理');
+        else T.assert(await FileTransfer.get(ref.kind, ref.id) == null, '暂存服务端原文件已清理：' + ref.kind);
         continue;
       }
       if (ref.kind === 'file') {
@@ -1097,8 +1100,15 @@ async function linkageCases(web) {
       row: /关联验证安排/.test(text),
       order: text.indexOf('本周完成率') < text.indexOf('今日议程') &&
         text.indexOf('今日议程') < text.indexOf('各项目任务完成进度'),
-      acts: !!document.querySelector('.panel-acts') &&
-        document.querySelectorAll('.panel-acts [data-action="goto"]').length === 3
+      /* 只数「今日议程」这个面板自己的动作按钮：概览页还有「今日现场」等卡片也带
+         .panel-acts 和 goto，用全页选择器会把它们算进来（曾经因此假红过一次） */
+      acts: (() => {
+        const panel = Array.from(document.querySelectorAll('.panel')).find(p => {
+          const title = p.querySelector('.panel-title');
+          return title && /^今日议程$/.test(title.textContent.trim());
+        });
+        return !!panel && panel.querySelectorAll('.panel-acts [data-action="goto"]').length === 3;
+      })()
     };
   })()`);
   await screenshot(web, 'dashboard-agenda');
@@ -1112,11 +1122,12 @@ async function linkageCases(web) {
     const out = {
       plans: /关联工作安排（1）/.test(text),
       tickets: /关联外部支持单（1）/.test(text) && !!m.querySelector('[data-action="open-entity"][data-type="ticket"][data-id="lk-tk"]'),
-      /* 三个产出型动作已从问题详情整体移除：底部与标题栏都不该再有入口 */
+      /* 产出型动作不在底部按钮里：「沉淀为知识 / 转外部支持单」收在标题栏⋯，
+         已下线的「生成工单报告」则完全不再出现 */
       noFoot: !m.querySelector('.modal-foot [data-action="log-to-ticket"]') &&
         !m.querySelector('.modal-foot [data-action="issue-report"]') &&
         !m.querySelector('.modal-foot [data-action="log-to-knowledge"]'),
-      noHead: !m.querySelector('.modal-head-btns [data-action="row-more"]'),
+      headMore: !!m.querySelector('.modal-head-btns [data-action="row-more"]'),
       noText: !/生成工单报告|登记外部支持单|沉淀为知识/.test(text)
     };
     /* 底层一键开单能力保留，直接调函数验证预填与来源隐藏仍正确 */
@@ -1129,9 +1140,9 @@ async function linkageCases(web) {
     out.hidden = !!f && f.elements.logId.value === 'lk-log' && f.elements.source.value === 'issue';
     return out;
   })()`);
-  assert.deepEqual(issue, { plans: true, tickets: true, noFoot: true, noHead: true, noText: true,
+  assert.deepEqual(issue, { plans: true, tickets: true, noFoot: true, headMore: true, noText: true,
     form: true, prefill: true, hidden: true },
-  '问题详情显示关联支持单，三个产出型动作已移除，底层一键开单预填仍正确');
+  '问题详情显示关联支持单，产出型动作收进标题栏⋯而非底部，底层一键开单预填仍正确');
   pass('问题详情关联外部支持单；产出型入口已移除，底层开单预填逻辑保留');
 
   await web.ev(`(() => {

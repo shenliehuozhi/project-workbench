@@ -1,12 +1,12 @@
 @echo off
-chcp 65001 >nul
-title 重置项目工作台密码
+chcp 936 >nul
+title ������Ŀ����̨����
 cd /d "%~dp0"
 
 where node >nul 2>nul
 if errorlevel 1 (
   echo.
-  echo   没找到 Node.js。请先安装 Node.js 18 或更高版本：https://nodejs.org/
+  echo   û�ҵ� Node.js�����Ȱ�װ Node.js 18 ����߰汾��https://nodejs.org/
   echo.
   pause
   exit /b 1
@@ -14,10 +14,10 @@ if errorlevel 1 (
 
 echo.
 echo   ============================================
-echo     重置登录密码（不需要登录，也不用手动改文件）
+echo     ���õ�¼���루����Ҫ��¼��Ҳ�����ֶ����ļ���
 echo   ============================================
 echo.
-echo   现有账号：
+echo   �����˺ţ�
 node tools\reset-password.cjs
 if errorlevel 1 (
   echo.
@@ -26,7 +26,7 @@ if errorlevel 1 (
 )
 
 set "WHO="
-set /p WHO=  要重置哪个账号？直接回车退出：
+set /p WHO=  Ҫ�����ĸ��˺ţ�ֱ�ӻس��˳���
 
 if "%WHO%"=="" (
   echo.
@@ -35,7 +35,7 @@ if "%WHO%"=="" (
 
 echo.
 set "NEWPW="
-set /p NEWPW=  新密码（至少 6 位，直接回车则随机生成）：
+set /p NEWPW=  �����루���� 6 λ��ֱ�ӻس���������ɣ���
 
 if "%NEWPW%"=="" (
   node tools\reset-password.cjs "%WHO%"

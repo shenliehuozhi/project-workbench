@@ -171,6 +171,7 @@ const FullBackup = (function () {
       return Array.from(hash, b => b.toString(16).padStart(2, '0')).join('');
     }
     if (typeof require === 'function') return require('node:crypto').createHash('sha256').update(bytes).digest('hex');
+    if (typeof Sha256 !== 'undefined') return Sha256.hex(bytes);
     fail('SHA-256 requires WebCrypto (secure browser context)');
   }
 
