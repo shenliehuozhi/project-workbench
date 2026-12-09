@@ -12,18 +12,11 @@
 
   const def = window.defClickAction;
 
-  def(['toggle-log-form'], async (__ctx) => {
+  def(['log-follow-open'], async (__ctx) => {
     const { el } = __ctx;
 
-    /* 详情里的跟进填写栏默认收起，点标题右侧的按钮才展开 / 收起 */
-    const f = document.getElementById('formLogUpdate');
-    if (!f) return;
-    f.hidden = !f.hidden;
-    el.innerHTML = icon(f.hidden ? 'plus' : 'x') + (f.hidden ? '展开填写栏' : '收起填写栏');
-    if (!f.hidden) {
-      const first = f.querySelector('textarea[name="text"]');
-      if (first) first.focus();
-    }
+    /* 详情底部的「追加一次跟进」：叠一层独立的填写窗，关掉就回到这一屏详情 */
+    openLogFollowModal(el.dataset.id || '', { above: true });
     return;
   });
 
@@ -62,6 +55,13 @@
     openKnowledgeForm(id || null, null, !document.getElementById('modalLayer').hidden); return;
   });
 
+  /* 项目档案里直接新建：默认就是当前项目，不用再选一次 */
+  def(['knowledge-new'], async (__ctx) => {
+    const { el } = __ctx;
+    const pid = el.dataset.project || '';
+    openKnowledgeForm(null, pid ? { projectId: pid, fromProject: pid } : null, false); return;
+  });
+
   def(['knowledge-delete'], async (__ctx) => {
     const { id } = __ctx;
     knowledgeDelete(id); return;
@@ -70,6 +70,11 @@
   def(['knowledge-cat'], async (__ctx) => {
     const { el } = __ctx;
     state.knowledgeCat = el.dataset.value || 'all'; render(); return;
+  });
+
+  /* 知识库 → .md 文件：手动补一次同步（保存 / 删除时已自动做，这里给迁移与排障用） */
+  def(['knmd-sync'], async (__ctx) => {
+    await syncKnowledgeMd(false); return;
   });
 
   def(['log-to-knowledge'], async (__ctx) => {
@@ -120,75 +125,17 @@
 
     const l = DATA.logs.find(x => x.id === id);
     if (!l) return;
-    if (moveLogStatus(l, el.dataset.status)) commit('已移到「' + LOG_STATUS[el.dataset.status].label + '」');
+    const st = el.dataset.status;
+    /* 卡片上的状态点同样不能静默关闭问题：没有结论就先写结论，写完原地刷新 */
+    if (logNeedsConclusion(l, st)) { openResolveModal(l.id, '', { stay: true }); return; }
+    if (moveLogStatus(l, st)) commit('已移到「' + LOG_STATUS[st].label + '」');
     return;
   });
 
+  /* 新建支持单 = 新建一条问题并预选「外部支持单」形态，不再开第二张实体单 */
   def(['new-ticket'], async (__ctx) => {
     const { el } = __ctx;
-    openTicketModal(null, { above: !!el.closest('.modal') }); return;
-  });
-
-  def(['open-ticket'], async (__ctx) => {
-    const { id } = __ctx;
-    openTicketDetail(id); return;
-    /* 从工作反馈的关联区点开支持单：先把反馈窗里写了一半的内容收住，
-     再叠一层详情，关掉就回到反馈窗（与 open-issue 同一套路）。 */
-  });
-
-  def(['open-ticket-linked'], async (__ctx) => {
-    const { id } = __ctx;
-
-    const mLayer = document.getElementById('modalLayer');
-    const pfBox = mLayer.hidden ? null : document.querySelector('#modalLayer .pf-body[data-pf]');
-    if (pfBox) {
-      const pp = DATA.plans.find(x => x.id === pfBox.dataset.pf);
-      if (pp) {
-        pfCollect(pp); save();
-        draftDrop(modalDraftKey(document.getElementById('modal')));
-        const bar = document.querySelector('#modalLayer .draft-bar');
-        if (bar) bar.remove();
-      }
-    }
-    openTicketDetail(id, { above: !!pfBox });
-    return;
-  });
-
-  def(['ticket-unlink-plan'], async (__ctx) => {
-    const { el, id } = __ctx;
-
-    /* 把直接关联的支持单从这条安排上摘掉 */
-    const t = (DATA.tickets || []).find(x => x.id === id);
-    const pid = el.dataset.plan || '';
-    const tp = DATA.plans.find(x => x.id === pid);
-    if (!t || !tp) return;
-    const pfBox = document.querySelector('#modalLayer .pf-body[data-pf]');
-    if (pfBox) pfCollect(tp);
-    tp.ticketIds = (tp.ticketIds || []).filter(x => x !== id);
-    save();
-    if (pfBox) pfReopen(pid); else renderKeepWeekScroll();
-    toast('已从这条安排摘掉支持单 #' + (t.no || ''));
-    return;
-  });
-
-  def(['edit-ticket'], async (__ctx) => {
-    const { el, id } = __ctx;
-    openTicketModal(id, { above: !!el.closest('.modal'), returnDetail: true }); return;
-  });
-
-  def(['delete-ticket'], async (__ctx) => {
-    const { id } = __ctx;
-    await deleteTicket(id); return;
-  });
-
-  def(['ticket-close'], async (__ctx) => {
-    const { id } = __ctx;
-    openCloseTicketModal(id); return;
-  });
-
-  def(['ticket-reopen'], async (__ctx) => {
-    const { id } = __ctx;
-    reopenTicket(id); return;
+    openLogModal(null, '', 'issue', (el && el.dataset.project) || '', { external: true }); return;
   });
 
   def(['pf-status'], async (__ctx) => {
@@ -268,11 +215,6 @@
       else { row.querySelector('.tc-name').value = ''; row.querySelector('.tc-phone').value = ''; }
     }
     return;
-  });
-
-  def(['pf-cause'], async (__ctx) => {
-    const { el, id } = __ctx;
-    togglePfCause(id, el.dataset.value); return;
   });
 
   def(['pf-person'], async (__ctx) => {
@@ -389,7 +331,7 @@
 
     const p = DATA.plans.find(x => x.id === id);
     if (!p) return;
-    if (!await askConfirm('把这条改回「未开始」？反馈说明会保留，状态与顺延日期清掉（已生成的顺延安排不会删）。')) return;
+    if (!await askConfirm('把这条改回「未开始」？反馈说明会保留，状态与顺延日期清掉（已生成的顺延 / 续做安排不会删）。')) return;
     pfCollect(p);
     setPlanStatus(p, 'todo');
     p.carryTo = '';
@@ -402,11 +344,14 @@
 
   def(['new-log'], async (__ctx) => {
     const { el } = __ctx;
-    openLogModal(null, todayKey(), el.dataset.kind || 'issue', el.dataset.project || ''); return;
+    /* 不默认带今天：待办的截止日期留空 = 以后再说，只有按钮明确给了 data-date
+       （从某一天的视图里点进来）才预填那一天。 */
+    openLogModal(null, el.dataset.date || null, el.dataset.kind || 'issue', el.dataset.project || '',
+      { external: el.dataset.external === '1' }); return;
   });
 
   def(['open-issue'], async (__ctx) => {
-    const { id } = __ctx;
+    const { id, el } = __ctx;
 
     const l = DATA.logs.find(x => x.id === id);
     const mLayer = document.getElementById('modalLayer');
@@ -424,9 +369,8 @@
         if (bar) bar.remove();
       }
     }
-    openIssueModal(id, { above: !!pfBox || !!roBox });
-    const f = document.getElementById('formLogUpdate');
-    if (f && dailyOpen && l) f.dataset.dailyDate = l.date;
+    openIssueModal(id, { above: !!pfBox || !!roBox, follow: el.dataset.follow === '1',
+      dailyDate: dailyOpen && l ? l.date : '' });
     return;
   });
 
@@ -449,6 +393,7 @@
     if (await askConfirm(isProb
       ? '重新打开后问题回到「待处理」，重新计入未解决问题，确定吗？'
       : '重新打开后这条待办回到「未完成」，会重新出现在待办清单里，确定吗？')) {
+      if (l.kind === 'todo') { l.archivedAt = 0; delete l.archivedAuto; }
       addLogUpdate(l, { status: 'open',
         text: isProb ? '问题复现 / 结论未通过验证，重新打开继续跟进' : '待办重新打开，回到未完成继续跟进',
         author: ownerLabel(l), authorId: l.ownerId || '' });
@@ -474,6 +419,12 @@
     closeQuickSubtask(); return;
   });
 
+  /* 列表操作列的快捷跟进：弹一个小窗写一句进展，不走详情页 */
+  def(['follow-quick'], async (__ctx) => {
+    const { el } = __ctx;
+    openFollowModal(el.dataset.id || ''); return;
+  });
+
   def(['subtask-add'], async (__ctx) => {
     const { el, id } = __ctx;
 
@@ -485,7 +436,7 @@
     if (!title) { toast('先写下这条子任务要做什么'); if (input) input.focus(); return; }
     if (!Array.isArray(l.subtasks)) l.subtasks = [];
     l.subtasks.push({ id: uid(), title, done: false });
-    save(); render(); reopenLogModalKeepingDraft(l.id);
+    save(); render(); reopenAfterSubtask(l.id);
     toast('子任务已添加');
     return;
   });
@@ -557,6 +508,37 @@
     return;
   });
 
+  /* 待办归档：完成先留在「已完成」，点归档才进归档页；归档里的「移回」不改变完成状态。 */
+  def(['archive-log'], async (__ctx) => {
+    const { id } = __ctx;
+    const l = DATA.logs.find(x => x.id === id);
+    if (!l || l.kind !== 'todo' || logOpen(l) || isArchivedTodo(l)) return;
+    l.archivedAt = Date.now();
+    delete l.archivedAuto;   // 手动归档不标「自动」
+    addLogUpdate(l, { status: 'resolved', text: '归档留档，从「已完成」移入「归档」', author: ownerLabel(l), authorId: l.ownerId || '' });
+    logEvent('status', '「' + l.title + '」已归档',
+      [{ type: 'log', id: l.id }].concat(l.projectId ? [{ type: 'project', id: l.projectId }] : []),
+      { type: 'log', id: l.id });
+    save(); render();
+    toast('已归档，可在「归档」页签查看');
+    return;
+  });
+
+  def(['unarchive-log'], async (__ctx) => {
+    const { id } = __ctx;
+    const l = DATA.logs.find(x => x.id === id);
+    if (!l || l.kind !== 'todo' || !isArchivedTodo(l)) return;
+    l.archivedAt = 0;
+    delete l.archivedAuto;   // 移回「已完成」= 撤销自动归档，标记一并清掉
+    addLogUpdate(l, { status: 'resolved', text: '从归档移回「已完成」', author: ownerLabel(l), authorId: l.ownerId || '' });
+    logEvent('status', '「' + l.title + '」从归档移回已完成',
+      [{ type: 'log', id: l.id }].concat(l.projectId ? [{ type: 'project', id: l.projectId }] : []),
+      { type: 'log', id: l.id });
+    save(); render();
+    toast('已移回「已完成」');
+    return;
+  });
+
   def(['resolve-log'], async (__ctx) => {
     const { id } = __ctx;
 
@@ -564,10 +546,13 @@
     if (!l) return;
     /* 问题不能一键静默关闭，必须留一句能看懂的结论；待办 / 备忘仍旧一键完成 */
     if (isIssue(l)) { openResolveModal(id); return; }
+    /* 待办完成先留在「已完成」，不直接归档；老数据的 archivedAt 仍原样保留 */
+    if (l.kind === 'todo') l.archivedAt = 0;
     addLogUpdate(l, { status: 'resolved', text: '快速标记为已解决', author: ownerLabel(l), authorId: l.ownerId || '', solution: l.solution });
     logEvent('status', '「' + l.title + '」已完成',
       [{ type: 'log', id: l.id }].concat(l.projectId ? [{ type: 'project', id: l.projectId }] : [])
-        .concat(l.assetId ? [{ type: 'asset', id: l.assetId }] : []),
+        .concat((typeof logAssetIds === 'function' ? logAssetIds(l) : (l.assetId ? [l.assetId] : []))
+          .map(id => ({ type: 'asset', id }))),
       { type: 'log', id: l.id });
     const wasDaily = !document.getElementById('modalLayer').hidden && document.querySelector('#formLog');
     save();

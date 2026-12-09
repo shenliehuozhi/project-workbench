@@ -146,7 +146,9 @@ const DUP_PAYLOAD = JSON.stringify(FILES.slice(0, 2).map(f => ({ name: f.name, x
 
     /* 打开批量录入 */
     const opened = await ev(`(() => {
-      const b = document.querySelector('[data-action="asset-batch-open"]');
+      const hubBtn = document.querySelector('[data-action="asset-batch-hub"]');
+      if (hubBtn) hubBtn.click();
+      const b = document.querySelector('#modal [data-kind="asset"]');
       if (b) b.click();
       const modal = document.getElementById('modal');
       const sel = document.getElementById('abatchProject');
@@ -155,7 +157,7 @@ const DUP_PAYLOAD = JSON.stringify(FILES.slice(0, 2).map(f => ({ name: f.name, x
       return { btn: !!b, open: !!document.getElementById('formAssetBatch'), emptyDefault,
         project: sel && sel.value, hint: (document.getElementById('abatchCustomerHint') || {}).textContent || '' };
     })()`);
-    check(opened.btn && opened.open, '资产台账「批量录入」入口与弹窗打开');
+    check(opened.btn && opened.open, '「批量录入 → 开始录入设备」打开设备批量录入弹窗');
     check(opened.emptyDefault, '批量录入：默认不自动选项目，由用户自己挑');
     check(opened.project === 'p1' && /星海供应链/.test(opened.hint), '手动选项目后显示对应客户');
 
@@ -304,7 +306,8 @@ const DUP_PAYLOAD = JSON.stringify(FILES.slice(0, 2).map(f => ({ name: f.name, x
 
     /* 重复导入：先识别为已存在，再补一份续期证书 */
     await ev(`(() => {
-      document.querySelector('[data-action="asset-batch-open"]').click();
+      document.querySelector('[data-action="asset-batch-hub"]').click();
+      document.querySelector('#modal [data-kind="asset"]').click();
       const sel = document.getElementById('abatchProject');
       if (sel) { sel.value = 'p1'; sel.dispatchEvent(new Event('change', { bubbles: true })); }
       return true;

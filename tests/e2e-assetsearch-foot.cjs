@@ -118,23 +118,23 @@ function cleanup() {
       const out = {};
       // 问题/日志编辑表单
       openLogModal('sp_issue');
-      let sel = document.querySelector('#formLogEdit select[name="assetId"]');
+      let sel = document.querySelector('#formLogEdit select[name^="assetId"]');
       out.logForm = !!sel && sel.getAttribute('data-ui-search') === '1' &&
         sel.getAttribute('data-ui-cols') === '1' && /客户/.test(sel.getAttribute('data-ui-cols-label') || '');
       closeModal && closeModal();
       // 知识表单
       openKnowledgeForm && openKnowledgeForm(null);
-      sel = document.querySelector('#formKnowledge select[name="assetId"]');
+      sel = document.querySelector('#formKnowledge select[name^="assetId"]');
       out.knowledge = !!sel && sel.getAttribute('data-ui-search') === '1';
       closeModal && closeModal();
       // 账号表单
       openAccountModal && openAccountModal(null);
-      sel = document.querySelector('#formAccount select[name="assetId"]');
+      sel = document.querySelector('#formAccount select[name^="assetId"]');
       out.account = !!sel && sel.getAttribute('data-ui-search') === '1';
       closeModal && closeModal();
       // 外部支持单
       openTicketModal && openTicketModal(null);
-      sel = document.querySelector('#formTicket select[name="assetId"]');
+      sel = document.querySelector('#formTicket select[name^="assetId"]');
       out.ticket = !!sel && sel.getAttribute('data-ui-search') === '1';
       closeModal && closeModal();
       return out;
@@ -147,7 +147,7 @@ function cleanup() {
     /* ---------------- 3. 富 option 含客户/项目检索文本 ---------------- */
     const rich = await ev(`(() => {
       openLogModal('sp_issue');
-      const sel = document.querySelector('#formLogEdit select[name="assetId"]');
+      const sel = document.querySelector('#formLogEdit select[name^="assetId"]');
       const opt = sel && Array.from(sel.options).find(o => o.value === 'sp_asset');
       const out = opt ? {
         cust: opt.getAttribute('data-cust'), name: opt.getAttribute('data-name'),
@@ -168,7 +168,7 @@ function cleanup() {
     /* ---------------- 4. 搜索面板能按客户名过滤 ---------------- */
     const filtered = await ev(`(() => {
       openLogModal('sp_issue');
-      const sel = document.querySelector('#formLogEdit select[name="assetId"]');
+      const sel = document.querySelector('#formLogEdit select[name^="assetId"]');
       enhanceUiSelects && enhanceUiSelects();
       uiOpenSelect(sel);
       uiRenderOpts && uiRenderOpts('测试客户甲方');

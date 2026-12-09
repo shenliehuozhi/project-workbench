@@ -268,7 +268,7 @@ function wecomProjectCardHtml() {
 function expiryRemindCardHtml() {
   const bot = wecomBotCfg || { configured: false, url: '', atMobiles: [] };
   const s = expiryRemindState || {};
-  const st = s.settings || { enabled: false, time: '09:00', waitDays: 3, scope: { license: true, waiting: true } };
+  const st = s.settings || { enabled: false, time: '09:00', waitDays: 3, scope: { license: true, waiting: true, nextDue: true } };
   const scope = st.scope || {};
   const on = !!st.enabled;
   let statusHtml = '';
@@ -282,8 +282,9 @@ function expiryRemindCardHtml() {
   if (on && s.nextRun) statusHtml += '<div class="wecom-sync-when">下次检查约 ' + esc(new Date(s.nextRun).toLocaleString('zh-CN')) +
     ' · 已记住 ' + Number(s.sentCount || 0) + ' 个去重档位</div>';
   return '<div class="card data-card is-full"><h3>' + icon('chat') + ' 到期主动提醒 · 企业微信群机器人</h3>' +
-    '<p>License 授权到期、待确认事项超时，每天定时把清单推到群里，<b>不用再自己翻到期页</b>。' +
-    '同一档位只提醒一次，升级到更紧急的档位（30 天 → 7 天 → 已过期）才会再提醒，不会天天刷屏。' +
+    '<p>License 授权到期、待确认事项超时、问题「下一步截止日」到期与逾期，每天定时把清单推到群里，<b>不用再自己翻到期页</b>。' +
+    '下一步截止按到期前 1 个月 / 7 天 / 3 天，以及逾期 3 / 7 / 30 天分档提醒。' +
+    '同一档位只提醒一次，升级到更紧急的档位才会再提醒，不会天天刷屏。' +
     '智能表格通道只能写行、做不到主动推人，所以这里用独立的群机器人 Webhook。</p>' +
     /* 群机器人 Webhook */
     '<div class="wecom-sync-block">' +
@@ -319,6 +320,8 @@ function expiryRemindCardHtml() {
           (scope.license !== false ? ' checked' : '') + '> License 授权到期</label>' +
         '<label class="field-hint" style="display:flex;align-items:center;gap:6px;margin-left:12px"><input type="checkbox" id="expiryScopeWait"' +
           (scope.waiting !== false ? ' checked' : '') + '> 待确认事项超时</label>' +
+        '<label class="field-hint" style="display:flex;align-items:center;gap:6px;margin-left:12px"><input type="checkbox" id="expiryScopeNextDue"' +
+          (scope.nextDue !== false ? ' checked' : '') + '> 下一步截止 / 逾期</label>' +
         '<button class="btn btn-sm" data-action="expiry-settings-save" style="margin-left:auto">保存规则</button>' +
       '</div>' +
       (on ? '<div class="wecom-sync-when">已开启：每天到点自动检查并推送新档位' +
@@ -535,7 +538,7 @@ function wecomRecordsFor(days) {
     projectById: projectById, staffLabel: staffLabel,
     feedbackOf: feedbackOf, logTitlesOfPlan: logTitlesOfPlan,
     reviewStateOf: reviewStateOf,
-    logs: DATA.logs || [], tickets: DATA.tickets || [],
+    logs: DATA.logs || [],
     todoTextOf: p => (DATA.logs || []).filter(l => l.kind === 'todo' && (l.planIds || []).indexOf(p.id) >= 0)
       .map(l => l.title).filter(Boolean).join('；')
   };

@@ -181,7 +181,7 @@ function cleanup() {
       const layer = document.getElementById('modalLayer');
       const m = document.getElementById('modal');
       const out = { open: !layer.hidden, title: m.textContent.indexOf('广州期货交易所产品培训') >= 0,
-        follow: !!m.querySelector('#formLogUpdate') };
+        follow: !!m.querySelector('[data-action="log-follow-open"]') };
       closeModal();
       return out;
     })()`);
@@ -379,7 +379,7 @@ function cleanup() {
       row.querySelector('.ts-title').click();
       await new Promise(r => setTimeout(r, 120));
       const m = document.getElementById('modal');
-      const out = { title: m.textContent.indexOf('核心交换机光模块告警') >= 0, follow: !!m.querySelector('#formLogUpdate') };
+      const out = { title: m.textContent.indexOf('核心交换机光模块告警') >= 0, follow: !!m.querySelector('[data-action="log-follow-open"]') };
       closeModal();
       const row2 = document.querySelector('.todo-side .ts-row');
       row2.querySelector('.ts-sched').click();

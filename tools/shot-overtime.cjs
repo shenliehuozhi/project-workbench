@@ -1,4 +1,4 @@
-/* 加班相关界面截图（开发自用）：排期表单加班区 / 复核四项 / 复核表加班列 / 考勤记录两个页签。
+/* 加班相关界面截图（开发自用）：排期表单勾选块 / 工作安排表格 / 复核三项 / 考勤记录加班页签确认。
    用法：node tools/shot-overtime.cjs [outDir] [theme=light] */
 'use strict';
 const fs = require('fs');
@@ -106,21 +106,18 @@ function cleanup() {
           const cb = f.querySelector('input[name="ot"]');
           cb.checked = true;
           refreshPlanOt(o.date);
-          if (o.kind) f.elements['otKind'].value = o.kind;
-          f.elements['otNo'].value = o.no || '';
-          f.elements['otNote'].value = o.note || '';
           const picker = Array.from(f.querySelectorAll('[data-person-picker]')).find(x => /姓名|人员/.test(x.textContent));
           if (picker && typeof mpickToggle === 'function') mpickToggle(picker, sid, true);
           f.requestSubmit();
           setTimeout(res, 380);
         }, 200));
       };
-      await mk({ date: '2026-11-28', period: 'evening', title: '客户网关割接（夜间窗口）', no: 'OA-20261128-01', note: '运营商窗口 22:00-02:00' });
-      await mk({ date: '2026-11-24', period: 'evening', title: '核心库版本升级', no: '', note: '临时突发，次日补申请', kind: 'workday' });
+      await mk({ date: '2026-11-28', period: 'evening', title: '客户网关割接（夜间窗口）' });
+      await mk({ date: '2026-11-24', period: 'evening', title: '核心库版本升级' });
       const q = DATA.plans.filter(x => x.ot);
       const a = q[0], b = q[1];
-      if (a) applyReview(a.id, 'ot', 'yes');
-      if (b) applyReview(b.id, 'ot', 'no');
+      if (a) applyOtApply(a.id, 'yes');
+      if (b) applyOtApply(b.id, 'no');
       save(); render();
       await new Promise(r => setTimeout(r, 250));
       return q.map(x => ({ t: x.title, d: x.date, k: x.otKind, rv: x.otRv }));
@@ -144,7 +141,7 @@ function cleanup() {
     await shot('ot-1-form');
     await ev(`(async () => { closeModal(); await new Promise(r => setTimeout(r, 200)); return 1; })()`);
 
-    /* ② 工作安排表格：加班小签 + 复核列多一枚「加」 */
+    /* ② 工作安排表格：加班小签 */
     await ev(`(async () => {
       state.view = 'calendar'; state.planRange = 'week'; state.weekView = 'table';
       state.weekStart = fromKey('2026-11-23'); render();
@@ -154,7 +151,7 @@ function cleanup() {
     await sleep(400);
     await shot('ot-2-week-table');
 
-    /* ③ 复核表：多一列「加班」 */
+    /* ③ 复核表：恒三项，没有加班列 */
     await ev(`(async () => {
       state.view = 'review'; state.reviewDim = 'time'; state.reviewScope = 'month';
       state.reviewDate = '2026-11-28'; state.reviewFilter = 'all'; render();
@@ -164,7 +161,7 @@ function cleanup() {
     await sleep(400);
     await shot('ot-3-review-table');
 
-    /* ④ 复核详情弹窗：四项复核 + 加班结论 */
+    /* ④ 复核详情弹窗：三项复核，加班不在这里 */
     await ev(`(async () => {
       const q = DATA.plans.find(x => x.title === '客户网关割接（夜间窗口）');
       if (q) openReviewModal(q.id);
@@ -177,7 +174,7 @@ function cleanup() {
 
     /* ⑤⑥ 考勤记录：加班页签 + 请假页签 */
     await ev(`(async () => {
-      state.view = 'leave'; state.leaveTab = 'ot'; state.otKind = 'all'; state.otApplyFilter = 'all';
+      state.view = 'leave'; state.leaveTab = 'ot'; state.leaveDim = 'list'; state.otKind = 'all'; state.otApplyFilter = 'all';
       render(); await new Promise(r => setTimeout(r, 350));
       return document.querySelectorAll('.att-tab').length;
     })()`);

@@ -230,7 +230,7 @@ function createWecomSync({ dataDir, store, wecom, log }) {
       planPeriod: PL_PERIOD,
       projectById, staffLabel, feedbackOf, logTitlesOfPlan,
       reviewStateOf, todoTextOf, plain,
-      logs, tickets: data.tickets || [],
+      logs,
       WecomPush
     };
   }

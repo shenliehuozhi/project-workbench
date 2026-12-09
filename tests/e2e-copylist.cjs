@@ -136,15 +136,20 @@ function cleanup() {
       '姓名里的制表符 / 换行被清理成空格，不撑破表格列');
     await ev(`(function(){ DATA.people[0].name = window.__origName; render(); })()`);
 
-    /* ---------------- 项目档案 ---------------- */
+    /* ---------------- 项目档案 ----------------
+       用户要求撤掉项目列表右上角「复制当前列表」按钮，底层复制函数保留给其它入口；
+       这里改测：按钮确实不在了，但复制能力仍可用。 */
     const projBtn = await ev(`(() => {
       state.view = 'projects'; state.projectView = 'table';
       state.projectStatus = 'all'; state.projectKeyword = ''; render();
       var b = document.querySelector('#content [data-action="copy-project-list"]');
-      return { has: !!b, text: b ? b.textContent.trim() : '' };
+      var stats = document.querySelector('#content .person-stats');
+      var segs = document.querySelectorAll('#content [data-action="project-status"]');
+      return { has: !!b, stats: !!stats, segs: segs.length };
     })()`);
-    check(projBtn.has && /复制当前列表/.test(projBtn.text), '项目列表有「复制当前列表」按钮');
-    await ev(`window.__copied = ''`); await clickAction('copy-project-list');
+    check(!projBtn.has && !projBtn.stats && projBtn.segs === 0,
+      '项目列表已去掉「复制当前列表」按钮、顶部统计栏和状态筛选按钮');
+    await ev(`window.__copied = ''; copyProjectList()`); await settle();
     const projTsv = rowsOf(await copied());
     const projN = await ev(`currentProjectList().length`);
     check(projTsv.length === projN + 1, '项目复制的行数 = 当前项目数 + 表头（' + (projTsv.length - 1) + '/' + projN + '）');
@@ -157,7 +162,7 @@ function cleanup() {
     const actN = await ev(`(function(){
       state.projectStatus = 'active'; render(); return currentProjectList().length;
     })()`);
-    await clickAction('copy-project-list');
+    await ev(`copyProjectList()`); await settle();
     check(rowsOf(await copied()).length === actN + 1, '项目复制跟随状态筛选（进行中 ' + actN + ' 个）');
     await ev(`state.projectStatus = 'all'; render()`);
 

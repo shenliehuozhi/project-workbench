@@ -1,0 +1,555 @@
+<!doctype html>
+<html lang="zh-CN" data-tone="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>工作安排 · 周表格布局原型</title>
+<style>
+:root{
+  --sidebar-bg:#EEF2F8; --primary:#2D7FF9; --accent:#19C083; --accent-2:#7C6BFF;
+  --bg:color-mix(in srgb,var(--sidebar-bg) 42%,#fff);
+  --surface:#fff;
+  --surface-2:color-mix(in srgb,var(--sidebar-bg) 36%,#fff);
+  --surface-3:color-mix(in srgb,var(--sidebar-bg) 22%,#fff);
+  --border:color-mix(in srgb,var(--sidebar-bg) 42%,#dfe4ec);
+  --border-strong:color-mix(in srgb,var(--sidebar-bg) 30%,#cdd5e2);
+  --text:#1b2537; --text-2:#4a566b; --muted:#8792a6;
+  --primary-dark:color-mix(in srgb,var(--primary) 82%,#000);
+  --primary-soft:color-mix(in srgb,var(--primary) 13%,#fff);
+  --green:#169c63; --green-soft:color-mix(in srgb,var(--green) 12%,#fff);
+  --orange:#e79420; --orange-soft:color-mix(in srgb,var(--orange) 14%,#fff);
+  --red:#e05252; --red-soft:color-mix(in srgb,var(--red) 11%,#fff);
+  --purple:#7a5ad9; --purple-soft:color-mix(in srgb,var(--purple) 12%,#fff);
+  --row-alt:color-mix(in srgb,var(--sidebar-bg) 16%,#fff);
+  --row-today:color-mix(in srgb,var(--primary) 8%,#fff);
+  --chip-bg:#eef1f6;
+}
+html[data-tone="dark"]{
+  color-scheme:dark;
+  --bg:#0A0F1A; --surface:#141B28; --surface-2:#1A2230; --surface-3:#232C3C;
+  --border:#28323F; --border-strong:#3A4657;
+  --text:#E6ECF5; --text-2:#AEB9C8; --muted:#7E8A9B;
+  --primary-dark:#7DB2FF; --primary-soft:rgba(45,127,249,.18);
+  --green:#34D399; --green-soft:rgba(52,211,153,.16);
+  --orange:#F0A03C; --orange-soft:rgba(240,160,60,.16);
+  --red:#F87171; --red-soft:rgba(248,113,113,.16);
+  --purple:#A78BFA; --purple-soft:rgba(167,139,250,.18);
+  --chip-bg:rgba(255,255,255,.08);
+  --row-alt:#171F2C; --row-today:rgba(45,127,249,.14);
+}
+*{box-sizing:border-box}
+body{
+  margin:0;background:var(--bg);color:var(--text);
+  font:13px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+
+.bar{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;
+  padding:10px 18px;background:var(--surface);border-bottom:1px solid var(--border)}
+.bar h1{margin:0;font-size:14px;font-weight:500;letter-spacing:.2px}
+.bar .sub{margin-left:8px;font-size:12px;color:var(--muted)}
+.bar-r{display:flex;align-items:center;gap:12px}
+.seg{display:flex;background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:2px}
+.seg button{padding:3px 12px;border-radius:6px;font-size:12px;color:var(--text-2)}
+.seg button.on{background:var(--surface);color:var(--primary-dark);box-shadow:0 1px 2px rgba(20,35,60,.08);font-weight:500}
+.chk{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--text-2);cursor:pointer;user-select:none}
+.chk input{accent-color:var(--primary)}
+.ghost{border:1px solid var(--border-strong);border-radius:7px;padding:3px 10px;font-size:12px;color:var(--text-2)}
+.ghost:hover{border-color:var(--primary);color:var(--primary)}
+
+.tools{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 18px 0}
+.range{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text-2)}
+.range b{font-weight:500;color:var(--text)}
+.range .lbl{font-size:11.5px;color:var(--muted)}
+.tools-r{display:flex;align-items:center;gap:8px}
+.btn{border:1px solid var(--border-strong);border-radius:7px;padding:4px 10px;font-size:12px;color:var(--text-2);background:var(--surface)}
+.btn:hover{border-color:var(--primary);color:var(--primary)}
+.btn.primary{background:var(--primary);border-color:var(--primary);color:#fff}
+.btn.primary:hover{filter:brightness(.96);color:#fff}
+
+.wrap{padding:10px 18px 6px}
+.readout{display:flex;gap:14px;flex-wrap:wrap;align-items:baseline;margin:0 0 8px;font-size:12px;color:var(--muted)}
+.readout b{color:var(--text);font-weight:500}
+.readout .save{color:var(--green)}
+
+.tablebox{background:var(--surface);border:1px solid var(--border);border-radius:10px;overflow:auto}
+
+.wk{border-collapse:separate;border-spacing:0;table-layout:fixed}
+.wk th{
+  position:sticky;top:0;z-index:2;background:var(--surface-2);text-align:left;
+  font-size:11.5px;font-weight:600;color:var(--muted);white-space:nowrap;
+  padding:9px 10px;border-bottom:1px solid var(--border);
+}
+.wk td{padding:8px 10px;border-bottom:1px solid var(--border);vertical-align:middle;font-size:12px}
+.wk tbody tr:last-child td{border-bottom:0}
+.wk tbody tr{--row-bg:var(--surface);background:var(--row-bg)}
+.wk tbody tr:nth-child(even){--row-bg:var(--row-alt)}
+.wk tbody tr:hover{--row-bg:color-mix(in srgb,var(--primary) 5%,var(--surface))}
+.wk tbody tr.today{--row-bg:var(--row-today)}
+
+.pill{display:inline-flex;align-items:center;gap:4px;border-radius:4px;padding:0 5px;font-size:10.5px;line-height:17px;white-space:nowrap}
+.pill.blue{background:var(--primary-soft);color:var(--primary-dark)}
+.pill.gray{background:var(--chip-bg,#eef1f6);color:var(--muted)}
+.dot{display:inline-block;width:6px;height:6px;border-radius:50%;flex:0 0 auto}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;color:var(--muted)}
+.muted{color:var(--muted)}
+.clamp5{max-height:93px;overflow:hidden}
+
+/* ---------- 改前 ---------- */
+.before .d-grid{display:grid;grid-template-columns:1fr auto;gap:0 4px;align-items:center;width:80px}
+.before .d-year{font-size:9.5px;color:var(--muted);line-height:1.4}
+.before .d-lab{font-size:9.5px;color:var(--muted);text-align:right;line-height:1.4}
+.before .d-md{font-size:14px;font-weight:500;line-height:1.35}
+.before .d-dow{font-size:13px;text-align:right;line-height:1.35;color:var(--text-2)}
+.before .d-tags{margin-top:3px}
+.before .d-acts{display:flex;gap:8px;margin-top:5px;font-size:10.5px;color:var(--muted);opacity:.55}
+.before .sel{display:inline-flex;align-items:center;justify-content:space-between;gap:6px;min-width:62px;
+  border:1px solid var(--border-strong);border-radius:5px;padding:1px 6px;font-size:11px;color:var(--text-2);background:var(--surface)}
+.before .sel::after{content:"";width:0;height:0;border-left:3px solid transparent;border-right:3px solid transparent;border-top:4px solid var(--muted)}
+.before .sel.st-done{color:var(--primary-dark);background:var(--primary-soft);border-color:transparent}
+.before .proj{display:flex;gap:5px;align-items:flex-start;line-height:1.45}
+.before .proj .nm{display:block}
+.before .proj .code{display:block;margin-top:1px}
+.before .rev{display:flex;flex-wrap:wrap;gap:3px;align-items:center;font-size:10px}
+.before .rev i{display:inline-block;padding:0 3px;border-radius:3px;font-style:normal;line-height:15px}
+.before .rev .p{background:var(--red-soft);color:var(--red)}
+.before .rev .ok{color:var(--primary);font-size:10px}
+.before .rev .bad{color:var(--orange);font-size:10px}
+.before .ops{display:flex;gap:5px;color:var(--muted);opacity:.85}
+.before .ops svg{width:14px;height:14px}
+.before td{line-height:1.55}
+.before .blank{font-size:11.5px;color:var(--muted)}
+.before .blank a{color:var(--primary);text-decoration:none}
+
+/* ---------- 改后 ---------- */
+.after .d-cell{position:relative}
+.after .d-top{display:flex;align-items:baseline;gap:5px}
+.after .d-md{font-size:13.5px;font-weight:500;letter-spacing:.2px}
+.after .d-dow{font-size:11.5px;color:var(--muted)}
+.after .d-acts{display:flex;gap:9px;margin-top:2px;font-size:10.5px;color:var(--muted);opacity:.38;transition:opacity .12s}
+.after tbody tr:hover .d-acts,.after .d-acts:focus-within{opacity:1}
+.after .d-acts button{font-size:10.5px;color:var(--muted)}
+.after .d-acts button:hover{color:var(--primary)}
+.after tr.today td.d-cell{background:var(--primary-soft);box-shadow:inset 3px 0 0 var(--primary)}
+.after tr.today.blank-row{--row-bg:var(--surface)}
+.after tr.today .d-md{color:var(--primary-dark)}
+.after .d-tags{margin-top:2px}
+.after .tag-today{display:inline-block;background:var(--primary);color:#fff;border-radius:4px;padding:0 5px;font-size:10px;line-height:16px}
+
+.p{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--border);border-radius:5px;
+  padding:0 6px;font-size:11px;line-height:19px;background:var(--surface-2);color:var(--text-2);white-space:nowrap}
+.p i{width:5px;height:5px;border-radius:50%;background:var(--muted)}
+.p.morning i{background:var(--orange)}
+.p.afternoon i{background:var(--primary)}
+.p.evening i{background:var(--purple)}
+.p.allday i{background:var(--green)}
+
+.after .proj{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:6px;align-items:center}
+.after .proj .dot{grid-column:1;grid-row:1}
+.after .proj .nm{grid-column:2;grid-row:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+.after .proj .code{grid-column:2;grid-row:2;line-height:1.3}
+
+.after .work{display:flex;align-items:flex-start;gap:6px;min-width:0}
+.after .work .t{color:var(--text-2);line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+
+.after .st{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--text-2);white-space:nowrap}
+.after .st i{width:6px;height:6px;border-radius:50%;background:var(--green)}
+.after .st.todo i{background:var(--muted)}
+
+.after .scene{min-width:0}
+.after .scene .txt{color:var(--text-2);font-size:11.5px;line-height:1.55;-webkit-line-clamp:2;display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden}
+.after .scene .chips{display:flex;gap:5px;margin-top:4px}
+.after .scene .sc{font-size:10px;line-height:16px;padding:0 5px;border-radius:4px;background:var(--orange-soft);color:var(--orange)}
+.after .scene .sc.n{background:var(--chip-bg,#eef1f6);color:var(--muted)}
+.after .scene .empty{font-size:11.5px;color:var(--muted);opacity:.75}
+
+.after .rv{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--green);white-space:nowrap}
+.after .rv i{width:5px;height:5px;border-radius:50%;background:currentColor}
+.after .rv.gap{color:var(--red)}
+
+.after .ops{display:flex;gap:6px;align-items:center;color:var(--muted)}
+.after .ops button{display:grid;place-items:center;width:22px;height:22px;border-radius:5px;color:var(--muted)}
+.after .ops button:hover{background:var(--surface-3);color:var(--primary)}
+.after .ops svg{width:14px;height:14px}
+
+.after tr.blank-row td{color:var(--muted)}
+.after .blank-in{display:flex;align-items:center;gap:10px;font-size:11.5px}
+.after .blank-in .add{color:var(--primary)}
+.after .blank-in .add:hover{text-decoration:underline}
+
+/* ---------- 标注 ---------- */
+.anno{display:none;width:14px;height:14px;border-radius:50%;background:var(--red);color:#fff;
+  font-size:9.5px;line-height:14px;text-align:center;font-weight:600;vertical-align:2px;margin-left:5px;flex:0 0 auto}
+body.after.anno-on .anno{display:inline-block}
+
+.notes{margin:14px 18px 22px;padding:12px 14px;background:var(--surface);border:1px solid var(--border);border-radius:10px;display:none}
+body.after.anno-on .notes{display:block}
+.notes h2{margin:0 0 8px;font-size:12.5px;font-weight:500;color:var(--text-2)}
+.notes ol{margin:0;padding-left:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:6px 22px}
+.notes li{display:flex;gap:7px;font-size:12px;color:var(--text-2);line-height:1.55}
+.notes li b{flex:0 0 auto;width:14px;height:14px;border-radius:50%;background:var(--red);color:#fff;font-size:9.5px;line-height:14px;text-align:center;font-weight:600;margin-top:2px}
+.notes .tip{margin:10px 0 0;font-size:11.5px;color:var(--muted)}
+</style>
+</head>
+<body class="after anno-on" data-mode="after">
+
+<div class="bar">
+  <div><h1>工作安排 · 周表格</h1><span class="sub">布局原型 · 改前 / 改后对照（静态数据）</span></div>
+  <div class="bar-r">
+    <div class="seg" id="seg">
+      <button data-mode="before">改前</button>
+      <button data-mode="after" class="on">改后</button>
+    </div>
+    <label class="chk"><input type="checkbox" id="anno" checked> 标注改动</label>
+    <button class="ghost" id="theme">深色</button>
+  </div>
+</div>
+
+<div class="tools">
+  <div class="range">
+    <span class="lbl">日期区间</span>
+    <b>2026年11月30日 — 12月6日</b>
+    <span class="lbl">第 49 周</span>
+  </div>
+  <div class="tools-r">
+    <button class="btn">今天</button>
+    <button class="btn">自定义列</button>
+    <button class="btn primary">新增安排</button>
+  </div>
+</div>
+
+<div class="wrap">
+  <div class="readout" id="readout"></div>
+
+  <div class="tablebox">
+    <table class="wk before" id="tblBefore" style="width:1620px">
+      <colgroup>
+        <col style="width:200px"><col style="width:92px"><col style="width:182px"><col style="width:108px">
+        <col style="width:190px"><col style="width:96px"><col style="width:180px"><col style="width:180px">
+        <col style="width:150px"><col style="width:116px"><col style="width:126px">
+      </colgroup>
+      <thead><tr>
+        <th>日期 / 星期</th><th>时段</th><th>项目名称</th><th>实施人员</th><th>工作内容</th><th>状态</th>
+        <th>CASE / 现场情况</th><th>遗留问题</th><th>备注</th><th>复核</th><th>操作</th>
+      </tr></thead>
+      <tbody>
+        <tr>
+          <td>
+            <div class="d-grid"><span class="d-year">2026</span><span class="d-lab">星期</span><span class="d-md">11月30</span><span class="d-dow">一</span></div>
+            <div class="d-tags"><span class="pill gray">备忘 1</span></div>
+            <div class="d-acts"><span>+ 加安排</span><span>反馈</span></div>
+          </td>
+          <td><span class="sel">上午</span></td>
+          <td><div class="proj"><i class="dot" style="background:#3b63e8"></i><span><span class="nm">2026年广东省交通集团股份有限公司数据治理项目</span><span class="code mono">373733</span></span></div></td>
+          <td>杨子毅</td>
+          <td>连南县××局防火墙实施 第二阶段</td>
+          <td><span class="sel st-done">已完成</span></td>
+          <td class="clamp5">2026-11-30 20:53 现场情况：已完成所有 4 个门洞防火墙实施，门闸防火墙 mac 加内外网关及核心内网已加白名单，但是无法透传。山鹰已完成 X10+850 右路、X10+900 左路…</td>
+          <td class="muted">—</td>
+          <td class="muted">—</td>
+          <td><div class="rev"><i class="p">派</i><i class="p">审</i><span class="ok">已排期</span></div></td>
+          <td><div class="ops">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M5 6h6M5 9h4"/></svg>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1"><rect x="2.5" y="2.5" width="8" height="9" rx="1.5"/><path d="M6 5.5h4v9H4.5"/></svg>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1"><path d="M3 13l.6-2.4L11 3.2l1.8 1.8L5.4 12.4z"/></svg>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1"><path d="M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.6 9h5.8l.6-9"/></svg>
+          </div></td>
+        </tr>
+        <tr>
+          <td>
+            <div class="d-grid"><span class="d-year">2026</span><span class="d-lab">星期</span><span class="d-md">12月1</span><span class="d-dow">二</span></div>
+            <div class="d-acts"><span>+ 加安排</span><span>反馈</span></div>
+          </td>
+          <td><span class="sel">全天</span></td>
+          <td><div class="proj"><i class="dot" style="background:#3b63e8"></i><span><span class="nm">2026年广东省交通集团股份有限公司数据治理项目</span><span class="code mono">373733</span></span></div></td>
+          <td>杨子毅</td>
+          <td>连南县××局防火墙实施 第二阶段 第 1 次 18:00 后导流</td>
+          <td><span class="sel st-done">已完成</span></td>
+          <td class="clamp5">2026-11-30 20:25 现场情况：已完成后台 4 个门洞防火墙实施，门闸防火墙 mac 加内外网关及核心内网已加白名单，但是无法透传，核心 X10+850 右路 X10+900 左路…</td>
+          <td class="muted">—</td>
+          <td class="muted">—</td>
+          <td><div class="rev"><i class="p">派</i><i class="p">审</i><span class="ok">已排期</span></div></td>
+          <td><div class="ops">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M5 6h6M5 9h4"/></svg>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1"><rect x="2.5" y="2.5" width="8" height="9" rx="1.5"/><path d="M6 5.5h4v9H4.5"/></svg>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1"><path d="M3 13l.6-2.4L11 3.2l1.8 1.8L5.4 12.4z"/></svg>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1"><path d="M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.6 9h5.8l.6-9"/></svg>
+          </div></td>
+        </tr>
+        <tr>
+          <td>
+            <div class="d-grid"><span class="d-year">2026</span><span class="d-lab">星期</span><span class="d-md">12月2</span><span class="d-dow">三</span></div>
+            <div class="d-acts"><span>+ 加安排</span><span>反馈</span></div>
+          </td>
+          <td><span class="sel">全天</span></td>
+          <td><div class="proj"><i class="dot" style="background:#19a97b"></i><span><span class="nm">现场 · 温保</span><span class="code mono">—</span></span></div></td>
+          <td>杨子毅</td>
+          <td>甲伟</td>
+          <td><span class="sel st-done">已完成</span></td>
+          <td class="clamp5">服务器 / 网络设备巡检</td>
+          <td class="muted">—</td>
+          <td>备注：不参与加配</td>
+          <td><div class="rev"><i class="p">派</i><i class="p">审</i><span class="ok">已排期</span></div></td>
+          <td><div class="ops">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M5 6h6M5 9h4"/></svg>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1"><rect x="2.5" y="2.5" width="8" height="9" rx="1.5"/><path d="M6 5.5h4v9H4.5"/></svg>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1"><path d="M3 13l.6-2.4L11 3.2l1.8 1.8L5.4 12.4z"/></svg>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1"><path d="M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.6 9h5.8l.6-9"/></svg>
+          </div></td>
+        </tr>
+        <tr>
+          <td>
+            <div class="d-grid"><span class="d-year">2026</span><span class="d-lab">星期</span><span class="d-md">12月3</span><span class="d-dow">四</span></div>
+            <div class="d-acts"><span>+ 加安排</span><span>反馈</span></div>
+          </td>
+          <td><span class="sel">全天</span></td>
+          <td><div class="proj"><i class="dot" style="background:#19a97b"></i><span><span class="nm">现场 · 温保</span><span class="code mono">—</span></span></div></td>
+          <td>杨子毅</td>
+          <td>值班</td>
+          <td><span class="sel st-done">已完成</span></td>
+          <td class="clamp5">服务器 / 网络设备巡检</td>
+          <td class="muted">—</td>
+          <td>备注：不参与加配</td>
+          <td><div class="rev"><i class="p">派</i><i class="p">审</i><span class="ok">已排期</span></div></td>
+          <td><div class="ops">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M5 6h6M5 9h4"/></svg>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1"><rect x="2.5" y="2.5" width="8" height="9" rx="1.5"/><path d="M6 5.5h4v9H4.5"/></svg>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1"><path d="M3 13l.6-2.4L11 3.2l1.8 1.8L5.4 12.4z"/></svg>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1"><path d="M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.6 9h5.8l.6-9"/></svg>
+          </div></td>
+        </tr>
+        <tr>
+          <td>
+            <div class="d-grid"><span class="d-year">2026</span><span class="d-lab">星期</span><span class="d-md">12月4</span><span class="d-dow">五</span></div>
+            <div class="d-acts"><span>+ 加安排</span><span>反馈</span></div>
+          </td>
+          <td><span class="sel">晚上</span></td>
+          <td><div class="proj"><i class="dot" style="background:#8b5cf6"></i><span><span class="nm">2026年广州农商行数据平台建设</span><span class="code mono">433973</span></span></div></td>
+          <td>杨子毅</td>
+          <td>广州农商行容灾演练（UOS + 01 上线）</td>
+          <td><span class="sel st-done">已完成</span></td>
+          <td class="clamp5">已完成所有变更窗口前准备；1-8 个客户获取已完成并核对；2syn 防护算法从 safe-connect 改为 dynacheck…</td>
+          <td>证书待更新</td>
+          <td class="muted">—</td>
+          <td><div class="rev"><i class="p">派</i><i class="p">审</i><span class="bad">未复核</span></div></td>
+          <td><div class="ops">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M5 6h6M5 9h4"/></svg>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1"><rect x="2.5" y="2.5" width="8" height="9" rx="1.5"/><path d="M6 5.5h4v9H4.5"/></svg>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1"><path d="M3 13l.6-2.4L11 3.2l1.8 1.8L5.4 12.4z"/></svg>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1"><path d="M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.6 9h5.8l.6-9"/></svg>
+          </div></td>
+        </tr>
+        <tr class="today">
+          <td>
+            <div class="d-grid"><span class="d-year">2026</span><span class="d-lab">星期</span><span class="d-md">12月5</span><span class="d-dow">六</span></div>
+            <div class="d-tags"><span class="pill blue">今天</span></div>
+            <div class="d-acts"><span>+ 加安排</span><span>反馈</span></div>
+          </td>
+          <td colspan="10" class="blank">当天暂无安排　<a>+ 按上午 / 下午 / 晚上填写</a></td>
+        </tr>
+        <tr>
+          <td>
+            <div class="d-grid"><span class="d-year">2026</span><span class="d-lab">星期</span><span class="d-md">12月6</span><span class="d-dow">日</span></div>
+            <div class="d-acts"><span>+ 加安排</span><span>反馈</span></div>
+          </td>
+          <td colspan="10" class="blank">当天暂无安排　<a>+ 按上午 / 下午 / 晚上填写</a></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <table class="wk after" id="tblAfter" style="width:1274px">
+      <colgroup>
+        <col style="width:124px"><col style="width:64px"><col style="width:196px"><col style="width:104px">
+        <col style="width:184px"><col style="width:86px"><col style="width:300px"><col style="width:96px"><col style="width:78px">
+      </colgroup>
+      <thead><tr>
+        <th>日期 / 星期<span class="anno">3</span></th><th>时段<span class="anno">4</span></th><th>项目 / 编号<span class="anno">2</span></th><th>人员</th><th>工作内容</th><th>状态<span class="anno">5</span></th>
+        <th>现场情况<span class="anno">1</span></th><th>复核<span class="anno">6</span></th><th>操作<span class="anno">7</span></th>
+      </tr></thead>
+      <tbody>
+        <tr>
+          <td class="d-cell">
+            <div class="d-top"><span class="d-md">11月30</span><span class="d-dow">周一</span></div>
+            <div class="d-acts"><button>+ 加安排</button><button>反馈</button></div>
+          </td>
+          <td><span class="p morning"><i></i>上午</span></td>
+          <td><div class="proj"><i class="dot" style="background:#3b63e8"></i><span class="nm">广东省交通集团数据治理</span><span class="code mono">373733</span></div></td>
+          <td><span class="st"><i style="background:#3b63e8"></i>杨子毅</span></td>
+          <td><div class="work"><span class="t">连南县××局防火墙实施 第二阶段</span></div></td>
+          <td><span class="st"><i></i>已完成</span></td>
+          <td class="scene">
+            <div class="txt">2026-11-30 20:53 现场情况：已完成所有 4 个门洞防火墙实施，门闸防火墙 mac 加内外网关及核心内网已加白名单，但是无法透传。山鹰已完成 X10+850 右路、X10+900 左路…</div>
+          </td>
+          <td><span class="rv"><i></i>已齐</span></td>
+          <td><div class="ops">
+            <button title="反馈"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg></button>
+            <button title="编辑"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M3 13l.6-2.4L11 3.2l1.8 1.8L5.4 12.4z"/></svg></button>
+            <button title="更多"><svg viewBox="0 0 16 16" fill="currentColor"><circle cx="4" cy="8" r="1.2"/><circle cx="8" cy="8" r="1.2"/><circle cx="12" cy="8" r="1.2"/></svg></button>
+          </div></td>
+        </tr>
+        <tr>
+          <td class="d-cell">
+            <div class="d-top"><span class="d-md">12月1</span><span class="d-dow">周二</span></div>
+            <div class="d-acts"><button>+ 加安排</button><button>反馈</button></div>
+          </td>
+          <td><span class="p allday"><i></i>全天</span></td>
+          <td><div class="proj"><i class="dot" style="background:#3b63e8"></i><span class="nm">广东省交通集团数据治理</span><span class="code mono">373733</span></div></td>
+          <td><span class="st"><i style="background:#3b63e8"></i>杨子毅</span></td>
+          <td><div class="work"><span class="t">连南县××局防火墙实施 第二阶段 第 1 次 18:00 后导流</span></div></td>
+          <td><span class="st"><i></i>已完成</span></td>
+          <td class="scene">
+            <div class="txt">2026-11-30 20:25 现场情况：已完成后台 4 个门洞防火墙实施，门闸防火墙 mac 加内外网关及核心内网已加白名单，但是无法透传，核心 X10+850 右路 X10+900 左路…</div>
+          </td>
+          <td><span class="rv"><i></i>已齐</span></td>
+          <td><div class="ops">
+            <button title="反馈"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg></button>
+            <button title="编辑"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M3 13l.6-2.4L11 3.2l1.8 1.8L5.4 12.4z"/></svg></button>
+            <button title="更多"><svg viewBox="0 0 16 16" fill="currentColor"><circle cx="4" cy="8" r="1.2"/><circle cx="8" cy="8" r="1.2"/><circle cx="12" cy="8" r="1.2"/></svg></button>
+          </div></td>
+        </tr>
+        <tr>
+          <td class="d-cell">
+            <div class="d-top"><span class="d-md">12月2</span><span class="d-dow">周三</span></div>
+            <div class="d-acts"><button>+ 加安排</button><button>反馈</button></div>
+          </td>
+          <td><span class="p allday"><i></i>全天</span></td>
+          <td><div class="proj"><i class="dot" style="background:#19a97b"></i><span class="nm">现场 · 温保</span></div></td>
+          <td><span class="st"><i style="background:#3b63e8"></i>杨子毅</span></td>
+          <td><div class="work"><span class="t">甲伟</span></div></td>
+          <td><span class="st"><i></i>已完成</span></td>
+          <td class="scene">
+            <div class="txt">服务器 / 网络设备巡检</div>
+            <div class="chips"><span class="sc n">备注：不参与加配</span></div>
+          </td>
+          <td><span class="rv"><i></i>已齐</span></td>
+          <td><div class="ops">
+            <button title="反馈"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg></button>
+            <button title="编辑"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M3 13l.6-2.4L11 3.2l1.8 1.8L5.4 12.4z"/></svg></button>
+            <button title="更多"><svg viewBox="0 0 16 16" fill="currentColor"><circle cx="4" cy="8" r="1.2"/><circle cx="8" cy="8" r="1.2"/><circle cx="12" cy="8" r="1.2"/></svg></button>
+          </div></td>
+        </tr>
+        <tr>
+          <td class="d-cell">
+            <div class="d-top"><span class="d-md">12月3</span><span class="d-dow">周四</span></div>
+            <div class="d-acts"><button>+ 加安排</button><button>反馈</button></div>
+          </td>
+          <td><span class="p allday"><i></i>全天</span></td>
+          <td><div class="proj"><i class="dot" style="background:#19a97b"></i><span class="nm">现场 · 温保</span></div></td>
+          <td><span class="st"><i style="background:#3b63e8"></i>杨子毅</span></td>
+          <td><div class="work"><span class="t">值班</span></div></td>
+          <td><span class="st"><i></i>已完成</span></td>
+          <td class="scene">
+            <div class="txt">服务器 / 网络设备巡检</div>
+            <div class="chips"><span class="sc n">备注：不参与加配</span></div>
+          </td>
+          <td><span class="rv"><i></i>已齐</span></td>
+          <td><div class="ops">
+            <button title="反馈"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg></button>
+            <button title="编辑"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M3 13l.6-2.4L11 3.2l1.8 1.8L5.4 12.4z"/></svg></button>
+            <button title="更多"><svg viewBox="0 0 16 16" fill="currentColor"><circle cx="4" cy="8" r="1.2"/><circle cx="8" cy="8" r="1.2"/><circle cx="12" cy="8" r="1.2"/></svg></button>
+          </div></td>
+        </tr>
+        <tr>
+          <td class="d-cell">
+            <div class="d-top"><span class="d-md">12月4</span><span class="d-dow">周五</span></div>
+            <div class="d-acts"><button>+ 加安排</button><button>反馈</button></div>
+          </td>
+          <td><span class="p evening"><i></i>晚上</span></td>
+          <td><div class="proj"><i class="dot" style="background:#8b5cf6"></i><span class="nm">广州农商行数据平台建设</span><span class="code mono">433973</span></div></td>
+          <td><span class="st"><i style="background:#3b63e8"></i>杨子毅</span></td>
+          <td><div class="work"><span class="t">广州农商行容灾演练（UOS + 01 上线）</span></div></td>
+          <td><span class="st"><i></i>已完成</span></td>
+          <td class="scene">
+            <div class="txt">已完成所有变更窗口前准备；1-8 个客户获取已完成并核对；2syn 防护算法从 safe-connect 改为 dynacheck…</div>
+            <div class="chips"><span class="sc">遗留 1 · 证书待更新</span></div>
+          </td>
+          <td><span class="rv gap"><i></i>缺 1</span></td>
+          <td><div class="ops">
+            <button title="反馈"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg></button>
+            <button title="编辑"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M3 13l.6-2.4L11 3.2l1.8 1.8L5.4 12.4z"/></svg></button>
+            <button title="更多"><svg viewBox="0 0 16 16" fill="currentColor"><circle cx="4" cy="8" r="1.2"/><circle cx="8" cy="8" r="1.2"/><circle cx="12" cy="8" r="1.2"/></svg></button>
+          </div></td>
+        </tr>
+        <tr class="today blank-row">
+          <td class="d-cell">
+            <div class="d-top"><span class="d-md">12月5</span><span class="d-dow">周六</span></div>
+            <div class="d-tags"><span class="tag-today">今天</span></div>
+            <div class="d-acts"><button>+ 加安排</button><button>反馈</button></div>
+          </td>
+          <td colspan="8">
+            <div class="blank-in"><span>今天还没有安排</span><button class="add">+ 添加安排</button><span class="anno">8</span></div>
+          </td>
+        </tr>
+        <tr class="blank-row">
+          <td class="d-cell">
+            <div class="d-top"><span class="d-md">12月6</span><span class="d-dow">周日</span></div>
+            <div class="d-acts"><button>+ 加安排</button><button>反馈</button></div>
+          </td>
+          <td colspan="8">
+            <div class="blank-in"><span>当天暂无安排</span><button class="add">+ 添加安排</button></div>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="notes">
+  <h2>这一版动了什么</h2>
+  <ol>
+    <li><b>1</b><span>「遗留问题 / 备注」并进「现场情况」一列：正文 2 行 + 行尾小签，点开仍是同一个反馈弹窗。省 330px。</span></li>
+    <li><b>2</b><span>项目名和编号同一行，名字单行省略，不再换行把行高顶起来。</span></li>
+    <li><b>3</b><span>日期列去掉每行重复的「2026」「星期」——年份看顶部区间就够；加安排 / 反馈平时淡显，鼠标移到这一行才变实。</span></li>
+    <li><b>4</b><span>时段从 92px 的模拟下拉收成 64px 的色点签：上午橙、下午蓝、晚上紫、全天绿，扫一眼就知道。</span></li>
+    <li><b>5</b><span>状态只留一个色点 + 文字，不再是一枚蓝色药丸和右侧红签抢注意力。</span></li>
+    <li><b>6</b><span>复核只说结论：「已齐」或「缺 1」，不再每行摆三个红签。</span></li>
+    <li><b>7</b><span>操作列 5 个图标收成「反馈 / 编辑 / ⋯」，省 48px，右侧不再是一条灰图标带。</span></li>
+    <li><b>8</b><span>今天空行不再整行染色：日期格浅蓝 + 左侧 3px 主色，正文一句「今天还没有安排 · 添加安排」。</span></li>
+  </ol>
+  <p class="tip">表中的时段、状态、复核、操作都是静态示意，点「改前」可以看到现在的真实样子。</p>
+</div>
+
+<script>
+(function () {
+  var body = document.body;
+  document.getElementById('seg').addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-mode]');
+    if (!b) return;
+    var m = b.dataset.mode;
+    body.dataset.mode = m;
+    body.classList.toggle('after', m === 'after');
+    body.classList.toggle('before', m === 'before');
+    Array.prototype.forEach.call(this.querySelectorAll('button'), function (x) {
+      x.classList.toggle('on', x.dataset.mode === m);
+    });
+    document.getElementById('tblBefore').style.display = m === 'before' ? '' : 'none';
+    document.getElementById('tblAfter').style.display = m === 'after' ? '' : 'none';
+    paint();
+  });
+  document.getElementById('anno').addEventListener('change', function (e) {
+    body.classList.toggle('anno-on', e.target.checked);
+    paint();
+  });
+  document.getElementById('theme').addEventListener('click', function () {
+    var dark = document.documentElement.dataset.tone === 'dark';
+    document.documentElement.dataset.tone = dark ? 'light' : 'dark';
+    this.textContent = dark ? '深色' : '浅色';
+  });
+  function paint() {
+    var after = body.dataset.mode === 'after';
+    document.getElementById('readout').innerHTML = after
+      ? '<span>列数 <b>9</b>（原 11）</span><span>表格宽度 <b>1274px</b>（原 1620px）</span><span class="save">省下 346px，横向滚动从 606px 降到 260px</span>'
+      : '<span>列数 <b>11</b></span><span>表格宽度 <b>1620px</b></span><span>可视区 1014px，横向要滚动 606px</span>';
+  }
+  document.getElementById('tblBefore').style.display = 'none';
+  paint();
+})();
+</script>
+</body>
+</html>

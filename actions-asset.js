@@ -16,8 +16,32 @@
     document.getElementById('assetXlsxFile').click(); return;
   });
 
+  def(['asset-batch-hub'], async (__ctx) => {
+    openAssetEntryHub(); return;
+  });
+
   def(['asset-batch-open'], async (__ctx) => {
-    openAssetBatchModal(); return;
+    /* 录入入口弹窗里两张卡各带 data-kind：设备 / 账号都直接点得到，不用先切页签。
+       没带 kind 的老入口（脚本、旧按钮）按当前页签兜底 */
+    const { el } = __ctx;
+    const kind = (el && el.dataset && el.dataset.kind) ||
+      (state.assetTab === 'accounts' ? 'account' : 'asset');
+    if (kind === 'account') openAccountBatchModal();
+    else openAssetBatchModal();
+    return;
+  });
+
+  def(['asset-import-open'], async (__ctx) => {
+    openAssetImportHub(); return;
+  });
+
+  /* 批量编辑：跟批量录入同一套动作 —— 挑字段、刷全部行、逐行核对 */
+  def(['abulk-apply-fill'], async (__ctx) => {
+    abulkApplyFill(); return;
+  });
+
+  def(['abulk-reset'], async (__ctx) => {
+    abulkReset(); return;
   });
 
   def(['abatch-pick-lic'], async (__ctx) => {
@@ -60,13 +84,23 @@
   });
 
   def(['accbatch-add-row'], async (__ctx) => {
-    if (accBatchState) { accBatchSyncRowsFromDom(); accBatchState.rows.push(accBatchNewRow()); accBatchRefresh(); }
+    if (accBatchState) {
+      accBatchSyncRowsFromDom();
+      accBatchState.rows.push(accBatchNewRow());
+      accBatchState.touched = true;
+      accBatchDraftSave(true);
+      accBatchRefresh();
+    }
     return;
   });
 
   def(['accbatch-add-same'], async (__ctx) => {
     const { el } = __ctx;
     accBatchAddSameRow(el.dataset.eid); return;
+  });
+
+  def(['accbatch-add-each'], async (__ctx) => {
+    accBatchAddEachDevice(); return;
   });
 
   def(['accbatch-apply-fill'], async (__ctx) => {
@@ -78,9 +112,15 @@
     if (accBatchState) {
       accBatchSyncRowsFromDom();
       accBatchState.rows = accBatchState.rows.filter(r => r.eid !== el.dataset.eid);
+      accBatchState.touched = true;
+      accBatchDraftSave(true);
       accBatchRefresh();
     }
     return;
+  });
+
+  def(['accbatch-drop-draft'], async (__ctx) => {
+    accBatchDropDraft(); return;
   });
 
   def(['account-xlsx-pick'], async (__ctx) => {
@@ -91,10 +131,26 @@
     confirmAssetImport(); return;
   });
 
+  /* 导入模板：菜单里按当前页签给（设备 / 账号），导入弹窗里按这次导入的类型给 */
+  def(['asset-template'], async (__ctx) => {
+    downloadAssetTemplate(state.assetTab === 'accounts' ? 'account' : 'asset');
+    return;
+  });
+
+  def(['aimp-template'], async (__ctx) => {
+    const { el } = __ctx;
+    /* 导入弹窗里没有 data-kind，按这次导入的类型给；导入入口的两张卡各带自己的 kind */
+    const kind = (el && el.dataset && el.dataset.kind) ||
+      (aimpState && aimpState.kind === 'account' ? 'account' : 'asset');
+    downloadAssetTemplate(kind);
+    return;
+  });
+
   def(['asset-tab'], async (__ctx) => {
     const { el } = __ctx;
     state.assetTab = el.dataset.value; state.assetStatus = 'all'; state.assetCustomer = 'all'; state.assetKeyword = '';
     state.stagePick = {};
+    state.assetPick = {}; state.assetBulkMode = false;   // 换 tab 不留上一张表的勾选
     state.expiryKind = 'all'; state.expiryLevel = 'all';
     render();
     return;
@@ -132,6 +188,15 @@
     copyAssetList(); return;
   });
 
+  /* 卡面上的两枚复制：SN+HASH 一起抄、账号+密码一起抄 */
+  def(['copy-sn-hash'], async (__ctx) => {
+    copyAssetSnHash(__ctx.id); return;
+  });
+
+  def(['copy-account-cred'], async (__ctx) => {
+    copyAccountCred(__ctx.id); return;
+  });
+
   def(['new-asset'], async (__ctx) => {
     const { el } = __ctx;
     openAssetModal(null, el.dataset.project); return;
@@ -140,6 +205,53 @@
   def(['edit-asset'], async (__ctx) => {
     const { id } = __ctx;
     openAssetModal(id); return;
+  });
+
+  def(['asset-bulk-toggle'], async (__ctx) => {
+    state.assetBulkMode = !state.assetBulkMode;
+    if (!state.assetBulkMode) state.assetPick = {};
+    render();
+    return;
+  });
+
+  def(['asset-bulk-exit'], async (__ctx) => {
+    state.assetBulkMode = false; state.assetPick = {};
+    render();
+    return;
+  });
+
+  def(['asset-bulk-edit'], async (__ctx) => {
+    openAssetBulkModal(); return;
+  });
+
+  def(['asset-pick-clear'], async (__ctx) => {
+    state.assetPick = {};
+    refreshAssetTable();
+    return;
+  });
+
+  def(['asset-project-menu'], async (__ctx) => {
+    const { el } = __ctx;
+    openAssetProjectMenu(el); return;
+  });
+
+  def(['asset-project-open'], async (__ctx) => {
+    const { id } = __ctx;
+    closeAssetProjectMenu();
+    openEntity('project', id);
+    return;
+  });
+
+  def(['asset-project-filter'], async (__ctx) => {
+    const { id } = __ctx;
+    closeAssetProjectMenu();
+    if (!projectById(id)) { toast('项目档案已不存在', 'warn'); return; }
+    state.assetProject = id;
+    state.assetCustomer = 'all'; state.assetStatus = 'all'; state.assetKeyword = '';
+    state.assetPick = {};
+    render();
+    toast('已按「' + (projectById(id).name || '该项目') + '」筛选台账');
+    return;
   });
 
   def(['stage-advance'], async (__ctx) => {
@@ -215,6 +327,20 @@
     openAccountModal(id); return;
   });
 
+  /* 列表 / 详情里凭据为空时的「补凭据」：直接开编辑表单，光标落到凭据框（锁定时落到解锁按钮） */
+  def(['add-credential'], async (__ctx) => {
+    const { id } = __ctx;
+    if (!accountById(id)) return;
+    openAccountModal(id);
+    setTimeout(() => {
+      const inp = document.querySelector('#formAccount [name="credential"]');
+      if (inp && !inp.disabled) { inp.focus(); if (inp.select) inp.select(); return; }
+      const unlock = document.querySelector('#formAccount [data-action="cred-unlock-from"]');
+      if (unlock) unlock.focus();
+    }, 40);
+    return;
+  });
+
   def(['open-account-url'], async (__ctx) => {
     const { el } = __ctx;
 
@@ -239,9 +365,13 @@
 
     /* 加密且锁定时不渲染这个按钮；万一状态漂移，转去解锁而不是傻傻地显示空串 */
     const acct = accountById(id);
-    if (acct && acct.credEnc === 1 && credLocked()) { openCredUnlockModal({ onDone: () => render() }); return; }
+    if (acct && acct.credEnc === 1 && credLocked()) {
+      openCredUnlockModal({ onDone: () => { render(); refreshSearchResults(); refreshProjectAssetResults(); } }); return;
+    }
     state.credentialShown[id] = !state.credentialShown[id];
     refreshAssetTable();
+    refreshSearchResults();          // 搜索结果里也有同一条凭据，显示 / 隐藏要同步
+    refreshProjectAssetResults();    // 项目资产弹窗同理
     return;
   });
 
@@ -250,19 +380,26 @@
   });
 
   def(['cred-unlock'], async (__ctx) => {
-    openCredUnlockModal({ onDone: () => { render(); toast('已解锁，凭据可查看'); } });
+    openCredUnlockModal({ onDone: () => {
+      render(); refreshSearchResults(); refreshProjectAssetResults(); toast('已解锁，凭据可查看');
+    } });
     return;
   });
 
   def(['cred-lock'], async (__ctx) => {
     cred.unlocked = false; cred.key = null; cred.plain = {};
     state.credentialShown = {};
-    render(); toast('已锁定：凭据需重新解锁才能查看');
+    render(); refreshSearchResults(); refreshProjectAssetResults(); toast('已锁定：凭据需重新解锁才能查看');
     return;
   });
 
   def(['cred-change'], async (__ctx) => {
     openCredChangeModal(); return;
+  });
+
+  /* 备份里只有密文，这份明文清单是「手里能直接看」的副本：锁定态会先弹解锁 */
+  def(['cred-export'], async (__ctx) => {
+    await exportCredentialList(); return;
   });
 
   def(['cred-disable'], async (__ctx) => {
@@ -277,6 +414,8 @@
     openCredUnlockModal({
       above,
       onDone: () => {
+        refreshSearchResults();
+        refreshProjectAssetResults();
         const form = document.getElementById('formAccount');
         if (form && above) {
           /* 表单 DOM 被原样保留着：只把凭据输入框启用，已填内容不丢 */
@@ -292,6 +431,12 @@
           const hint = form.querySelector('[data-cred-hint]');
           if (hint) hint.innerHTML = '已解锁：新凭据会加密保存，留空表示清除该凭据';
           toast('已解锁，可以查看或修改凭据');
+        } else if (document.getElementById('projectAssetSearch')) {
+          /* 从项目资产弹窗点「解锁查看」：留在原弹窗里刷新那一行 */
+          toast('已解锁，凭据可查看');
+        } else if (document.getElementById('globalSearchInput')) {
+          /* 从搜索结果点「解锁查看」：留在搜索弹窗里直接刷新那一行 */
+          toast('已解锁，凭据可查看');
         } else if (above && id) {
           render(); openAccountDetail(id);
         } else {

@@ -163,7 +163,7 @@ function cleanup() {
     check(r.c === 'all', '选无客户项目后客户筛选退回全部');
     check(r.cust.length === 1 && r.cust[0] === 'all', '无客户项目下客户下拉只剩「全部客户」');
 
-    /* 6. 三个视图都带联动下拉（到期/看板），且切换能重建 */
+    /* 6. 硬件设备 / 到期视图都带联动下拉，且切换能重建 */
     await ev(`(() => { state.view = 'assets'; state.assetTab = 'expiry';
       state.assetCustomer = 'all'; state.assetProject = 'all'; render(); return true; })()`);
     await setFilter('customer', '客户A');
@@ -171,10 +171,12 @@ function cleanup() {
     check(r.tabs === 'expiry' && r.proj.length === 3 && r.proj.indexOf('pa1') >= 0 && r.proj.indexOf('pb1') < 0,
       '到期视图里项目下拉同样按客户A过滤');
 
+    /* 实施进度已挪到项目档案：旧的 board 状态兜底回硬件设备，联动下拉仍齐全 */
     await ev(`(() => { state.assetTab = 'board'; state.assetCustomer = 'all'; state.assetProject = 'all'; render(); return true; })()`);
-    r = await ev(`(() => ({ hasProj: !!document.querySelector('[data-asset-filter="project"]'),
+    r = await ev(`(() => ({ tab: state.assetTab,
+      hasProj: !!document.querySelector('[data-asset-filter="project"]'),
       hasCust: !!document.querySelector('[data-asset-filter="customer"]') }))()`);
-    check(r.hasProj && r.hasCust, '实施进度看板也保留客户 + 项目两个联动下拉');
+    check(r.tab === 'assets' && r.hasProj && r.hasCust, '旧 board 状态兜底回硬件设备，仍保留客户 + 项目两个联动下拉');
 
     /* 7. 本地函数直测：交换客户后选项池随 state 变化 */
     r = await ev(`(() => {

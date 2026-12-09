@@ -232,146 +232,95 @@ function cleanup() {
       modal: !document.getElementById('modalLayer').hidden })`);
     check(swEnter.id === 'p2' && !swEnter.modal, '搜索后回车直接进第一条（p2）');
 
-    /* 设备与账号合并成一张卡：账号挂在它所属的设备下面，不再左右两张卡各排一列。
-     * 无头窗口默认只有 800px 宽，两栏会按断点收成一列，这里先把视口拉到桌面宽度再验并排。 */
-    await send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 1000, deviceScaleFactor: 1, mobile: false });
-    await settle();
-    /* 1440 以下先单列：两栏各只有 500 多像素时，账号行会被压成「AD…」「🔗1」半个值 */
-    const stacked = await ev(`(() => {
-      const pick = txt => Array.from(document.querySelectorAll('.card'))
-        .find(c => (((c.querySelector('.mini-title') || {}).textContent) || '').indexOf(txt) >= 0);
-      const a = pick('设备与账号'), b = pick('问题 / 待办 / 备忘');
-      if (!a || !b) return null;
-      const r1 = a.getBoundingClientRect(), r2 = b.getBoundingClientRect();
-      return { sameParent: a.parentElement === b.parentElement,
-        oneCol: Math.abs(r1.left - r2.left) < 2 && r2.bottom <= r1.top + 2 };
-    })()`);
-    check(stacked && stacked.sameParent && stacked.oneCol,
-      '窄屏（1440 以下）两张卡先单列铺满，账号行不被挤成半个值');
+    /* 设备与账号：一台设备一张卡平铺，账号直接挂在卡里（原来的「实施进度」看板并进来了）。
+     * 无头窗口默认 800px，先拉到桌面宽度再验平铺列数。 */
     await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
     await settle();
     const assetCard = await ev(`(() => {
-      const card = Array.from(document.querySelectorAll('.card'))
-        .find(c => /设备与账号/.test(((c.querySelector('.mini-title') || {}).textContent) || ''));
-      const titles = Array.from(document.querySelectorAll('.mini-title')).map(x => x.textContent.trim());
-      const blocks = Array.from(document.querySelectorAll('.dev-block')).map(b => ({
-        model: (((b.querySelector('.dev-row .ref-title') || {}).textContent) || '').trim(),
-        accs: Array.from(b.querySelectorAll('.acc-row .acc-plat')).map(x => x.textContent.trim()),
-        addAsset: (((b.querySelector('.dev-row [data-action="new-account"]') || {}).dataset) || {}).asset || '',
-        none: !!b.querySelector('.acc-none'),
-        svc: (() => {
-          const el = b.querySelector('.dev-row .dev-svc');
-          return el ? { txt: el.textContent.trim(), cls: el.className, tip: el.title } : null;
-        })(),
-        exps: Array.from(b.querySelectorAll('.acc-exp')).map(x => x.textContent.trim()),
-        orphan: /未关联设备的账号/.test(b.textContent),
-        urls: Array.from(b.querySelectorAll('.acc-row')).map(r => ({
-          plat: (((r.querySelector('.acc-plat') || {}).textContent) || '').trim(),
-          url: (((r.querySelector('.acc-url') || {}).dataset) || {}).url || '',
-          urlText: (((r.querySelector('.acc-url') || {}).textContent) || '').trim(),
-          none: !!r.querySelector('.acc-url-none')
-        }))
-      }));
-      const accRows = Array.from(document.querySelectorAll('.acc-row')).map(r => {
-        const kids = Array.from(r.children);
-        const cy = kids.map(k => { const b = k.getBoundingClientRect(); return Math.round(b.top + b.height / 2); });
+      const el = document.getElementById('pdAssets');
+      if (!el) return { has: false };
+      const cards = Array.from(el.querySelectorAll('.pab-card'));
+      const cardOf = model => {
+        const c = cards.find(x => ((x.querySelector('.pab-model') || {}).textContent || '').trim() === model);
+        if (!c) return null;
         return {
-          h: Math.round(r.getBoundingClientRect().height),
-          spread: cy.length ? Math.max.apply(null, cy) - Math.min.apply(null, cy) : 0,
-          seps: r.querySelectorAll('.acc-sep').length,
-          text: (r.textContent || '').trim(),
-          parts: kids.map(k => ({ cls: k.className, txt: (k.textContent || '').trim() }))
+          stage: ((c.querySelector('.pab-stage .tag') || {}).textContent || '').trim(),
+          accs: Array.from(c.querySelectorAll('.pab-acc-plat')).map(x => x.textContent.trim()),
+          addAsset: ((c.querySelector('.pab-acts [data-action="new-account"]') || {}).dataset || {}).asset || '',
+          none: !!c.querySelector('.pab-acc-none'),
+          svc: (() => { const s = c.querySelector('.pab-svc'); return s ? { txt: s.textContent.trim(), cls: s.className } : null; })(),
+          exps: Array.from(c.querySelectorAll('.pab-acc-exp')).map(x => x.textContent.trim()),
+          tips: Array.from(c.querySelectorAll('.pab-acc')).map(r => r.title || '')
         };
-      });
-      const issueCard = Array.from(document.querySelectorAll('.card'))
-        .find(c => (((c.querySelector('.mini-title') || {}).textContent) || '').indexOf('问题 / 待办 / 备忘') >= 0);
-      const r1 = card && card.getBoundingClientRect(), r2 = issueCard && issueCard.getBoundingClientRect();
+      };
+      const wrap = el.querySelector('.pab-cards');
+      const issue = document.querySelector('#pdIssues');
+      const r1 = el.getBoundingClientRect(), r2 = issue ? issue.getBoundingClientRect() : null;
       return {
-        has: !!card, titles,
-        pill: card ? ((card.querySelector('.count-pill') || {}).textContent || '') : '',
-        blocks,
-        accRows,
-        devBtn: (() => {
-          const b = document.querySelector('.dev-row [data-action="new-account"]');
-          return b ? { txt: (b.textContent || '').trim(), ghost: b.classList.contains('btn-ghost') } : null;
-        })(),
-        sameRowParent: !!card && !!issueCard && card.parentElement === issueCard.parentElement,
-        sideBySide: !!r1 && !!r2 && Math.abs(r1.top - r2.top) < 4 && r2.right <= r1.left + 2
+        has: true,
+        cards: cards.length,
+        cols: wrap ? getComputedStyle(wrap).gridTemplateColumns.split(' ').filter(Boolean).length : 0,
+        pill: ((el.querySelector('.mini-title .count-pill') || {}).textContent || '').trim(),
+        dev1: cardOf('ADS-X3 VM'), dev2: cardOf('NIPS-2000'),
+        orphan: ((el.querySelector('.pab-orphan') || {}).textContent || '').trim(),
+        orphanAccs: Array.from(el.querySelectorAll('.pab-orphan .pab-acc-plat')).map(x => x.textContent.trim()),
+        titles: Array.from(document.querySelectorAll('.mini-title')).map(x => x.textContent.trim()),
+        width: Math.round(r1.width),
+        issueBelow: !!r2 && r2.top >= r1.bottom - 2
       };
     })()`);
-    check(assetCard.has, '项目档案里设备与账号合并成一张「设备与账号」卡');
+    check(assetCard.has, '项目档案里有「设备与账号」看板（原「实施进度」并进来了）');
+    check(assetCard.cards === 2 && assetCard.cols >= 2,
+      '一台设备一张卡平铺成网格（' + assetCard.cards + ' 张 / ' + assetCard.cols + ' 列）');
+    check(assetCard.cols >= 2 && assetCard.width > 900, '看板占满内容宽度：' + assetCard.width + 'px');
     check(!assetCard.titles.some(t => /^硬件资产（/.test(t)) && !assetCard.titles.some(t => /^账号资产（/.test(t)),
       '不再有分开的「硬件资产」「账号资产」两张卡：' + JSON.stringify(assetCard.titles));
     check(/2 台设备 · 3 个账号/.test(assetCard.pill), '卡片头写清台数与账号数：' + assetCard.pill);
 
-    const dev1 = assetCard.blocks.find(b => b.model === 'ADS-X3 VM');
-    const dev2 = assetCard.blocks.find(b => b.model === 'NIPS-2000');
+    const dev1 = assetCard.dev1, dev2 = assetCard.dev2;
     check(dev1 && dev1.accs.join(',') === 'ADS3-X3 VM 管理台,ADS 只读',
-      '第一台设备下面直接列出它的 2 个账号：' + (dev1 && dev1.accs.join(' / ')));
-    check(dev2 && dev2.accs.length === 0 && dev2.none, '没有账号的设备给出「还没有账号」+ 就地登记入口');
-    check(dev1 && dev1.addAsset === 'as1', '设备行的「+ 账号」带上该设备 id，登记时自动挂到这台设备');
-    /* 维保截至时间直接写在设备行上：现场最常问「这台还保到什么时候」 */
-    check(dev1 && dev1.svc && /^维保至 \d{4}-\d{2}-\d{2}$/.test(dev1.svc.txt),
-      '设备行显示维保截至日期：' + JSON.stringify(dev1 && dev1.svc));
-    check(dev1 && /text-orange/.test(dev1.svc.cls) && /还剩 \d+ 天/.test(dev1.svc.tip),
-      '90 天内到期标橙、悬停给出剩余天数：' + JSON.stringify(dev1 && dev1.svc));
-    check(dev2 && dev2.svc && dev2.svc.txt === '维保期未设置' && /text-orange/.test(dev2.svc.cls),
-      '维保中却没填到期日的设备明确写「维保期未设置」，不留空白：' + JSON.stringify(dev2 && dev2.svc));
+      '第一台设备的卡里直接列出它的 2 个账号：' + (dev1 && dev1.accs.join(' / ')));
+    check(dev2 && dev2.accs.length === 0 && dev2.none, '没有账号的设备卡给出「还没有账号」+ 就地登记入口');
+    check(dev2 && dev2.addAsset === 'as2', '卡片上的登记入口带上该设备 id，登记时自动挂到这台设备');
+    /* 维保状态写在设备卡上：现场最常问「这台还保到什么时候」 */
+    check(dev1 && dev1.svc && /^剩 \d+ 天到期$/.test(dev1.svc.txt) && /is-warn/.test(dev1.svc.cls),
+      '90 天内到期的设备在卡上标橙并写清剩余天数：' + JSON.stringify(dev1 && dev1.svc));
+    check(dev2 && dev2.svc && dev2.svc.txt === '无维保期' && /is-warn/.test(dev2.svc.cls),
+      '维保中却没填到期日的设备写「无维保期」，不留空白：' + JSON.stringify(dev2 && dev2.svc));
 
-    check(dev1 && dev1.exps.length === 1 && /2027-01-31/.test(dev1.exps[0]),
-      '90 天内到期的账号在行内提示到期日：' + JSON.stringify(dev1 && dev1.exps));
-    const orphanBlock = assetCard.blocks.find(b => b.orphan);
-    check(orphanBlock && orphanBlock.exps.length === 0,
-      '远期到期（2029 年）不占行内宽度，交给账号详情与「到期与续期」');
+    check(dev1 && dev1.exps.length === 1 && /^至 \d{2}-\d{2}$/.test(dev1.exps[0]),
+      '90 天内到期的账号在卡里提示到期日：' + JSON.stringify(dev1 && dev1.exps));
+    check(!/2029/.test(assetCard.orphan), '远期到期（2029 年）不占卡片宽度，交给账号详情与「到期与续期」');
+    check(assetCard.orphanAccs.join(',') === '堡垒机', '没挂设备的账号收在「未关联设备的账号」一条里');
+    /* 卡片放不下地址：完整地址收进悬停提示，点平台名直接进账号详情 */
+    check(dev1 && dev1.tips.some(t => /https:\/\/10\.20\.1\.21/.test(t) && /超级管理员/.test(t)),
+      '账号行的悬停提示带完整登录地址与角色：' + JSON.stringify(dev1 && dev1.tips[0]));
 
-    const orphan = assetCard.blocks.find(b => b.orphan);
-    check(orphan && /堡垒机/.test(JSON.stringify(orphan.accs)), '没挂设备的账号收在「未关联设备的账号」分组里');
-
-    /* 账号行直接把登录地址摊出来：现场要的是「登哪个地址、用哪个账号」，不该再点进详情找 */
-    const accUrls = [].concat.apply([], assetCard.blocks.map(b => b.urls));
-    const admin = accUrls.find(u => u.plat === 'ADS3-X3 VM 管理台');
-    const readonly = accUrls.find(u => u.plat === 'ADS 只读');
-    check(admin && admin.url === 'https://10.20.1.21', '账号行显示登录地址（完整地址挂在按钮上）：' + JSON.stringify(admin));
-    check(admin && admin.urlText === '10.20.1.21', '展示时省掉协议头，省出宽度给用户名和状态：' + (admin && admin.urlText));
-    check(readonly && readonly.none && readonly.url === '', '没填地址的账号明确写「未填登录地址」，不留空白让人猜');
-
-    const openUrl = await ev(`(() => {
-      const btn = document.querySelector('.acc-url[data-url="https://10.20.1.21"]');
-      let opened = '';
-      const raw = window.open;
-      window.open = u => { opened = u; return null; };
-      btn.click();
-      window.open = raw;
-      return opened;
+    const openedAcc = await ev(`(() => {
+      const b = document.querySelector('.pab-acc-plat[data-id="ac1"]');
+      if (!b) return false;
+      b.click(); return true;
     })()`);
-    check(openUrl === 'https://10.20.1.21', '点账号行上的地址能直接打开登录页：' + openUrl);
+    await settle(400);
+    const accModal = await ev(`(() => {
+      const layer = document.getElementById('modalLayer');
+      const open = !!(layer && !layer.hidden);
+      const txt = open ? layer.textContent : '';
+      return { open, hasUrl: /10\\.20\\.1\\.21/.test(txt) };
+    })()`);
+    check(openedAcc && accModal.open && accModal.hasUrl, '点卡片里的平台名能打开账号详情（地址在详情里）');
+    await ev(`closeModal()`);
+    await settle(300);
 
-    /* 账号行只占一行：字段用 1px 竖线元素分隔（不是 · 这类字符，口令里出现什么字符都不会混淆） */
-    const row0 = assetCard.accRows[0] || { parts: [], spread: 99, seps: 0, text: '' };
-    const idxOf = cls => row0.parts.findIndex(p => (' ' + p.cls + ' ').indexOf(' ' + cls + ' ') >= 0);
-    check(assetCard.accRows.length > 0 && assetCard.accRows.every(r => r.spread <= 3),
-      '账号信息只占一行（不再拆成两行）：' + JSON.stringify(assetCard.accRows.map(r => r.spread)));
-    check(idxOf('acc-type') >= 0 && idxOf('acc-type') < idxOf('acc-plat') && idxOf('acc-type') < idxOf('acc-user'),
-      '账号类型排在平台与账号前面：' + row0.parts.map(p => p.txt).join(' / '));
-    check(row0.seps >= 3 && row0.text.indexOf('·') < 0,
-      '字段之间用竖线元素分隔，正文里不再混用 · 字符：竖线 ' + row0.seps + ' 条');
-    const idxUrl = row0.parts.findIndex(p => (' ' + p.cls + ' ').indexOf(' acc-url ') >= 0);
-    /* 中间隔着一个竖线元素，所以下标差 2；没有权限角色时就紧跟在账号后面 */
-    const urlAfter = idxOf('acc-role') >= 0 ? idxOf('acc-role') + 2 : idxOf('acc-user') + 2;
-    check(idxUrl > 0 && idxUrl === urlAfter,
-      '登录地址紧接着账号 / 权限角色，不再被甩到行尾：' + row0.parts.map(p => p.txt).join(' / '));
-    check(assetCard.devBtn && assetCard.devBtn.txt === '登记账号' && !assetCard.devBtn.ghost,
-      '设备行的「登记账号」是有边框的按钮、文案完整（不再和同行「N 个账号」计数长得一样）：' + JSON.stringify(assetCard.devBtn));
-
-    check(assetCard.sameRowParent && assetCard.sideBySide,
-      '设备与账号和「问题 / 待办 / 备忘」并排在同一行（左右两栏），不再各占一整行');
+    check(assetCard.issueBelow, '「问题 / 待办 / 备忘」落到设备与账号下方独占一整行');
     await send('Emulation.clearDeviceMetricsOverride');
+    await settle();
     await settle();
 
     /* 两张卡片右上角都要有快捷新增：进展表的「+ 记安排」「问题 / 待办 / 备忘」的「+ 记待办」，
      * 和下方资产卡的「+ 登记设备」一致。安排卡片已升级成全宽进展表，不在 detail-panels 内。 */
     const quick = await ev(`(() => {
-      const heads = Array.from(document.querySelectorAll('.detail-panels .card .mini-head, #projectProgressCard .mini-head'));
+      const heads = Array.from(document.querySelectorAll('#projectProgressCard .mini-head, #pdIssues .mini-head'));
       const find = txt => heads.find(h => ((h.querySelector('.mini-title') || {}).textContent || '').indexOf(txt) >= 0);
       const planHead = find('工作安排进展表'), logHead = find('问题 / 待办 / 备忘');
       const planBtn = planHead && planHead.querySelector('[data-action="new-plan"]');
@@ -400,7 +349,7 @@ function cleanup() {
     check(qp.open && qp.project === 'p2', '点「+ 记安排」直接打开新增安排并带出项目 p2（' + qp.project + '）');
     await ev(`closeModal()`);
 
-    await ev(`document.querySelector('.detail-panels [data-action="new-log"]').click()`);
+    await ev(`document.querySelector('#pdIssues [data-action="new-log"]').click()`);
     const ql = await ev(`({ open: !!document.getElementById('formLogEdit'),
       kind: (document.querySelector('#formLogEdit select[name="kind"]') || {}).value || '',
       project: (document.querySelector('#formLogEdit select[name="projectId"]') || {}).value || '' })`);
@@ -413,17 +362,26 @@ function cleanup() {
       detail: !!document.querySelector('.detail-head') })`);
     check(t3.view === 'table' && t3.rows === 3 && !t3.detail, '点击返回后回到表格总览');
 
-    await ev(`document.querySelector('[data-action="project-status"][data-value="done"]').click()`);
+    /* 状态筛选按钮已按用户要求撤掉，直接设 state 验证过滤逻辑仍生效 */
+    await ev(`state.projectStatus = 'done'; render()`);
     const t4 = await ev(`({ rows: document.querySelectorAll('.project-table tbody tr').length,
-      status: state.projectStatus })`);
+      status: state.projectStatus, hasSeg: !!document.querySelector('[data-action="project-status"]') })`);
     check(t4.status === 'done' && t4.rows === 1, '按状态筛选：已结项只剩 1 行');
-    await ev(`document.querySelector('[data-action="project-status"][data-value="all"]').click()`);
+    check(!t4.hasSeg, '项目列表不再显示状态筛选按钮（全部 / 进行中 / 暂停 / 已结项）');
+    await ev(`state.projectStatus = 'all'; render()`);
 
+    /* 从别的页面点到项目：先叠一层速览，不打断当前页面；点「打开完整档案」才进详情 */
     await ev(`openEntity('project', 'p1')`);
+    const t5peek = await ev(`({ view: state.view,
+      title: (document.querySelector('#modal .modal-title') || {}).textContent || '',
+      hasOpen: !!document.querySelector('#modal [data-action="goto"][data-select-project="p1"]') })`);
+    check(t5peek.hasOpen && /莲湾中心医院/.test(t5peek.title),
+      '从其它页面点项目先给速览（不直接换页）：' + t5peek.title + ' / ' + t5peek.view);
+    await ev(`document.querySelector('#modal [data-action="goto"][data-select-project="p1"]').click()`);
     const t5 = await ev(`({ view: state.projectView, id: state.selectedProjectId,
       name: (document.querySelector('.detail-name') || {}).textContent || '' })`);
     check(t5.view === 'detail' && t5.id === 'p1' && /莲湾中心医院/.test(t5.name),
-      '从其它页面跳转项目时直接进入完整档案');
+      '速览里点「打开完整档案」进入项目详情');
 
     /* 用户反馈：打开某项目详情后，来回切换左侧导航标签，右侧仍停在旧详情、像没刷新。
      * 期望：从左侧导航重新进入「项目档案」时回到表格总览。 */

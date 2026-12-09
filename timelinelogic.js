@@ -30,7 +30,9 @@
     const attachmentsOf = (type, id) => !id ? [] : (data.attachments || []).filter(a =>
       (a.links || []).some(x => x.type === type && x.id === id)
     ).sort((a, b) => (Number(b.uploadedAt) || 0) - (Number(a.uploadedAt) || 0));
-    const ticketsOf = p => (data.tickets || []).filter(t => t.projectId === p);
+    /* 外部支持单已并入问题：带 ticket 的 log 仍占独立的时间线类型（可按「外部支持单」筛选），
+       但载体只有一条问题，refType 指回 log，点开是同一条记录。 */
+    const ticketsOf = p => (data.logs || []).filter(l => l && l.ticket && l.projectId === p);
     const eventsOf = (type, id) => !id ? [] : (data.events || []).filter(e =>
       (e.subjectType === type && e.subjectId === id) ||
       (e.links || []).some(x => x.type === type && x.id === id)).sort((a, b) => b.at - a.at);
@@ -46,6 +48,9 @@
       });
     });
     logsOf(pid).forEach(l => {
+      /* 外部支持单在时间线里只以 ticket 类型出现（见 ticketsOf），
+         这里跳过，免得同一条问题既渲染成「登记问题」又渲染成「登记报修」 */
+      if (l.ticket) return;
       /* 小事是做完即记的流水，不是待处理的问题：单独占一个时间线类型，
          既跟着项目走，又不会混进「问题 / 待办」里被当成还要推进的事。 */
       const isWork = l.kind === 'work';
@@ -103,19 +108,23 @@
         refType: 'knowledge', refId: k.id
       });
     });
-    ticketsOf(pid).forEach(t => {
+    ticketsOf(pid).forEach(l => {
+      const tk = l.ticket || {};
       items.push({
-        at: Number(t.openedAt) || 0, kind: 'ticket',
-        title: '登记' + ((L.ticketType[t.type] || L.ticketType.fault).label) + '：' + t.title,
-        sub: '#' + (t.no || '未编号') + ' · ' + (t.vendor || ''),
-        refType: 'ticket', refId: t.id
+        at: Number(tk.openedAt) || dayStamp(l.date, 10) || Number(l.createdAt) || 0,
+        kind: 'ticket',
+        title: '登记' + ((L.ticketType[tk.type] || L.ticketType.fault).label) + '：' + l.title,
+        sub: '#' + (tk.no || '未编号') + ' · ' + (tk.vendor || ''),
+        refType: 'log', refId: l.id
       });
-      (t.updates || []).forEach(u => {
+      /* 跟进流水就这一份（存在问题的 updates 上），上面 logsOf 已跳过带 ticket 的 log，
+         所以在这里按 ticket 类型补出，保证「按外部支持单筛选」能看到完整时间线。 */
+      updatesOf(l).forEach(u => {
         items.push({
-          at: Number(u.at) || 0, kind: 'ticket',
+          at: Number(u.at) || dayStamp(u.date, 10), kind: 'ticket',
           title: '支持单跟进：' + (tlClip(u.text, 42) || '追加跟进'),
-          sub: (L.ticketStatus[u.status] || {}).label || '',
-          refType: 'ticket', refId: t.id
+          sub: (L.logStatus[u.status] || L.ticketStatus[u.status] || {}).label || '',
+          refType: 'log', refId: l.id
         });
       });
     });

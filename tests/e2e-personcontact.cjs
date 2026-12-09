@@ -131,7 +131,8 @@ function cleanup() {
     await ev(`(() => {
       closeModal();
       openProjectModal();
-      const btn = document.querySelector('#formProject [data-action="person-add-full"]');
+      /* 项目经理那个「+ 新增」现在也走完整档案，必须按回填字段点名，别抓第一个 */
+      const btn = document.querySelector('#formProject [data-action="person-add-full"][data-return-field="contactId"]');
       btn.click();
     })()`);
     const personForm = await ev(`(() => {

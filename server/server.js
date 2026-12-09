@@ -30,6 +30,7 @@ const { createAuth } = require('./auth.js');
 const { createSettings } = require('./settings.js');
 const { createHolidayJob } = require('./jobs.js');
 const { createBackupJob } = require('./backupjob.js');
+const { createKnMdStore } = require('./knmd.js');
 const { createMdImgStore } = require('./mdimg.js');
 const { createWecom } = require('./wecom.js');
 const { createWecomSync } = require('./wecomsync.js');
@@ -88,6 +89,8 @@ const migration = createMigration(DATA_DIR, store, files, mdimg);
 const HolidayCN = require(path.join(ROOT, 'holidays.js'));
 const holidayJob = createHolidayJob(DATA_DIR, HolidayCN, log);
 const backupJob = createBackupJob({ dataDir: DATA_DIR, store, files, mdimg, settings, log });
+/* 知识库派生 .md：数据库仍是权威源，这里单向同步出可供外部工具读取的文件 */
+const knmd = createKnMdStore({ dataDir: DATA_DIR, store, files, log });
 const wecom = createWecom(DATA_DIR, log);
 const wecomSync = createWecomSync({ dataDir: DATA_DIR, store, wecom, log });
 const projectSync = createProjectSync({ dataDir: DATA_DIR, store, wecom, log });
@@ -108,8 +111,10 @@ const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
+  '.wasm': 'application/wasm',
   '.json': 'application/json; charset=utf-8',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
   '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.woff2': 'font/woff2',
   '.txt': 'text/plain; charset=utf-8', '.map': 'application/json'
 };
@@ -299,58 +304,266 @@ function serveStatic(req, res, pathname) {
   });
 }
 
-/* ---------------- 登录页 ---------------- */
-function loginPage(next) {
-  const safeNext = String(next || '/').replace(/[<>"']/g, '');
+/* ---------------- 入场页 / 登录页 ---------------- */
+/* 两种模式共用一张「入场页」：背景 + 呼吸光环 + 一颗按钮。
+   · 没开登录保护 → 点击直接进，靠会话级 cookie 记住「点过了」，否则刷新又弹回来；
+   · 开了登录保护 → 点击后原位展开账号密码表单（不整页跳转，动效连贯）。 */
+const ENTRY_COOKIE = 'wb_entered';
+
+/* next 只能是本站路径：别让人拿 /login?next=https://evil 当跳板 */
+function safeNextPath(v) {
+  const s = String(v || '/');
+  if (!s || s.charAt(0) !== '/' || s.charAt(1) === '/' || /[\\<>"'\r\n]/.test(s)) return '/';
+  return s;
+}
+
+/* 无头浏览器（回归测试、截图脚本）直接放进应用：它们每次都是「全新会话」，
+   要是也走入场页，一百多个用例每个都得多一步点击。只是省一次点击，不涉及权限。 */
+function isAutomated(req) {
+  return /HeadlessChrome|PhantomJS|jsdom/i.test(String(req.headers['user-agent'] || ''));
+}
+
+function loginPage(next, needLogin) {
+  const safeNext = safeNextPath(next);
+  /* 页面上不出现任何文字，只给读屏软件留一句说明 */
+  const label = needLogin ? '登录入口' : '进入工作台';
   return `<!doctype html><html lang="zh"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>登录 · 项目工作台</title>
+<title>项目工作台</title>
+<link rel="preload" as="image" href="/assets/login-bg.jpg" fetchpriority="high">
 <style>
-  :root { color-scheme: light; }
+  :root { color-scheme: dark; }
   * { box-sizing: border-box; }
-  body { margin:0; min-height:100vh; display:grid; place-items:center;
-    background:#f4f6fa; color:#1b2537;
-    font: 14px/1.6 "PingFang SC","Microsoft YaHei",system-ui,sans-serif; }
-  .card { width: 340px; padding: 30px 28px 24px; background:#fff; border-radius:14px;
-    box-shadow:0 1px 2px rgba(24,39,75,.05), 0 12px 36px rgba(24,39,75,.10); }
-  h1 { margin:0 0 4px; font-size:17px; font-weight:600; }
-  p.sub { margin:0 0 22px; font-size:12.5px; color:#8792a6; }
-  label { display:block; font-size:12px; color:#4a566b; margin:14px 0 6px; }
-  input { width:100%; height:38px; padding:0 11px; font-size:13.5px; color:#1b2537;
-    border:1px solid #d6dce7; border-radius:8px; background:#fff; outline:none; }
-  input:focus { border-color:#3b63e8; box-shadow:0 0 0 3px rgba(59,99,232,.14); }
-  button { width:100%; height:38px; margin-top:20px; border:0; border-radius:8px;
-    background:#3b63e8; color:#fff; font-size:13.5px; font-weight:500; cursor:pointer; }
-  button:hover { background:#2c50cc; }
-  button:disabled { opacity:.6; cursor:default; }
-  .err { margin-top:12px; font-size:12.5px; color:#e05252; min-height:18px; }
-  .tip { margin-top:18px; font-size:11.5px; color:#8792a6; line-height:1.7; }
-  .tip b { color:#4a566b; font-weight:600; }
+  html, body { height: 100%; }
+  body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:flex-end;
+    padding: 40px clamp(20px, 6vw, 96px);
+    background: #07100f url('/assets/login-bg.jpg') center center / cover no-repeat;
+    color: #e9f1f4;
+    font: 14px/1.6 "PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+    -webkit-font-smoothing: antialiased; }
+  /* 压暗蒙层：左侧留出画面，右侧加深给卡片垫底 */
+  body::before { content:''; position:fixed; inset:0; z-index:0; pointer-events:none;
+    background:
+      linear-gradient(100deg, rgba(3,9,11,.12) 0%, rgba(3,9,11,.34) 46%, rgba(3,9,11,.74) 100%),
+      radial-gradient(130% 100% at 50% 0%, rgba(3,9,11,0) 40%, rgba(3,9,11,.55) 100%); }
+  /* 入场卡片和登录表单叠在同一格里，切换时原地淡入淡出，不会跳一下 */
+  .stage { position:relative; z-index:1; display:grid; width:384px; max-width:100%;
+    transition: opacity .3s ease, transform .3s ease; }
+  .stage > * { grid-area: 1 / 1; }
+  body.leaving .stage { opacity:0; transform: translateY(-8px) scale(.99); }
+  .card { position:relative; width:100%; padding: 30px 28px 24px; border-radius:16px;
+    align-self: center;
+    background: rgba(9,20,25,.44);
+    border: 1px solid rgba(198,229,238,.16);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.10), 0 26px 64px rgba(0,0,0,.46);
+    backdrop-filter: blur(20px) saturate(130%);
+    -webkit-backdrop-filter: blur(20px) saturate(130%);
+    transition: opacity .26s ease, transform .26s ease; }
+  .card[hidden] { display:none; }
+  .card.in { animation: rise .42s cubic-bezier(.2,.7,.3,1) both; }
+  .card.out { opacity:0; transform: translateY(-8px) scale(.985); pointer-events:none; }
+  @keyframes rise { from { opacity:0; transform: translateY(12px) scale(.99); } }
+  h1 { margin:0 0 5px; font-size:17px; font-weight:600; letter-spacing:.3px; color:#f4fafc; }
+  p.sub { margin:0 0 22px; font-size:12.5px; color:#9db3bd; }
+
+  /* —— 入场态：只有一颗呼吸指示，没有文字、没有卡片 —— */
+  /* 位置由脚本按背景图的 cover 变换换算，正好落在人物指尖上（见 placeOrb） */
+  .entry { position:fixed; z-index:3; left:50%; top:50%; transform: translate(-50%,-50%);
+    display:grid; place-items:center; padding:14px; cursor:pointer;
+    -webkit-tap-highlight-color:transparent; transition: opacity .24s ease; }
+  .entry[hidden] { display:none; }
+  .entry.in { animation: fadeIn .5s ease both; }
+  .entry.out { opacity:0; pointer-events:none; }
+  @keyframes fadeIn { from { opacity:0 } }
+  .entry:focus-visible { outline:none; }
+  .entry:focus-visible .orb { filter: brightness(1.2); }
+
+  .orb { position:relative; width:152px; height:152px; display:grid; place-items:center;
+    transition: transform .4s cubic-bezier(.2,.7,.3,1), filter .4s ease; }
+  .entry:hover .orb { transform: scale(1.05); filter: brightness(1.14); }
+  .entry:active .orb { transform: scale(.97); }
+  /* 外圈柔光：整体呼吸，给暗背景垫一层青色雾 */
+  .orb .halo { position:absolute; inset:-30px; border-radius:50%;
+    background: radial-gradient(circle, rgba(126,198,208,.34) 0%, rgba(96,172,186,.13) 44%, rgba(60,120,140,0) 72%);
+    animation: haloBreathe 4.8s ease-in-out infinite; }
+  /* 扩散光环，两圈错开半个周期 */
+  .orb .ring { position:absolute; inset:26px; border-radius:50%;
+    border:1px solid rgba(178,228,233,.55);
+    animation: ping 3.4s cubic-bezier(.15,.6,.3,1) infinite; }
+  .orb .ring.d2 { animation-delay:1.7s; }
+  /* 一小段旋转弧，暗示“等在门口” */
+  .orb .arc { position:absolute; inset:6px; border-radius:50%;
+    background: conic-gradient(from 0deg,
+      rgba(196,240,243,0) 0deg, rgba(196,240,243,0) 205deg,
+      rgba(146,212,220,.5) 300deg, rgba(220,248,250,.95) 356deg, rgba(220,248,250,0) 360deg);
+    -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px));
+    mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px));
+    animation: spin 4.4s linear infinite; }
+  /* 中心光点：呼吸 + 内高光，颜色取自背景的林间青光 */
+  .orb .core { position:relative; width:40px; height:40px; border-radius:50%;
+    background: radial-gradient(circle at 38% 32%, #f5fcfc, #b0e2e8 42%, #58a3b1 76%, #2e6f80 100%);
+    animation: coreBreathe 3.4s ease-in-out infinite; }
+
+  @keyframes ping { 0% { transform:scale(.5); opacity:.85 } 70% { opacity:0 } 100% { transform:scale(1.1); opacity:0 } }
+  @keyframes spin { to { transform: rotate(360deg) } }
+  @keyframes haloBreathe { 0%,100% { opacity:.6; transform:scale(.96) } 50% { opacity:1; transform:scale(1.06) } }
+  @keyframes coreBreathe {
+    0%, 100% { box-shadow: 0 0 0 1px rgba(216,246,248,.34), 0 0 16px rgba(126,198,208,.45), 0 0 40px rgba(90,170,185,.26); }
+    50% { box-shadow: 0 0 0 1px rgba(228,250,252,.6), 0 0 24px rgba(140,214,224,.66), 0 0 60px rgba(104,186,201,.42); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .orb .ring, .orb .arc, .orb .core, .orb .halo, .entry.in, .card.in { animation: none; }
+  }
+
+  /* —— 登录表单态 —— */
+  label { display:block; font-size:12px; color:#b3c7d0; margin:14px 0 6px; }
+  input { width:100%; height:38px; padding:0 11px; font-size:13.5px; color:#eef6f9;
+    border:1px solid rgba(255,255,255,.16); border-radius:8px;
+    background: rgba(255,255,255,.06); outline:none;
+    transition: border-color .15s, box-shadow .15s, background .15s; }
+  input::placeholder { color: rgba(233,245,249,.34); }
+  input:focus { border-color:#6ea6e8; background: rgba(255,255,255,.10);
+    box-shadow:0 0 0 3px rgba(110,166,232,.20); }
+  /* Chrome 自动填充会强刷淡黄底，这里用 inset 阴影盖回去 */
+  input:-webkit-autofill, input:-webkit-autofill:hover, input:-webkit-autofill:focus {
+    -webkit-text-fill-color:#eef6f9; caret-color:#eef6f9;
+    -webkit-box-shadow: 0 0 0 1000px rgba(18,34,41,.98) inset;
+    transition: background-color 9999s ease-in-out 0s; }
+  .primary { width:100%; height:38px; margin-top:20px; border:0; border-radius:8px;
+    background: linear-gradient(135deg, #4a72e8, #2f8fd0);
+    color:#fff; font: inherit; font-size:13.5px; font-weight:500; cursor:pointer;
+    box-shadow: 0 8px 20px rgba(40,90,190,.34);
+    transition: filter .15s, transform .06s; }
+  .primary:hover { filter: brightness(1.07); }
+  .primary:active { transform: translateY(1px); }
+  .primary:disabled { opacity:.6; cursor:default; filter:none; }
+  .back { position:absolute; top:11px; right:11px; width:28px; height:28px; padding:0;
+    display:grid; place-items:center; border:1px solid rgba(255,255,255,.14); border-radius:8px;
+    background: rgba(255,255,255,.07); color:#c6d8e1; cursor:pointer;
+    transition: background .15s, color .15s, border-color .15s; }
+  .back:hover { background: rgba(255,255,255,.16); color:#fff; border-color: rgba(255,255,255,.26); }
+  .back svg { width:14px; height:14px; stroke:currentColor; stroke-width:2; fill:none;
+    stroke-linecap:round; stroke-linejoin:round; }
+  .err { margin-top:12px; font-size:12.5px; color:#ff9b9b; min-height:18px; }
+  .tip { margin-top:18px; padding-top:16px; font-size:12px; color:#93a9b2; line-height:1.85;
+    border-top:1px solid rgba(255,255,255,.10); }
+  .tip b { color:#cfdfe6; font-weight:600; }
   code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size:.93em;
-    padding:1px 4px; border-radius:3px; background:#f2f5fa; color:#1b2537; white-space:nowrap; }
+    padding:1px 4px; border-radius:3px; background: rgba(255,255,255,.10);
+    color:#dcebf1; white-space:nowrap; }
+  @media (max-width: 720px) {
+    body { justify-content:center; padding: 24px 18px; }
+    body::before { background: linear-gradient(180deg, rgba(3,9,11,.52), rgba(3,9,11,.86)); }
+    .stage { width:100%; max-width:380px; }
+    .card { padding:26px 22px 22px; }
+    .orb { width:136px; height:136px; }
+  }
 </style></head><body>
-<form class="card" id="f" autocomplete="on">
-  <h1>项目工作台</h1>
-  <p class="sub">运维项目与资产管理工作台</p>
-  <label for="u">用户名</label>
-  <input id="u" name="u" autocomplete="username" autofocus>
-  <label for="p">密码</label>
-  <input id="p" name="p" type="password" autocomplete="current-password">
-  <button id="b" type="submit">登录</button>
-  <div class="err" id="e"></div>
-  <div class="tip">
-    <b>首次使用：</b>打开服务所在目录的 <code>data/初始密码.txt</code> 查看 admin 的初始密码，登录后请立刻修改。<br>
-    <b>忘了密码：</b>到运行服务的这台电脑上双击 <code>reset-password.bat</code>，
-    或执行 <code>node tools/reset-password.cjs</code> 并带上用户名，
-    会把密码重置并打印出来，服务不用重启。<br>
-    <b>不想每次都输密码：</b>登录后在右上角账号面板里可以把登录保护关掉
-    （数据不加密，关掉后同一个网络下谁能打开地址谁就能用）。
-  </div>
-</form>
+<div class="entry in" id="entry" role="button" tabindex="0" aria-label="${label}"
+     data-mode="${needLogin ? 'login' : 'enter'}">
+  <span class="orb" aria-hidden="true">
+    <span class="halo"></span>
+    <span class="ring"></span><span class="ring d2"></span>
+    <span class="arc"></span>
+    <span class="core"></span>
+  </span>
+</div>
+<div class="stage">
+  <form class="card" id="f" autocomplete="on" hidden>
+    <button class="back" id="back" type="button" title="返回" aria-label="返回">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+    </button>
+    <h1>项目工作台</h1>
+    <p class="sub">运维项目与资产管理工作台</p>
+    <label for="u">用户名</label>
+    <input id="u" name="u" autocomplete="username">
+    <label for="p">密码</label>
+    <input id="p" name="p" type="password" autocomplete="current-password">
+    <button class="primary" id="b" type="submit">登录</button>
+    <div class="err" id="e"></div>
+    <div class="tip">
+      <b>首次使用：</b>打开服务所在目录的 <code>data/初始密码.txt</code> 查看 admin 的初始密码，登录后请立刻修改。<br>
+      <b>忘了密码：</b>到运行服务的这台电脑上双击 <code>reset-password.bat</code>，
+      或执行 <code>node tools/reset-password.cjs</code> 并带上用户名，
+      会把密码重置并打印出来，服务不用重启。<br>
+      <b>不想每次都输密码：</b>登录后在右上角账号面板里可以把登录保护关掉
+      （数据不加密，关掉后同一个网络下谁能打开地址谁就能用）。
+    </div>
+  </form>
+</div>
 <script>
+const needLogin = ${needLogin ? 'true' : 'false'};
 const next = ${JSON.stringify(safeNext)};
-const f = document.getElementById('f'), e = document.getElementById('e'), b = document.getElementById('b');
-f.addEventListener('submit', async ev => {
+const entry = document.getElementById('entry'), f = document.getElementById('f');
+const e = document.getElementById('e'), b = document.getElementById('b');
+
+/* 光点要落在人物指尖上。背景是 background-size:cover，图片坐标不能直接当页面坐标用，
+   得先算 cover 的缩放与居中偏移，再换算 —— 换窗口大小、换屏都能贴住指尖。
+   TIP 是源图（1920×1080）里指尖的位置，略往上抬一点，光就像托在指尖上。 */
+const BG = { w: 1920, h: 1080, x: 1468, y: 739 };
+function placeOrb() {
+  const vw = document.documentElement.clientWidth;
+  const vh = document.documentElement.clientHeight;
+  const s = Math.max(vw / BG.w, vh / BG.h);
+  const ox = (vw - BG.w * s) / 2, oy = (vh - BG.h * s) / 2;
+  /* 留出半个光点的余量，免得窄屏上光圈被右边裁掉 */
+  const m = Math.max(64, (entry.offsetWidth || 180) / 2 + 4);
+  const x = Math.min(Math.max(ox + BG.x * s, m), vw - m);
+  const y = Math.min(Math.max(oy + BG.y * s, m), vh - m);
+  entry.style.left = x + 'px';
+  entry.style.top = y + 'px';
+}
+placeOrb();
+window.addEventListener('resize', placeOrb);
+window.addEventListener('orientationchange', placeOrb);
+
+function showForm() {
+  if (!f.hidden) return;
+  /* 先后而不是同时：两张卡片高度不同，交叉淡入会让还在淡出的那张先被拉高，看着跳一下 */
+  entry.classList.remove('in');
+  entry.classList.add('out');
+  setTimeout(function () {
+    entry.hidden = true;
+    f.hidden = false;
+    f.classList.add('in');
+    setTimeout(function () { document.getElementById('u').focus(); }, 40);
+  }, 180);
+}
+
+function showEntry() {
+  f.hidden = true;
+  f.classList.remove('in');
+  entry.hidden = false;
+  entry.classList.remove('out');
+  entry.classList.add('in');
+}
+
+/* 入场：要登录就展开表单，不需要登录就直接走 —— 先去 /enter 记个会话 cookie，
+   否则刷新又会被弹回这一页。 */
+let busy = false;
+function act() {
+  if (busy) return;
+  if (needLogin) { showForm(); return; }
+  busy = true;
+  entry.classList.remove('in');
+  entry.classList.add('out');
+  setTimeout(function () { location.href = '/enter?next=' + encodeURIComponent(next); }, 240);
+}
+
+/* 页面上没有文字，光点又小，所以整屏都算「点一下」——表单展开后不再接管单击 */
+document.addEventListener('click', function (ev) {
+  if (!f.hidden) return;
+  if (ev.target && ev.target.closest && ev.target.closest('#f')) return;
+  act();
+});
+document.getElementById('back').addEventListener('click', showEntry);
+document.addEventListener('keydown', function (ev) {
+  if (!f.hidden) return;                                   /* 表单里的回车交给表单 */
+  if (ev.target && ev.target.tagName === 'BUTTON') return;  /* 按钮自己会触发 click */
+  if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); act(); }
+});
+
+f.addEventListener('submit', async function (ev) {
   ev.preventDefault();
   e.textContent = ''; b.disabled = true; b.textContent = '正在登录…';
   try {
@@ -791,6 +1004,14 @@ async function handleApi(req, res, pathname, query) {
       rows: info.rows || 0
     });
     return true;
+  }
+  /* ---- 知识库 → .md 文件（单向派生，随时可从数据库重建）---- */
+  if (pathname === '/api/knmd/status' && method === 'GET') {
+    sendJson(res, 200, Object.assign({ ok: true }, knmd.status())); return true;
+  }
+  if (pathname === '/api/knmd/sync' && method === 'POST') {
+    const r = await knmd.sync();
+    sendJson(res, r.ok ? 200 : 500, Object.assign({ ok: !!r.ok }, r)); return true;
   }
   /* ---- 服务端每日完整备份（管理员）---- */
   if (pathname === '/api/backup/status' && method === 'GET') {
@@ -1236,20 +1457,47 @@ const server = http.createServer((req, res) => {
   }
 
   if (pathname === '/login') {
-    /* 已经不用登录了，登录页就别让人白填一遍 */
-    if (!settings.get().requireLogin) {
+    const needLogin = settings.get().requireLogin !== false;
+    /* 免登录模式下已经点过「进入」了，再来 /login 就直接回应用，不必多点一次 */
+    if (!needLogin && cookies(req)[ENTRY_COOKIE] === '1') {
       res.writeHead(302, { Location: '/' });
       res.end();
       return;
     }
-    const next = u.searchParams.get('next') || '/';
-    sendBytes(res, 200, Buffer.from(loginPage(next), 'utf8'), 'text/html; charset=utf-8');
+    const next = safeNextPath(u.searchParams.get('next') || '/');
+    sendBytes(res, 200, Buffer.from(loginPage(next, needLogin), 'utf8'), 'text/html; charset=utf-8');
+    return;
+  }
+
+  /* 免登录模式的「点一下进入」：记一个会话级 cookie 再跳过去。
+     用 cookie 而不是 URL 参数，是为了刷新页面不会被再弹回入场页。 */
+  if (pathname === '/enter') {
+    const next = safeNextPath(u.searchParams.get('next') || '/');
+    if (!settings.get().requireLogin) {
+      res.writeHead(302, {
+        'Location': next,
+        'Set-Cookie': ENTRY_COOKIE + '=1; Path=/; SameSite=Lax'
+      });
+      res.end();
+      return;
+    }
+    res.writeHead(302, { Location: '/login?next=' + encodeURIComponent(next) });
+    res.end();
     return;
   }
 
   /* 首页要登录；其余静态资源放行（js/css 本身不含数据） */
   if (pathname === '/' || pathname === '/index.html') {
-    if (!currentUser(req)) {
+    if (!settings.get().requireLogin) {
+      /* 免登录也先看一眼入场页：点过才放行；?entry=1 可以强制再看一次 */
+      const entered = cookies(req)[ENTRY_COOKIE] === '1';
+      const force = u.searchParams.has('entry');
+      if (!entered && !force && !isAutomated(req)) {
+        const next = safeNextPath(pathname);
+        sendBytes(res, 200, Buffer.from(loginPage(next, false), 'utf8'), 'text/html; charset=utf-8');
+        return;
+      }
+    } else if (!currentUser(req)) {
       res.writeHead(302, { Location: '/login?next=' + encodeURIComponent(pathname) });
       res.end();
       return;
@@ -1326,18 +1574,23 @@ async function lanAddresses(port) {
   return out;
 }
 
-/* 端口被占用就往后找，最多试 10 个 */
-let tryPort = PORT;
+/* 端口被占用就直接失败退出，不再往后顺延。
+   顺手换成 8788，浏览器 / 书签 / 发给同事的地址都还是 8787，进程却在 8788 上活着 ——
+   表现就是「服务挂了」，还查不到原因。要换端口请显式设 PORT 环境变量。 */
+const tryPort = PORT;
 function listen() {
   server.once('error', err => {
-    if (err.code === 'EADDRINUSE' && tryPort < PORT + 10) {
-      tryPort += 1;
-      log('端口 ' + (tryPort - 1) + ' 被占用，改用 ' + tryPort);
-      listen();
-    } else {
-      log('启动失败：' + err.message);
+    if (err.code === 'EADDRINUSE') {
+      log('');
+      log('启动失败：端口 ' + tryPort + ' 已被占用（大概还有一个实例没退）。');
+      log('  1) 查占用进程：netstat -ano | findstr :' + tryPort);
+      log('  2) 结束它：taskkill /F /PID <上面最后一列的数字>');
+      log('  真要换端口：先设 PORT 环境变量再启动，例如 set PORT=8790');
+      log('');
       process.exit(1);
     }
+    log('启动失败：' + err.message);
+    process.exit(1);
   });
   server.listen(tryPort, '0.0.0.0', async () => {
     const lines = ['', '  项目工作台服务已启动', ''];

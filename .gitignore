@@ -22,3 +22,8 @@ desktop.ini
 
 # 测试过程中生成的临时脚本
 tests/.tmp*
+.tmp_*.cjs
+tools/tmp-*.cjs
+
+# 代码备份快照（可达数十 MB，不进仓库）
+.backup/

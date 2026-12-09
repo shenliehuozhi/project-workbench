@@ -134,7 +134,7 @@ function cleanup() {
     const a2 = await stateOf('#formPlan [name="title"]');
     check(a2.tabOn === 'edit' && !a2.taHidden && a2.pvHidden, '点「编辑」切回编辑态，可继续修改');
 
-    /* 2. 工作反馈：现场情况已填默认预览；卡点说明空内容保持编辑态 */
+    /* 2. 工作反馈：现场情况已填默认预览，点「编辑」可改 */
     await ev(`(() => { openPlanFeedbackModal('pl1'); return true; })()`);
     const b1 = await stateOf('#pfCase');
     check(!!b1 && b1.marked && b1.tabOn === 'preview' && b1.taHidden && !b1.pvHidden,
@@ -143,9 +143,6 @@ function cleanup() {
     await ev(`(() => { document.querySelector('#pfCase').closest('.md-edit').querySelector('[data-md-tab="edit"]').click(); return true; })()`);
     const b2 = await stateOf('#pfCase');
     check(b2.tabOn === 'edit' && !b2.taHidden, '现场情况点「编辑」可改');
-    const c1 = await stateOf('#pfCauseNote');
-    check(!!c1 && c1.marked && c1.tabOn === 'edit' && !c1.taHidden,
-      '卡点说明为空时保持编辑态，不影响录入');
 
     /* 3. 新建安排（工作内容空）保持编辑态 */
     await ev(`(() => { openPlanModal(null, todayKey(), 'p1', 'morning', 'work'); return true; })()`);

@@ -38,6 +38,11 @@ function abatchManualOf(row) {
   }
   return null;
 }
+/* 这批设备有没有「值得拦一下」的内容：选了证书、加过行都算（预铺是空的，直接关不该打扰） */
+function abatchHasContent() {
+  if (!abatchState) return false;
+  return (abatchState.entries || []).length > 0 || (abatchState.pending || []).length > 0;
+}
 function openAssetBatchModal() {
   if (!DATA.projects.length) { toast('请先新建一个项目'); openProjectModal(); return; }
   /* 批次归属由用户自己选，不跟当前筛选 / 上次选中的项目走 */
@@ -545,14 +550,130 @@ async function confirmAssetBatch() {
  */
 let accBatchState = null;
 function accBatchProject() { return accBatchState ? projectById(accBatchState.projectId) : null; }
-/* 项目下设备的产品类别（去重）→ 作为「平台 / 系统」默认值，跟产品类型一致 */
+
+/* ============ 批量录入账号：防误关 + 草稿 ============
+ * 表格里的控件全带 data-no-draft（整表会重绘，通用草稿按「位置」比对会错位），
+ * 所以通用机制看不见它们 —— 这里按「行数据」单独判断脏值和存草稿：
+ * 手滑点到遮罩 / 按 Esc / 点错项目，都不会把填了半天的行弄丢。 */
+const ACCBATCH_DRAFT_KEY = 'wbTableDraft:accbatch';
+let accBatchDraftTimer = 0;
+/* 有没有「用户填过 / 动过」的东西：预铺的空行、自动带出的登录地址都不算 */
+function accBatchHasContent() {
+  if (!accBatchState) return false;
+  if (accBatchState.touched) return true;
+  return accBatchState.rows.some(r =>
+    String(r.username || '').trim() || String(r.credential || '').trim() ||
+    String(r.role || '').trim() || String(r.note || '').trim() ||
+    (String(r.url || '').trim() && r.urlAuto === false));
+}
+/* 真正填了账号名的行数：只加了空行不算「填过」 */
+/* 真正能录的行数：平台 + 账号名都有。确认按钮上直接写条数，
+   一行都没填时按钮就写着「0 条」，不用等提交才知道录不进去 */
+function accBatchReadyRows() {
+  if (!accBatchState) return [];
+  return accBatchState.rows.filter(r =>
+    String(r.platform || '').trim() && String(r.username || '').trim());
+}
+function accBatchCountFilled() {
+  if (!accBatchState) return 0;
+  return accBatchState.rows.filter(r => String(r.username || '').trim() ||
+    String(r.credential || '').trim() || String(r.note || '').trim()).length;
+}
+/* 把缺账号 / 平台的行标出来，返回第一个该补的输入框（提交失败时直接把光标落上去） */
+function accBatchFlagMissing() {
+  if (!accBatchState) return null;
+  let firstUser = null, firstPlat = null;
+  const mark = (field, need) => {
+    document.querySelectorAll('#accBatchTableWrap [data-accbatch-field="' + field + '"]').forEach(el => {
+      const r = accBatchState.rows.find(x => x.eid === el.dataset.eid);
+      if (!r) return;
+      const bad = need(r);
+      el.classList.toggle('field-error', bad);
+      const td = el.closest('td');
+      if (td) { td.classList.toggle('accb-need', bad); td.classList.remove('accb-dup'); }
+      const tr = el.closest('tr');
+      if (tr) tr.classList.remove('accb-dup-row');
+      if (bad && field === 'username' && !firstUser) firstUser = el;
+      if (bad && field === 'platform' && !firstPlat) firstPlat = el;
+    });
+  };
+  mark('platform', r => !String(r.platform || '').trim());
+  mark('username', r => !String(r.username || '').trim());
+  return firstUser || firstPlat;
+}
+function accBatchDraftSave(now) {
+  if (!accBatchState) return;
+  clearTimeout(accBatchDraftTimer);
+  const write = () => {
+    if (!accBatchState) return;
+    if (!accBatchHasContent()) { accBatchDraftDrop(); return; }
+    const payload = {
+      t: Date.now(), projectId: accBatchState.projectId,
+      platform: accBatchState.platform, rows: accBatchState.rows
+    };
+    try { localStorage.setItem(ACCBATCH_DRAFT_KEY, JSON.stringify(payload)); }
+    catch (e) { /* 存不下就算了，不影响录入 */ }
+  };
+  if (now) write();
+  else accBatchDraftTimer = setTimeout(write, 600);
+}
+function accBatchDraftLoad() {
+  try {
+    const raw = localStorage.getItem(ACCBATCH_DRAFT_KEY);
+    if (!raw) return null;
+    const d = JSON.parse(raw);
+    if (!d || !Array.isArray(d.rows) || !d.rows.length) return null;
+    if (Date.now() - (d.t || 0) > DRAFT_TTL) { accBatchDraftDrop(); return null; }
+    return d;
+  } catch (e) { return null; }
+}
+function accBatchDraftDrop() {
+  clearTimeout(accBatchDraftTimer);
+  try { localStorage.removeItem(ACCBATCH_DRAFT_KEY); } catch (e) { /* 忽略 */ }
+}
+/* 边打边记：不重绘、不失焦，只把值写进 state 并排一次落盘 */
+function accBatchFieldTyped(el) {
+  if (!accBatchState || !el || !el.dataset) return;
+  const row = accBatchState.rows.find(r => r.eid === el.dataset.eid);
+  if (!row) return;
+  const field = el.dataset.accbatchField;
+  if (field === 'url' && el.value !== row.url) row.urlAuto = false;
+  row[field] = el.value;
+  /* 补上账号 / 平台后立刻撤掉红框和「还没填」的提示，按钮上的条数也跟着涨 */
+  if (field === 'username' || field === 'platform') {
+    if (String(el.value || '').trim()) {
+      el.classList.remove('field-error');
+      const td = el.closest('td');
+      if (td) td.classList.remove('accb-need');
+    }
+    if (/^还没有可录入的账号/.test(accBatchState.msg || '') && accBatchReadyRows().length) {
+      accBatchState.msg = '';
+      const box = document.getElementById('accBatchMsg');
+      if (box) box.textContent = '';
+      /* 刚弹出「一条都录不进去」的警告，补上台账号后就收掉，别让它继续挂着吓人 */
+      const t = document.getElementById('toast');
+      if (t && !t.hidden && /还没填「账号/.test((t.querySelector('.toast-msg') || {}).textContent || '')) {
+        if (typeof hideToast === 'function') hideToast(); else t.hidden = true;
+      }
+    }
+    accBatchSyncConfirmBtn();
+  }
+  accBatchState.touched = true;
+  accBatchDraftSave(false);
+}
+/* 项目下设备的产品类别 → 取出现最多的那个当「平台 / 系统」默认值。
+   以前把多个类别用「、」拼成一串（ADS、ADSDS），既不是一个能用的平台名，
+   点「应用到全部行」还会把这串字写进每台设备的平台字段。 */
 function accBatchPlatformDefault(pid) {
-  const seen = [];
+  const cnt = {};
+  let best = '';
   assetsOf(pid).forEach(a => {
     const c = String(a.category || '').trim();
-    if (c && seen.indexOf(c) < 0) seen.push(c);
+    if (!c) return;
+    cnt[c] = (cnt[c] || 0) + 1;
+    if (!best || cnt[c] > cnt[best]) best = c;
   });
-  return seen.join('、');
+  return best;
 }
 function accBatchRowOf(assetId, platform) {
   const a = assetId ? assetById(assetId) : null;
@@ -575,6 +696,23 @@ function accBatchSeedRows(pid) {
 }
 function openAccountBatchModal(presetProject) {
   if (!DATA.projects.length) { toast('请先新建一个项目'); openProjectModal(); return; }
+  /* 上次没提交的行还在本机：直接捞回来，别让用户从头再填一遍。
+     指定了项目（从某个项目/设备点进来）就按指定的来，不拿别的项目的旧草稿顶掉。 */
+  const draft = presetProject ? null : accBatchDraftLoad();
+  if (draft && !projectById(draft.projectId)) accBatchDraftDrop();
+  if (draft && projectById(draft.projectId)) {
+    accBatchState = {
+      projectId: draft.projectId,
+      platform: draft.platform != null ? draft.platform : accBatchPlatformDefault(draft.projectId),
+      rows: draft.rows, touched: true, msg: '', draftAt: draft.t
+    };
+    openModal(accBatchModalHtml());
+    const m = document.getElementById('modal');
+    if (m) m.classList.add('modal-max', 'modal-xxl');
+    accBatchRefresh();
+    /* 顶部那条「已恢复」说明已经讲清楚了，不再叠一个 toast */
+    return;
+  }
   /* 直接带出当前筛选的项目（用户先过滤项目再批量录入），没有筛选则留空自己选 */
   const pid = presetProject || (state.assetProject && state.assetProject !== 'all' ? state.assetProject : '');
   accBatchState = { projectId: pid, platform: accBatchPlatformDefault(pid), rows: [], msg: '' };
@@ -587,9 +725,16 @@ function openAccountBatchModal(presetProject) {
 function accBatchModalHtml() {
   const p = accBatchProject();
   const n = assetsOf(accBatchState.projectId).length;
+  const draftBar = accBatchState.draftAt
+    ? '<div class="draft-bar"><span class="draft-ico">' + icon('clock') + '</span>' +
+      '<span class="draft-txt">已恢复上次没提交的 ' + accBatchState.rows.length + ' 行（' +
+        esc(fmtTime(accBatchState.draftAt)) + '），确认没问题再点「确认录入」</span>' +
+      '<button type="button" class="btn btn-sm" data-action="accbatch-drop-draft" title="清掉这份暂存，当前表格不动">丢弃草稿</button></div>'
+    : '';
   return modalHead('批量录入账号',
-    n ? '已按项目 ' + n + ' 台设备自动铺好行，直接在对应序列号后填账号即可；同一台设备可点「+」再加一个账号'
+    n ? '已按项目 ' + n + ' 台设备自动铺好行：一台设备可以有多个账号，点设备名旁边的 + 就在这台设备下面添一行'
       : '先定项目，再像填表一样加多行；平台 / 系统默认跟设备产品类别一致') +
+    draftBar +
     '<form id="formAccountBatch"><div class="modal-body">' +
       '<div class="form-grid">' +
         '<div class="field"><label>关联项目 <span class="req">*</span></label>' +
@@ -605,7 +750,12 @@ function accBatchModalHtml() {
         '<span id="accBatchFillValueWrap">' + accBatchFillValueHtml('platform') + '</span>' +
         '<button type="button" class="btn btn-sm" data-action="accbatch-apply-fill">' + icon('check') + '应用到全部行</button>' +
         '<button type="button" class="btn btn-sm" data-action="accbatch-add-row">' + icon('plus') + '添加一行</button>' +
-        '<span class="abatch-drop-hint">账号 / 用户名为必填；相同平台 + 账号已存在的行会跳过，避免重复录入</span>' +
+        '<span class="abatch-drop-hint">账号 / 用户名为必填；同一台设备的账号会收在一格里。只有「同一台设备 + 同一平台 + 同一账号」才会跳过，不同设备各用 admin 互不影响</span>' +
+      '</div>' +
+      '<div class="accb-bar">' +
+        '<span class="accb-bar-hint">' + icon('box') + '一台设备可以有多个账号：点设备名旁边的 + 添一行，账号都归在这台设备下</span>' +
+        '<button type="button" class="link-btn" data-action="accbatch-add-each">' +
+          '每台设备各加一个账号（第二套账号一次铺开）</button>' +
       '</div>' +
       '<div id="accBatchTableWrap" class="abatch-wrap accbatch-wrap"></div>' +
       '<div id="accBatchMsg" class="hint-bar" style="margin-top:10px"></div>' +
@@ -616,8 +766,8 @@ function accBatchModalHtml() {
 }
 /* 批量填写：把同一个值刷到全部行（逐行仍可再改），和批量录入设备的用法一致 */
 const ACCBATCH_FILL_FIELDS = [
-  ['platform', '平台 / 系统'], ['accountType', '账号类型'], ['credential', '凭据 / 口令'],
-  ['url', '登录地址'], ['role', '权限角色'], ['status', '状态'],
+  ['platform', '平台 / 系统'], ['accountType', '账号类型'], ['username', '账号 / 用户名'],
+  ['credential', '凭据 / 口令'], ['url', '登录地址'], ['role', '权限角色'], ['status', '状态'],
   ['expireDate', '有效期至'], ['note', '备注']
 ];
 function accBatchFillFieldHtml() {
@@ -635,7 +785,9 @@ function accBatchFillValueHtml(field) {
         '<option value="' + k + '"' + (k === 'active' ? ' selected' : '') + '>' + esc(ACCOUNT_STATUS[k].label) + '</option>').join('') + '</select>';
   }
   const type = field === 'expireDate' ? 'date' : 'text';
-  const ph = field === 'credential' ? '口令或密码库条目' : field === 'url' ? 'https://…' : '统一应用的内容';
+  const ph = field === 'credential' ? '口令或密码库条目'
+    : field === 'username' ? '统一账号 / 用户名（如 admin）'
+    : field === 'url' ? 'https://…' : '统一应用的内容';
   return '<input id="accBatchFillValue" class="abatch-fill-in" type="' + type + '" placeholder="' + esc(ph) + '">';
 }
 function accBatchApplyFill() {
@@ -658,6 +810,8 @@ function accBatchApplyFill() {
     if (field === 'url') r.urlAuto = false;
   });
   accBatchState.msg = '已把「' + meta[1] + '」应用到全部 ' + accBatchState.rows.length + ' 行（逐行仍可再改）';
+  accBatchState.touched = true;
+  accBatchDraftSave(true);
   accBatchRefresh();
   toast(accBatchState.msg);
 }
@@ -669,20 +823,96 @@ function accBatchDeviceOptions(sel, pid) {
   });
   return h;
 }
+/* 一台设备可以有多个账号：按 assetId 分组，设备下拉只在该组第一行出现一次（rowspan），
+   组内每个账号各占一行 —— 不用一格格重复选设备，也能一眼看出这台设备下有几个账号。
+   不关联设备的行自成一组，组头同样是「不关联设备」。 */
+function accBatchGroups() {
+  const out = [], map = {};
+  (accBatchState ? accBatchState.rows : []).forEach(r => {
+    const key = r.assetId || '';
+    if (!map[key]) { map[key] = { assetId: key, rows: [] }; out.push(map[key]); }
+    map[key].rows.push(r);
+  });
+  return out;
+}
+function accBatchGroupOf(eid) {
+  return accBatchGroups().find(g => g.rows.some(r => r.eid === eid)) || null;
+}
+/* 本项目下这台设备已经登记过的账号数：录之前就看见，少录重复 */
+function accBatchHaveOf(assetId) {
+  if (!accBatchState || !assetId) return 0;
+  return DATA.accounts.filter(c => c.projectId === accBatchState.projectId && (c.assetId || '') === assetId).length;
+}
+/* 重复判定：设备 + 平台 + 账号。
+   以前只按「项目 + 平台 + 账号」比：同一个项目里别的设备录过 admin，
+   这台设备明明一个账号都没有，也会被判「已存在」整批跳过（用户反馈的假重复）。
+   不同设备各有一套 admin 是常态，只有同一台设备下的同平台同账号才算重复。 */
+function accBatchDupAcct(pid, row) {
+  const plat = String(row.platform || '').trim().toLowerCase();
+  const user = String(row.username || '').trim().toLowerCase();
+  if (!plat || !user) return null;
+  const asset = row.assetId || '';
+  return DATA.accounts.find(c => {
+    if (c.projectId !== pid) return false;
+    if (String(c.platform || '').trim().toLowerCase() !== plat) return false;
+    if (String(c.username || '').trim().toLowerCase() !== user) return false;
+    return (c.assetId || '') === asset;
+  }) || null;
+}
+/* 把「已存在」的行标出来（账号格标橙 + 行号加粗），返回第一个该改的输入框。
+   橙色只表示「这台设备下已经录过」，和「必填没填」的红色区分开，别混在一起 */
+function accBatchFlagDup(dupRows) {
+  if (!accBatchState) return null;
+  const ids = {};
+  (dupRows || []).forEach(x => { ids[x.r.eid] = true; });
+  let first = null;
+  document.querySelectorAll('#accBatchTableWrap [data-accbatch-field="username"]').forEach(el => {
+    const bad = !!ids[el.dataset.eid];
+    const td = el.closest('td');
+    if (td) td.classList.toggle('accb-dup', bad);
+    const tr = el.closest('tr');
+    if (tr) tr.classList.toggle('accb-dup-row', bad);
+    if (bad && !first) first = el;
+  });
+  return first;
+}
+function accBatchDevCellHtml(g) {
+  const head = g.rows[0];
+  const a = g.assetId ? assetById(g.assetId) : null;
+  const n = g.rows.length;
+  const have = accBatchHaveOf(g.assetId);
+  /* 只有「多个账号」和「库里已经录过」才另起一行说明；
+     一台设备一个账号的常见情况保持单行，67 台设备也不会被撑高 */
+  const meta = (n > 1 || have)
+    ? '<div class="accb-dev-meta">' +
+        (n > 1 ? '<span class="accb-count is-multi">' + n + ' 个账号</span>' : '') +
+        (have ? '<span class="accb-have">库中已有 ' + have + '</span>' : '') +
+      '</div>'
+    : '';
+  return '<div class="accb-dev">' +
+      '<select class="abatch-in accb-dev-sel" data-accbatch-field="assetId" data-eid="' + esc(head.eid) + '" data-no-draft>' +
+        accBatchDeviceOptions(g.assetId, accBatchState.projectId) + '</select>' +
+      /* 只留一个加号：文字全塞进悬停提示，表格窄一点、也不抢设备名的注意力 */
+      '<button type="button" class="accb-add" data-action="accbatch-add-same" data-eid="' + esc(head.eid) + '"' +
+        ' data-tip="' + esc('给这台设备再加一个账号' + '\n平台、登录地址沿用，只填账号 / 用户名') + '"' +
+        ' aria-label="加账号">' +
+        icon('plus') + '</button>' +
+      '</div>' + meta;
+}
 function accBatchTableHtml() {
   if (!accBatchState.rows.length) return emptyBox('还没有账号行', '点「添加一行」开始录入');
   const credLockedNow = credVaultOn() && !cred.unlocked;
-  const head = '<tr><th>关联设备 / 序列号</th><th>平台 / 系统 <span class="req">*</span></th><th>账号类型</th>' +
-    '<th>账号 / 用户名 <span class="req">*</span></th><th>凭据 / 口令</th><th>登录地址</th><th>权限角色</th>' +
+  const head = '<tr><th>关联设备 / 序列号</th><th class="accb-idx-col">#</th>' +
+    '<th>平台 / 系统 <span class="req">*</span></th><th>账号类型</th>' +
+    '<th>账号 / 用户名 <span class="req">*</span></th>' +
+    '<th' + (credVaultOn() ? '' : ' title="未开启凭据加密：口令以明文存在本机，列表里默认掩码；导出的 Excel 不含这一列"') +
+      '>凭据 / 口令</th><th>登录地址</th><th>权限角色</th>' +
     '<th>状态</th><th>有效期至</th><th>备注</th><th>操作</th></tr>';
-  const body = accBatchState.rows.map(r =>
-    '<tr class="abatch-row">' +
-      '<td class="accb-dev-cell"><div class="accb-dev">' +
-        '<select class="abatch-in" data-accbatch-field="assetId" data-eid="' + esc(r.eid) + '" data-no-draft>' +
-          accBatchDeviceOptions(r.assetId, accBatchState.projectId) + '</select>' +
-        '<button type="button" class="icon-btn accb-plus" data-action="accbatch-add-same" data-eid="' + esc(r.eid) + '"' +
-          ' title="同一台设备再加一个账号">' + icon('plus') + '</button>' +
-      '</div></td>' +
+  const body = accBatchGroups().map(g => g.rows.map((r, i) => {
+    const last = i === g.rows.length - 1;
+    return '<tr class="accb-row' + (i ? ' accb-sub' : ' accb-head') + (g.rows.length > 1 ? ' accb-multi' : '') + (last ? ' accb-last' : '') + '">' +
+      (i === 0 ? '<td class="accb-dev-cell" rowspan="' + g.rows.length + '">' + accBatchDevCellHtml(g) + '</td>' : '') +
+      '<td class="accb-idx" title="这台设备下第 ' + (i + 1) + ' 个账号">' + (i + 1) + '</td>' +
       '<td><input class="abatch-in" data-accbatch-field="platform" data-eid="' + esc(r.eid) + '" data-no-draft value="' + esc(r.platform) + '" placeholder="必填"></td>' +
       '<td><select class="abatch-in" data-accbatch-field="accountType" data-eid="' + esc(r.eid) + '" data-no-draft>' +
         ACCOUNT_TYPES.map(t => '<option value="' + esc(t) + '"' + (t === r.accountType ? ' selected' : '') + '>' + esc(t) + '</option>').join('') + '</select></td>' +
@@ -696,8 +926,8 @@ function accBatchTableHtml() {
         Object.keys(ACCOUNT_STATUS).map(k => '<option value="' + k + '"' + (k === r.status ? ' selected' : '') + '>' + esc(ACCOUNT_STATUS[k].label) + '</option>').join('') + '</select></td>' +
       '<td><input class="abatch-in" type="date" data-accbatch-field="expireDate" data-eid="' + esc(r.eid) + '" data-no-draft value="' + esc(r.expireDate) + '"></td>' +
       '<td><input class="abatch-in" data-accbatch-field="note" data-eid="' + esc(r.eid) + '" data-no-draft value="' + esc(r.note) + '" placeholder="用途"></td>' +
-      '<td class="nowrap"><button type="button" class="icon-btn" data-action="accbatch-del-row" data-eid="' + esc(r.eid) + '" title="删除这一行">' + icon('trash') + '</button></td></tr>'
-  ).join('');
+      '<td class="nowrap"><button type="button" class="icon-btn" data-action="accbatch-del-row" data-eid="' + esc(r.eid) + '" title="删除这一行">' + icon('trash') + '</button></td></tr>';
+  }).join('')).join('');
   return '<table class="abatch-table accbatch-table"><thead>' + head + '</thead><tbody>' + body + '</tbody></table>';
 }
 function accBatchRefresh() {
@@ -711,56 +941,189 @@ function accBatchRefresh() {
   }
   const msg = document.getElementById('accBatchMsg');
   if (msg) msg.innerHTML = accBatchState.msg ? esc(accBatchState.msg) : '';
+  accBatchSyncConfirmBtn();
+}
+/* 按钮上写清「这一下会录几条」：一行都没填时就是 0 条，提交前就能看见。
+   已经在这台设备下录过的行不算新增，单独写「N 条已有」，不用点下去才发现是重复 */
+function accBatchSyncConfirmBtn() {
+  const btn = document.getElementById('accBatchConfirm');
+  if (!btn) return;
+  const ready = accBatchReadyRows();
+  const dupRows = accBatchState ? ready.map(r => ({ r, dup: accBatchDupAcct(accBatchState.projectId, r) })).filter(x => x.dup) : [];
+  const dupN = dupRows.length;
+  const fresh = ready.length - dupN;
+  btn.innerHTML = icon('check') + '确认录入' + (fresh ? ' ' + fresh + ' 条' : '（0 条）') +
+    (dupN ? '，' + dupN + ' 条已有' : '');
+  btn.classList.toggle('is-idle', !fresh);
+  /* 边填边把「这台设备下已经录过」的行标橙，不用等提交才知道 */
+  if (document.getElementById('accBatchTableWrap')) accBatchFlagDup(dupRows);
 }
 function accBatchSyncRowsFromDom() {
   if (!accBatchState) return;
+  /* 设备下拉是「整组共用」的：先把普通字段读回来，再按改前的分组一次性套设备，
+     这样同时改两台设备、甚至两台互相交换也不会串组 */
+  const before = accBatchGroups();
+  const devChanges = [];
   document.querySelectorAll('[data-accbatch-field]').forEach(el => {
+    const field = el.dataset.accbatchField;
     const row = accBatchState.rows.find(r => r.eid === el.dataset.eid);
     if (!row) return;
-    const field = el.dataset.accbatchField;
+    if (field === 'assetId') { devChanges.push({ eid: row.eid, value: el.value }); return; }
     if (field === 'url' && el.value !== row.url) row.urlAuto = false;
     row[field] = el.value;
   });
+  devChanges.forEach(c => {
+    const g = before.find(x => x.rows.some(r => r.eid === c.eid));
+    if (g) g.rows.forEach(x => { x.assetId = c.value; });
+  });
 }
-/* 同一台设备再加一个账号：在当前行下方插一条同设备、同平台的新行，并把光标放到账号输入框 */
+/* 换设备 = 换整组：同组账号一起改关，平台留空的补新设备产品类别，自动带出的地址跟着换 */
+function accBatchSetGroupAsset(eid, assetId) {
+  if (!accBatchState) return;
+  /* 先把还没提交的输入收进 state，否则重绘会把刚打的字冲掉 */
+  accBatchSyncRowsFromDom();
+  const g = accBatchGroupOf(eid);
+  if (!g) return;
+  const a = assetId ? assetById(assetId) : null;
+  const next = assetId || '';
+  const url = assetLoginUrl(a);
+  g.rows.forEach(r => {
+    r.assetId = next;
+    if (a && a.category && !String(r.platform || '').trim()) r.platform = a.category;
+    if (url && (r.urlAuto !== false || !String(r.url || '').trim())) { r.url = url; r.urlAuto = true; }
+    else if (!url && r.urlAuto) { r.url = ''; r.urlAuto = false; }
+  });
+  accBatchState.touched = true;
+  accBatchDraftSave(true);
+  accBatchRefresh();
+  const sel = document.querySelector('[data-accbatch-field="assetId"][data-eid="' + eid + '"]');
+  if (sel) sel.focus();
+}
+/* 换项目：整批行按新项目重铺。调用方要先确认过，别把已填的行冲掉 */
+function accBatchSwitchProject(pid) {
+  if (!accBatchState) return;
+  accBatchState.projectId = pid;
+  accBatchState.platform = accBatchPlatformDefault(pid);
+  const plat = document.getElementById('accBatchPlatform');
+  if (plat) plat.value = accBatchState.platform;
+  accBatchState.rows = accBatchSeedRows(pid);
+  accBatchState.touched = false;
+  accBatchState.msg = pid ? '已按新项目的 ' + assetsOf(pid).length + ' 台设备重建行' : '';
+  accBatchDraftSave(true);
+  accBatchRefresh();
+}
+/* 丢掉本机草稿（表格里的内容不动） */
+function accBatchDropDraft() {
+  accBatchDraftDrop();
+  if (accBatchState) accBatchState.draftAt = 0;
+  const bar = document.querySelector('#modal .draft-bar');
+  if (bar) bar.remove();
+  toast('已丢弃本机草稿，当前表格内容不受影响');
+}
+/* 同一台设备再加一个账号：插在这组最后一行下面（同设备、同平台），并把光标放到账号输入框 */
 function accBatchAddSameRow(eid) {
   if (!accBatchState) return;
   accBatchSyncRowsFromDom();
-  const i = accBatchState.rows.findIndex(r => r.eid === eid);
-  if (i < 0) return;
-  const src = accBatchState.rows[i];
+  const g = accBatchGroupOf(eid);
+  if (!g) return;
+  const src = g.rows[g.rows.length - 1];
   const nr = accBatchRowOf(src.assetId, src.platform);
   nr.accountType = src.accountType; nr.status = src.status;
   nr.role = src.role; nr.expireDate = src.expireDate;
   /* 同一台设备再加一个账号：登录地址沿用上一行（自动带出的地址本来就是同一台设备） */
   nr.url = src.url; nr.urlAuto = src.urlAuto !== false && !!src.url;
-  accBatchState.rows.splice(i + 1, 0, nr);
-  accBatchState.msg = '已在同一台设备下新增一行账号';
+  const at = accBatchState.rows.findIndex(r => r.eid === src.eid) + 1;
+  accBatchState.rows.splice(at, 0, nr);
+  accBatchState.msg = '已给这台设备加第 ' + (g.rows.length + 1) + ' 个账号，填账号 / 用户名即可';
+  accBatchState.touched = true;
+  accBatchDraftSave(true);
   accBatchRefresh();
-  const inp = document.querySelector('[data-accbatch-field="username"][data-eid="' + nr.eid + '"]');
-  if (inp) inp.focus();
+  accBatchFocus(nr.eid);
+}
+/* 每台设备各加一个账号：一次把第二套账号（如巡检号 / 审计号）铺出来，
+   组里还有没填账号名的空行就跳过，免得层层叠空行 */
+function accBatchAddEachDevice() {
+  if (!accBatchState) return;
+  accBatchSyncRowsFromDom();
+  const add = [];
+  let n = 0, skipBlank = 0, skipNoDev = 0;
+  accBatchGroups().forEach(g => {
+    if (!g.assetId) { skipNoDev += 1; return; }
+    if (g.rows.some(r => !String(r.username || '').trim())) { skipBlank += 1; return; }
+    const src = g.rows[g.rows.length - 1];
+    const nr = accBatchRowOf(src.assetId, src.platform);
+    nr.accountType = src.accountType; nr.status = src.status;
+    nr.role = src.role; nr.expireDate = src.expireDate;
+    nr.url = src.url; nr.urlAuto = src.urlAuto !== false && !!src.url;
+    add.push({ at: accBatchState.rows.findIndex(r => r.eid === src.eid) + 1, nr });
+    n += 1;
+  });
+  add.sort((x, y) => y.at - x.at).forEach(x => accBatchState.rows.splice(x.at, 0, x.nr));
+  const bits = [];
+  if (n) bits.push('已给 ' + n + ' 台设备各加 1 行账号，填账号名即可');
+  if (skipBlank) bits.push(skipBlank + ' 台设备的账号还没填，先填完再加');
+  if (skipNoDev) bits.push(skipNoDev + ' 行未关联设备，已跳过');
+  accBatchState.msg = bits.join('；') || '当前没有可加账号的设备';
+  if (n) { accBatchState.touched = true; accBatchDraftSave(true); }
+  accBatchRefresh();
+  toast(accBatchState.msg, n ? 'ok' : 'warn');
+}
+function accBatchFocus(eid) {
+  const inp = document.querySelector('[data-accbatch-field="username"][data-eid="' + eid + '"]');
+  if (inp) { inp.focus(); if (inp.select) inp.select(); }
 }
 async function confirmAccountBatch() {
   if (!accBatchState) return;
   accBatchSyncRowsFromDom();
   const pid = accBatchState.projectId;
   if (!projectById(pid)) { toast('请选择关联项目'); return; }
+  /* 一条都录不了时别静默「录入 0」：说清缺什么、标红、把光标放到第一个空位 */
+  const allRows = accBatchState.rows;
+  if (!accBatchReadyRows().length) {
+    const noUser = allRows.filter(r => !String(r.username || '').trim()).length;
+    const noPlat = allRows.filter(r => String(r.username || '').trim() && !String(r.platform || '').trim()).length;
+    let why;
+    if (noUser && noPlat) why = noUser + ' 行缺「账号 / 用户名」、' + noPlat + ' 行缺「平台 / 系统」';
+    else if (noUser) why = '表格里 ' + noUser + ' 行的「账号 / 用户名」都还空着';
+    else why = noPlat + ' 行缺「平台 / 系统」';
+    accBatchState.msg = '还没有可录入的账号：' + why + '（两项都必填）。账号名填一行就能录一条，' +
+      '也可以在「批量填写」里选「账号 / 用户名」一次刷到全部行；标红的格子就是还差的位置。';
+    accBatchRefresh();
+    const first = accBatchFlagMissing();
+    toast('还没填「账号 / 用户名」，这次一条都录不进去', 'warn', 7000);
+    if (first) { first.scrollIntoView({ block: 'center' }); first.focus(); if (first.select) first.select(); }
+    return;
+  }
+  const missed = allRows.length - accBatchReadyRows().length;
   const snapshot = JSON.parse(JSON.stringify(DATA));
-  const vaultEnc = credVaultOn() && cred.unlocked;      // 只有解锁状态才接受新凭据
-  let added = 0, skipped = 0, encFailed = 0;
+  /* 凭据三条路：
+     · 没开加密 → 按模块约定明文存本机（和「登记账号」表单一致）
+     · 开了且已解锁 → 加密后落库
+     · 开了但锁定 → 输入框本来就是禁用的，取不到值，原样跳过
+     以前只认「开了且解锁」，没开加密时用户填的口令被静默丢掉，录入后凭据列全是「—」。 */
+  const vaultOn = credVaultOn();
+  const vaultEnc = vaultOn && cred.unlocked;
+  let added = 0, skipped = 0, encFailed = 0, credSkipped = 0;
+  const dupRows = [];
   const links = [];
   for (const r of accBatchState.rows) {
     const platform = String(r.platform || '').trim();
     const username = String(r.username || '').trim();
     if (!platform || !username) continue;   // 没填完的行直接忽略（预铺的设备行允许留空）
-    const dup = DATA.accounts.some(c => c.projectId === pid && c.platform === platform && c.username === username);
-    if (dup) { skipped += 1; continue; }
+    const dup = accBatchDupAcct(pid, r);
+    if (dup) { skipped += 1; dupRows.push({ r, dup }); continue; }
     const a = r.assetId ? assetById(r.assetId) : null;
-    const plainCred = vaultEnc ? String(r.credential || '').trim() : '';
+    const plainCred = String(r.credential || '').trim();
     let credential = '', credEnc = 0;
     if (plainCred) {
-      try { credential = await CredVault.encrypt(cred.key, plainCred); credEnc = 1; }
-      catch (e) { encFailed += 1; continue; }   // 加密失败这一行不落库，避免存明文
+      if (vaultEnc) {
+        try { credential = await CredVault.encrypt(cred.key, plainCred); credEnc = 1; }
+        catch (e) { encFailed += 1; continue; }   // 加密失败这一行不落库，避免存明文
+      } else if (vaultOn) {
+        credSkipped += 1;                        // 锁定状态：不悄悄存明文
+      } else {
+        credential = plainCred;                  // 没开加密：明文存本机
+      }
     }
     const acct = {
       id: uid(), projectId: pid, assetId: a ? a.id : null,
@@ -774,11 +1137,28 @@ async function confirmAccountBatch() {
     added += 1;
     links.push({ type: 'account', id: acct.id });
   }
+  if (!added && skipped) {
+    /* 一条都没进去时别只丢一句「已存在」：点名是哪台设备的哪个账号重复了，并把行标橙 */
+    const where = dupRows.slice(0, 3).map(x => {
+      const a = x.r.assetId ? assetById(x.r.assetId) : null;
+      return (a ? (a.sn || a.model || '未命名设备') : '未关联设备') +
+        ' 的 ' + (x.r.platform || '') + ' / ' + (x.r.username || '');
+    });
+    accBatchState.msg = '没有新增：这 ' + skipped + ' 行在各自的设备下已经录过同样的「平台 + 账号」——' +
+      where.join('、') + (skipped > where.length ? ' 等' : '') +
+      '。同一条账号不用再录一次；要改它，去资产台账「账号」页搜到这条再改。';
+    accBatchRefresh();
+    const first = accBatchFlagDup(dupRows);
+    toast('没有新增：这 ' + skipped + ' 行在设备下已经录过同样的平台 + 账号，已在表格里标橙', 'warn', 8000);
+    if (first) { first.scrollIntoView({ block: 'center' }); first.focus(); if (first.select) first.select(); }
+    return;
+  }
   if (!added && !skipped) {
     toast(encFailed ? '凭据加密失败，未录入任何账号' : '没有可录入的行：请至少填写平台 / 系统与账号', 'warn');
     return;
   }
-  logEvent('account', '批量录入账号：新增 ' + added + ' 条' + (skipped ? '、跳过重复 ' + skipped + ' 条' : ''),
+  logEvent('account', '批量录入账号：新增 ' + added + ' 条' + (skipped ? '、跳过重复 ' + skipped + ' 条' : '') +
+    (missed ? '、' + missed + ' 行未填账号跳过' : '') + (credSkipped ? '、' + credSkipped + ' 条凭据因锁定未保存' : ''),
     links.slice(0, 5).concat([{ type: 'project', id: pid }]), { type: 'project', id: pid });
   const ok = await save();
   if (!ok) {
@@ -788,15 +1168,18 @@ async function confirmAccountBatch() {
     toast(accBatchState.msg, 'warn', 8000);
     return;
   }
+  accBatchDraftDrop();
   accBatchState = null;
   closeModal();
   state.view = 'assets'; state.assetTab = 'accounts'; render();
-  toast('已批量录入账号 ' + added + ' 条' + (skipped ? '，跳过重复 ' + skipped + ' 条' : '') +
-    (encFailed ? '，' + encFailed + ' 条因凭据加密失败未录入' : ''));
+  toast('已批量录入账号 ' + added + ' 条' + (skipped ? '，' + skipped + ' 条在这台设备下已有、跳过' : '') +
+    (missed ? '，另有 ' + missed + ' 行没填账号 / 平台，未录入' : '') +
+    (encFailed ? '，' + encFailed + ' 条因凭据加密失败未录入' : '') +
+    (credSkipped ? '，' + credSkipped + ' 条因凭据加密锁定没保存口令' : ''));
 }
 
 function exportLogCsv(kind) {
-  const heads = ['标题', '类型', '关联项目', '当前状态', '优先级四象限', '责任人', '登记日期', '当前下一步（GTD）', '最终结论',
+  const heads = ['标题', '类型', '关联项目', '当前状态', '优先级四象限', '责任人', '登记日期', '截止日期', '当前下一步（GTD）', '最终结论',
     '跟进序号', '跟进时间', '跟进后状态', '进展 / 排查结论', '下一步动作', '记录人'];
   const rows = [];
   /* 不指定 kind 的「导出明细」是问题/待办台账，不能把做完即闭环的小事混进去；
@@ -808,7 +1191,7 @@ function exportLogCsv(kind) {
     const base = [l.title, (LOG_KIND[l.kind] || {}).label, p ? p.name : '未关联项目',
       (LOG_STATUS[l.status] || {}).label,
       PRIORITY[priorityOf(l)] ? PRIORITY[l.priority].label : '',
-      ownerLabel(l), l.date, mdText(l.nextAction), mdText(l.solution)];
+      ownerLabel(l), l.date, dueDateOf(l) || '', mdText(l.nextAction), mdText(l.solution)];
     const ups = updatesOf(l);
     if (!ups.length) rows.push(base.concat(['', '', '', '（尚无跟进记录）', '', '']));
     else ups.forEach((u, i) => rows.push(base.concat([
@@ -881,7 +1264,7 @@ function exportWeekCsv() {
 }
 function exportReviewCsv() {
   const heads = ['日期', '星期', '时段', '项目编号', '项目名称', '项目经理', '实施人员', '工作内容',
-    '关联问题', '安排状态', '打卡', '时段工时(h)', '同段', '派单', '加班档位', '加班申请', '加班单号',
+    '关联问题', '安排状态', '打卡', '时段工时(h)', '同段', '派单', '加班档位', '加班申请',
     '结算状态', '复核确认', '确认时间', '申请批次', '批次状态', '复核备注', '复核时间'];
   const slotSeq = {};
   const lines = reviewScopeList().map(p => {
@@ -899,14 +1282,14 @@ function exportReviewCsv() {
       reviewStateText(p, 'dispatch'),
       isOt(p) ? otKindLabel(p) : '',
       isOt(p) ? (OT_APPLY[otApplyOf(p)] || OT_APPLY.pending).label : '',
-      isOt(p) ? (p.otNo || '') : '',
       (SETTLE_STATE[settleOf(p).key] || {}).label,
       isConfirmed(p) ? '已确认' : (canConfirm(p) ? '待确认' : '未齐'),
       isConfirmed(p) ? fmtTime(p.confirmedAt) : '',
       b ? settleMonthLabel(b.month) + ' 批次' : '', b ? (BATCH_STATUS[b.status] || {}).label : '',
       p.reviewNote || '', p.reviewedAt ? fmtTime(p.reviewedAt) : ''];
   });
-  const name = state.reviewDim === 'manager' ? state.settleMonth : state.reviewDate;
+  /* 按时间用当天 / 本周 / 本月当文件名；按项目经理和我要派单都是整月 */
+  const name = state.reviewDim === 'time' ? state.reviewDate : state.settleMonth;
   exportTableXlsx('复核结算_' + name, '复核结算', heads, lines);
   toast('已导出复核记录 ' + lines.length + ' 条');
 }
@@ -937,7 +1320,7 @@ function exportTodoArchiveCsv() {
       (u.next ? '（下一步：' + u.next + '）' : '') + (authorLabel(u) ? ' - ' + authorLabel(u) : '')).join(' | ');
     return [l.title, p ? p.name : '未关联项目', p ? p.code : '',
       PRIORITY[priorityOf(l)] ? PRIORITY[l.priority].label : '',
-      ownerLabel(l), l.date, l.resolvedAt ? toKey(new Date(l.resolvedAt)) : '', logDurationDays(l),
+      ownerLabel(l), dueDateOf(l), l.resolvedAt ? toKey(new Date(l.resolvedAt)) : '', logDurationDays(l),
       subAll.length ? subAll.filter(s => s.done).length + '/' + subAll.length : '',
       followCount(l), l.reopenCount || 0, mdText(l.nextAction), mdText(l.detail), flow];
   });
@@ -947,11 +1330,11 @@ function exportTodoArchiveCsv() {
 /* 表格数据组装：导出 Excel 与「复制当前列表」共用同一份字段，避免两边漂移。
    都取当前筛选后的结果——列表看到什么，导出 / 复制就是什么。 */
 function peopleTableData() {
-  const heads = ['姓名', '工号 / 编号', '类型', '部门 / 团队', '岗位 / 角色', '联系电话', '电子邮箱', '状态',
+  const heads = ['姓名', '工号 / 编号', '类型', '所属客户', '部门 / 团队', '岗位 / 角色', '联系电话', '电子邮箱', '状态',
     '参与项目数', '参与项目', '计划安排数', '问题数', '备注'];
   const lines = filteredPeople().map(p => {
     const links = personProjectsOf(p.id);
-    return [p.name, p.code, (PERSON_TYPE[p.type] || {}).label, p.department, p.role, p.phone, p.email,
+    return [p.name, p.code, (PERSON_TYPE[p.type] || {}).label, personCompanyOf(p), p.department, p.role, p.phone, p.email,
       (PERSON_STATUS[p.status] || {}).label, links.length,
       links.map(x => x.project.name).join('、'), personPlansOf(p.id).length, personLogsOf(p.id).length, p.note];
   });
@@ -993,6 +1376,7 @@ function personShareText(p) {
   return shareLines((PERSON_TYPE[p.type] || {}).label || '人员' + ' · ' + p.name, [
     ['姓名', p.name], ['工号 / 编号', p.code],
     ['类型', (PERSON_TYPE[p.type] || {}).label],
+    ['所属客户', personCompanyOf(p)],
     ['部门 / 团队', p.department], ['岗位 / 角色', p.role],
     ['联系电话', p.phone], ['电子邮箱', p.email],
     ['状态', (PERSON_STATUS[p.status] || {}).label], ['备注', p.note]
@@ -1078,6 +1462,48 @@ function copyEntityInfo(kind, id) {
   if (text) copyText(text, '已复制这一条信息，可直接发给同事');
   else toast('没找到这条记录');
 }
+/* 序列号 + HASH 一次复制：这两串总是一起发（报修、对授权、发 License 申请），
+   分两次点既慢又容易漏。少哪个就只复制有的那个，并在提示里说清楚。 */
+function assetSnHashOf(a) {
+  if (!a) return '';
+  return [a.sn ? 'SN：' + a.sn : '', a.hash ? 'HASH：' + a.hash : ''].filter(Boolean).join('\n');
+}
+function copyAssetSnHash(id) {
+  const a = assetById(id);
+  if (!a) { toast('设备不存在'); return; }
+  const t = assetSnHashOf(a);
+  if (!t) { toast('这台设备还没登记 SN 和 HASH', 'warn'); return; }
+  const okMsg = a.sn && a.hash ? '已复制 SN 与 HASH'
+    : a.hash ? '已复制 HASH（这台还没登记 SN）'
+    : '已复制 SN（这台设备还没登记 HASH）';
+  copyText(t, okMsg);
+}
+/* 账号 + 密码一次复制：给同事登录、填到新设备上都要这一对。
+   凭据启用加密且本次会话锁定时不能直接抄明文 —— 先弹解锁，解开后自动接着复制，
+   别让人再找回原来那颗按钮点一次。 */
+function accountCredOf(c) {
+  if (!c) return '';
+  const cd = credDisplayOf(c);
+  return [
+    c.platform ? '平台：' + c.platform : '',
+    c.username ? '账号：' + c.username : '',
+    cd.text ? '密码：' + cd.text : ''
+  ].filter(Boolean).join('\n');
+}
+function copyAccountCred(id) {
+  const c = accountById(id);
+  if (!c) { toast('账号不存在'); return; }
+  const cd = credDisplayOf(c);
+  if (cd.has && cd.enc && credLocked()) {
+    toast('凭据已加密，先解锁才能复制密码');
+    openCredUnlockModal({ onDone: () => copyAccountCred(id) });
+    return;
+  }
+  if (cd.loading) { toast('凭据正在解密，稍后再点一次', 'warn'); return; }
+  const t = accountCredOf(c);
+  if (!t) { toast('这个账号还没有可复制的内容', 'warn'); return; }
+  copyText(t, cd.text ? '已复制账号与密码' : '已复制账号（这个账号还没登记密码）');
+}
 /* failMsg：失败提示按场景给。派单那种是弹窗，说「请手动选择文本复制」合适；
    项目资料路径在页面上是一行 code，同样的话就不贴切了。 */
 function copyText(text, okMsg, onDone, failMsg) {
@@ -1104,13 +1530,26 @@ function copyText(text, okMsg, onDone, failMsg) {
     navigator.clipboard.writeText(text).then(done).catch(fallback);
   } else fallback();
 }
-/* 某天安排转成复制用的格子：每条 = [编号, 客户+内容, 项目经理, 现场]。
+/* 某天（可选某时段）安排转成复制用的格子：每条 = [编号, 客户+内容, 项目经理, 现场]。
+ * lane 给了就只取该时段的安排，全天工作同时算进上午和下午（和周视图泳道一致）；
+ * lane 留空则不区分时段（按天复制用）。
  * 请假也占位（用户要照常抄进内部表）：编号列写「请假」，内容列写假别+事由，
  * 人员列写请假人，现场列当天有项目活就写「现场」、只有请假就写「请假」。
  * 取消 / 顺延不算真实工作，仍不进表；工作内容是 Markdown，压成单行免得戳破表格。 */
-function weekPlanDayCells(k) {
+function weekPlanDayCells(k, lane) {
   const flat = s => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
-  return plansOnSorted(k).filter(p => !isRetired(p)).map(p => {
+  let ps = plansOnSorted(k).filter(p => !isRetired(p));
+  if (lane) {
+    ps = ps.filter(p => {
+      const pd = periodOf(p);
+      return pd === lane || (pd === 'allday' && lane !== 'evening');
+    });
+    /* 一个时段格子只写一条：本时段专属优先于全天工作，同类按原排序取第一条。
+       这样上午/下午/晚上各占一行，不会把多条用 / 挤在同一格里。 */
+    if (ps.length > 1) ps = ps.slice().sort((a, b) =>
+      (periodOf(a) === lane ? 0 : 1) - (periodOf(b) === lane ? 0 : 1)).slice(0, 1);
+  }
+  return ps.map(p => {
     if (isLeave(p)) {
       const title = mdText(p.title);
       const why = title && title !== leaveLabel(p) ? ' · ' + title : '';
@@ -1125,33 +1564,38 @@ function weekPlanDayCells(k) {
     ];
   });
 }
-/* 一键复制本周安排：周一到周五横向排成一行，每天 4 格
- *   [项目编号] [客户+内容] [项目经理/接口人] [现场]
- * 共 20 格用 Tab 分隔；同一天多条按字段用 / 合并（一格一条对应）。 */
+/* 一键复制本周安排：按时段拆成三行 —— 上午 / 下午 / 晚上，每行周一到周五横向 20 格
+ *   每天 4 格：[项目编号] [客户+内容] [项目经理/接口人] [现场]
+ * 全天工作同时出现在上午行和下午行；同一时段有多条时只写一条（不再用 / 合并）。 */
 function weekPlanCopyText() {
-  const cells = [];
-  weekKeys().slice(0, 5).forEach(k => {           // 周一到周五
-    const items = weekPlanDayCells(k);
-    const site = items.some(x => x[3] === '现场') ? '现场' : (items.length ? '请假' : '');
-    cells.push(items.map(x => x[0]).join('/'), items.map(x => x[1]).join('/'),
-      items.map(x => x[2]).join('/'), site);
-  });
-  return cells.join('\t');
-}
-/* 备选：内部表把一整行合并成一格时，20 格横排没法拆列，只能整串塞进一格。
- * 这种表改用「每条安排一行」：Tab 分 5 列（日期 / 编号 / 客户+内容 / 项目经理 / 现场），
- * 换行分行，粘到合并格里就是一格一条，不会挤成一坨。请假同样占一行。 */
-function weekPlanCopyTextLines() {
   const lines = [];
-  weekKeys().slice(0, 5).forEach(k => {
-    weekPlanDayCells(k).forEach(x => lines.push([fmtCN(k)].concat(x).join('\t')));
+  CAL_LANES.forEach(lane => {
+    const cells = [];
+    weekKeys().slice(0, 5).forEach(k => {         // 周一到周五
+      const items = weekPlanDayCells(k, lane);
+      const site = items.some(x => x[3] === '现场') ? '现场' : (items.length ? '请假' : '');
+      cells.push(items.map(x => x[0]).join('/'), items.map(x => x[1]).join('/'),
+        items.map(x => x[2]).join('/'), site);
+    });
+    lines.push(cells.join('\t'));
   });
   return lines.join('\n');
+}
+/* 复制某一天的安排：每条一行，Tab 分 4 列（编号 / 客户+内容 / 项目经理 / 现场），不带日期/时间。
+ * 内部表把一整行合并成一格时，20 格横排没法拆列，粘这种表就用这个逐行格式。 */
+function dayPlanCopyText(k) {
+  return weekPlanDayCells(k).map(x => x.join('\t')).join('\n');
+}
+/* 整周逐行只是把周一到周五拼接起来，保留给需要一次拿全周的场景 */
+function weekPlanCopyTextLines() {
+  return weekKeys().slice(0, 5).map(k => dayPlanCopyText(k)).filter(Boolean).join('\n');
 }
 /* 工时结算：一个人一个月一张表，按经理分组导出，交给财务 / 人事核对 */
 function exportSettlementCsv(onlyKey, monthArg) {
   const month = monthArg || state.settleMonth;
-  const groups = settleGroupsOf(settleScopedPlans(month, state.settleIncludeFuture))
+  /* 带 onlyKey = 派单申请单弹窗里的「导出本组」：和弹窗 / 复制 / 下载同一口径，
+     只导要派出去的活；不带 key 的全量工资结算导出保持原样。 */
+  const groups = settleGroupsOf(settleScopedPlans(month, state.settleIncludeFuture), !!onlyKey)
     .filter(g => !onlyKey || g.key === onlyKey);
   if (!groups.length) { toast('当前月份没有可导出的工作记录'); return; }
   const heads = ['归属月份', '项目经理', '经理电话', '项目编号', '项目名称', '工作日期', '时段', '时段工时(h)', '同段', '工作内容',
@@ -1184,7 +1628,7 @@ function exportSettlementCsv(onlyKey, monthArg) {
 }
 function downloadDispatchTxt(key, monthArg) {
   const month = monthArg || state.settleMonth;
-  const g = settleGroupByKey(key, month);
+  const g = settleGroupByKey(key, month, true);
   if (!g) return;
   downloadBlob(dispatchText(g, month),
     '派单申请_' + month + '_' + (g.name || '未指定经理') + '.txt', 'text/plain;charset=utf-8', false);
@@ -1216,7 +1660,7 @@ function importData(file) {
       assetStatus: state.assetStatus, assetKeyword: state.assetKeyword,
       credentialShown: state.credentialShown, projectKeyword: state.projectKeyword,
       issueFilter: state.issueFilter, personType: state.personType,
-      personStatus: state.personStatus, personKeyword: state.personKeyword,
+      personStatus: state.personStatus, personKeyword: state.personKeyword, personCompany: state.personCompany,
       reviewFilter: state.reviewFilter, reviewDim: state.reviewDim
     };
     try {
@@ -1226,7 +1670,7 @@ function importData(file) {
       state.selectedProjectId = (DATA.projects[0] || {}).id || null;
       state.assetProject = 'all'; state.assetCustomer = 'all'; state.assetStatus = 'all'; state.assetKeyword = ''; state.credentialShown = {};
       state.projectKeyword = ''; state.issueFilter = 'all';
-      state.personType = 'all'; state.personStatus = 'all'; state.personKeyword = '';
+      state.personType = 'all'; state.personStatus = 'all'; state.personKeyword = ''; state.personCompany = 'all';
       state.reviewFilter = 'all'; state.reviewDim = 'time';
       closeModal(); render();
     } catch (e) {
@@ -1239,3 +1683,430 @@ function importData(file) {
   });
 }
 
+
+/* ============================================================
+ * 台账批量编辑：勾选当前筛选结果里的若干条，只改指定字段。
+ * 留空的字段一律不动；勾了但留空 = 清空该字段（备注/文本类）。
+ * 阶段改动写 stageLog，账号状态改动记事件，便于回溯。
+ * ============================================================ */
+function pickedAssetIds() {
+  if (!state.assetPick || typeof state.assetPick !== 'object') return [];
+  const isAsset = state.assetTab !== 'accounts';
+  const src = isAsset ? (DATA.assets || []) : (DATA.accounts || []);
+  /* 只认当前筛选结果里的勾选：换了项目 / 客户 / 关键词后，之前勾的不算数，
+     否则操作条会显示「已选 38 台」而这一屏一个勾都看不到。 */
+  const visible = new Set(filteredAssets().map(x => x.id));
+  return src.filter(x => state.assetPick[x.id] && visible.has(x.id)).map(x => x.id);
+}
+/* 筛选条件变化时把已经看不见的勾选丢掉，免得切回原筛选突然冒出一批旧勾选 */
+function pruneAssetPick() {
+  if (!state.assetPick || typeof state.assetPick !== 'object') return;
+  const visible = new Set(filteredAssets().map(x => x.id));
+  Object.keys(state.assetPick).forEach(id => { if (!visible.has(id)) delete state.assetPick[id]; });
+}
+function assetBulkBarHtml() {
+  if (!state.assetBulkMode) return '';
+  if (state.assetTab === 'board' || state.assetTab === 'expiry') return '';
+  const ids = pickedAssetIds();
+  const noun = state.assetTab === 'accounts' ? '个账号' : '台设备';
+  return '<div class="asset-bulk-bar" id="assetBulkBar">' +
+    '<b>' + (ids.length ? '已选 ' + ids.length + ' ' + noun : '批量模式 · 勾选要改的记录') + '</b>' +
+    (ids.length ?
+      '<button class="btn btn-sm btn-primary" data-action="asset-bulk-edit">' + icon('edit') + '批量编辑</button>' +
+      '<button class="btn btn-sm btn-ghost" data-action="asset-pick-clear">取消选择</button>' : '') +
+    '<button class="btn btn-sm btn-ghost" data-action="asset-bulk-exit">退出批量</button>' +
+    '<span class="muted" style="font-size:12px">点「批量编辑」把选中的记录铺成表格，想改哪格改哪格；没动的格子一条都不写</span>' +
+    '</div>';
+}
+/* 一条字段配置：key 数据字段名 / label / type / 选项函数 */
+function assetBulkFields() {
+  if (state.assetTab === 'accounts') {
+    return [
+      { key: 'projectId', label: '关联项目', type: 'project' },
+      { key: 'accountType', label: '账号类型', type: 'text' },
+      { key: 'username', label: '账号 / 用户名', type: 'text' },
+      { key: 'role', label: '权限角色', type: 'text' },
+      { key: 'status', label: '状态', type: 'select', options: ACCOUNT_STATUS },
+      { key: 'expireDate', label: '有效期至', type: 'date' },
+      { key: 'ownerId', label: '责任人', type: 'person' },
+      { key: 'note', label: '备注', type: 'textarea' }
+    ];
+  }
+  return [
+    { key: 'projectId', label: '关联项目', type: 'project' },
+    { key: 'stage', label: '实施阶段', type: 'stage' },
+    { key: 'category', label: '产品类别', type: 'text' },
+    { key: 'brand', label: '品牌 / 厂商', type: 'text' },
+    { key: 'model', label: '设备型号', type: 'text' },
+    { key: 'location', label: '安装位置', type: 'text' },
+    { key: 'ip', label: 'IP / 网络标识', type: 'text' },
+    { key: 'firmware', label: '固件版本', type: 'text' },
+    { key: 'swVersion', label: '软件版本', type: 'text' },
+    { key: 'sigVersion', label: '特征库版本', type: 'text' },
+    { key: 'licType', label: '授权类型', type: 'text' },
+    { key: 'svcLevel', label: '维保服务等级', type: 'text' },
+    { key: 'warrantyStart', label: '维保开始', type: 'date' },
+    { key: 'warrantyEnd', label: '维保到期', type: 'date' },
+    { key: 'ownerId', label: '责任人', type: 'person' },
+    { key: 'note', label: '备注', type: 'textarea' }
+  ];
+}
+/* 批量编辑的值控件：一个字段一个控件，用法与批量录入的「批量填写」一致 */
+/* 批量编辑 = 把选中的记录按表格铺开，每一格都能直接改 —— 跟批量录入同一个手感，
+   区别只是这里编辑的是已有数据。改动先记在 abulkState.edits[id][key]，只有改过的格子才写库；
+   上面的「整列套用」只是省手的辅助，套完照样能逐格再改。 */
+let abulkState = null;
+
+function abulkBaseCols() {
+  return state.assetTab === 'accounts'
+    /* 平台 / 系统留作只读前缀；账号 / 用户名要能改，所以在字段表里当普通列渲染 */
+    ? [{ k: '_platform', label: '平台 / 系统' }]
+    /* SN 是设备的唯一身份，只读；资产编号是内部编号（普通表单里也能改），
+       带 key 就能在表里直接点进去改，不用退出去逐条开详情 */
+    : [{ k: '_sn', label: '序列号 SN' },
+       { k: '_assetNo', label: '资产编号', key: 'assetNo', type: 'text' }];
+}
+/* 只读前缀列 → ''；带 key 的前缀列 → 当普通字段用（能编辑、能落库） */
+function abulkBaseField(c) {
+  return c && c.key ? { key: c.key, label: c.label, type: c.type || 'text', base: true } : null;
+}
+/* 字段可能在普通字段表里，也可能挂在只读前缀列上（资产编号），保存时两处都认 */
+function abulkFieldAny(key) {
+  const f = abulkFieldOf(key);
+  if (f) return f;
+  const all = abulkBaseCols().map(abulkBaseField).filter(Boolean);
+  return all.find(x => x.key === key) || null;
+}
+function abulkBaseVal(o, k) {
+  if (k === '_sn') return o.sn || '';
+  if (k === '_assetNo') return o.assetNo || '';
+  if (k === '_platform') return o.platform || '';
+  return o.username || '';
+}
+function abulkOrig(o, key) { return o[key] == null ? '' : String(o[key]); }
+/* 格子里该显示什么：改过就取草稿值，没改过取原值 */
+function abulkCellValue(o, key) {
+  const box = abulkState && abulkState.edits ? abulkState.edits[o.id] : null;
+  if (box && Object.prototype.hasOwnProperty.call(box, key)) return box[key];
+  return abulkOrig(o, key);
+}
+function abulkFieldOf(key) { return assetBulkFields().find(f => f.key === key) || null; }
+/* 存的是 id / 枚举键，表格里要给人看名字 */
+function abulkShow(key, value) {
+  const f = abulkFieldOf(key);
+  if (!f || !value) return '';
+  if (f.type === 'project') { const p = projectById(value); return p ? p.name : value; }
+  if (f.type === 'stage') return (ASSET_STAGE[value] || {}).label || value;
+  if (f.type === 'select') return ((f.options || {})[value] || {}).label || value;
+  if (f.type === 'person') return personName(value) || value;
+  return value;
+}
+function abulkRecordOf(id) {
+  const src = state.assetTab === 'accounts' ? (DATA.accounts || []) : (DATA.assets || []);
+  if (!abulkState) return src.find(x => x.id === id) || null;
+  /* 表格里一格一次查找，几百行 × 十几列会变成几十万次比较，先建一张 id → 记录的表 */
+  if (!abulkState.recs) {
+    abulkState.recs = {};
+    abulkState.ids.forEach(k => { const o = src.find(x => x.id === k); if (o) abulkState.recs[k] = o; });
+  }
+  return abulkState.recs[id] || null;
+}
+/* 批量编辑：有草稿改动才拦，空表直接关不该弹确认 */
+function abulkHasContent() {
+  if (!abulkState || !abulkState.edits) return false;
+  return Object.keys(abulkState.edits).some(id => {
+    const e = abulkState.edits[id];
+    return e && Object.keys(e).length > 0;
+  });
+}
+function abulkCountCells() {
+  if (!abulkState || !abulkState.edits) return 0;
+  return Object.keys(abulkState.edits).reduce((n, id) => n + Object.keys(abulkState.edits[id] || {}).length, 0);
+}
+function abulkCountRows() {
+  if (!abulkState || !abulkState.edits) return 0;
+  return Object.keys(abulkState.edits).filter(id => Object.keys(abulkState.edits[id] || {}).length).length;
+}
+function openAssetBulkModal() {
+  const ids = pickedAssetIds();
+  if (!ids.length) { toast('先勾选要改的记录'); return; }
+  abulkState = { ids: ids, edits: {} };
+  openModal(abulkModalHtml(), true);
+  const m = document.getElementById('modal');
+  if (m) m.classList.add('modal-max');
+  abulkRefresh();
+}
+/* 「整列套用」那颗控件：选字段时换一个值控件 */
+function abulkValueHtml(f) {
+  const nd = ' data-no-draft';
+  switch (f.type) {
+    case 'project':
+      return '<select id="abulkValue"' + nd + '>' + projectOptions('', true, '— 清空关联项目 —') + '</select>';
+    case 'stage':
+      return '<select id="abulkValue"' + nd + '><option value="">— 选择阶段 —</option>' +
+        Object.keys(ASSET_STAGE).map(k => '<option value="' + k + '">' + esc(ASSET_STAGE[k].label) + '</option>').join('') +
+        '</select>';
+    case 'select':
+      return '<select id="abulkValue"' + nd + '><option value="">— 选择' + esc(f.label) + ' —</option>' +
+        Object.keys(f.options || {}).map(k => '<option value="' + k + '">' + esc(f.options[k].label) + '</option>').join('') +
+        '</select>';
+    case 'person':
+      return '<select id="abulkValue"' + nd + '>' + personOptions('', true, '— 清空责任人 —') + '</select>';
+    case 'date':
+      return '<input id="abulkValue" class="abatch-fill-in" type="date"' + nd + '>';
+    default:
+      return '<input id="abulkValue" class="abatch-fill-in" type="text"' + nd + ' placeholder="要写到每一行的值；留空 = 清空">';
+  }
+}
+function abulkModalHtml() {
+  const noun = state.assetTab === 'accounts' ? '个账号' : '台设备';
+  const fields = assetBulkFields();
+  return modalHead('批量编辑 · 已选 ' + abulkState.ids.length + ' ' + noun,
+      '选中的记录直接铺成一张表：哪一格要改就点进去改，没动过的格子一条都不写') +
+    '<form id="formAssetBulk"><div class="modal-body">' +
+      '<div class="abatch-fill abulk-fill">' +
+        '<span class="abatch-fill-title">整列套用</span>' +
+        '<select id="abulkField" data-no-draft>' +
+          fields.map(f => '<option value="' + f.key + '">' + esc(f.label) + '</option>').join('') +
+        '</select>' +
+        '<span id="abulkValueWrap">' + abulkValueHtml(fields[0]) + '</span>' +
+        '<button type="button" class="btn btn-sm" data-action="abulk-apply-fill">' +
+          icon('arrowDown') + '填到所有行</button>' +
+        '<span class="section-desc">99 行都要改成同一个值时用它；填完照样能逐格再改</span>' +
+      '</div>' +
+      '<div id="abulkTableWrap" class="abatch-wrap abulk-wrap"></div>' +
+      '<div id="abulkMsg" class="hint-bar" style="margin-top:10px"></div>' +
+    '</div>' + modalFoot(
+      '<button type="button" class="btn" data-action="close-modal">取消</button>' +
+      '<button type="button" class="btn btn-ghost" data-action="abulk-reset">还原改动</button>' +
+      '<button type="submit" class="btn btn-primary" id="abulkApply">' + icon('check') + '保存修改</button>'
+    ) + '</form>';
+}
+/* 一格 = 一个控件。用原生控件（标了 data-ui-enhanced 跳过统一下拉），
+   99 行 × 16 列也不会往外弹出一堆自定义浮层 */
+function abulkCellHtml(o, f) {
+  const v = abulkCellValue(o, f.key);
+  /* data-no-draft：这些格子是分帧塞进来的，通用草稿按「位置」比对会全错位、每次都判成脏；
+     批量编辑的脏值统一由 abulkHasContent() 判断 */
+  const attrs = ' class="abulk-in" data-no-draft data-abulk-cell="' + esc(o.id) + '" data-key="' + esc(f.key) + '"';
+  if (f.type === 'stage') {
+    return '<td><select' + attrs + ' data-ui-enhanced>' +
+      Object.keys(ASSET_STAGE).map(k => '<option value="' + k + '"' + (k === v ? ' selected' : '') + '>' +
+        esc(ASSET_STAGE[k].label) + '</option>').join('') + '</select></td>';
+  }
+  if (f.type === 'select') {
+    return '<td><select' + attrs + ' data-ui-enhanced><option value="">—</option>' +
+      Object.keys(f.options || {}).map(k => '<option value="' + k + '"' + (k === v ? ' selected' : '') + '>' +
+        esc(f.options[k].label) + '</option>').join('') + '</select></td>';
+  }
+  if (f.type === 'project') {
+    return '<td><select' + attrs + ' data-ui-enhanced>' + projectOptions(v, true, '— 未关联 —') + '</select></td>';
+  }
+  if (f.type === 'person') {
+    return '<td><select' + attrs + ' data-ui-enhanced>' + personOptions(v, true, '— 未指定 —') + '</select></td>';
+  }
+  if (f.type === 'date') {
+    return '<td><input type="date"' + attrs + ' value="' + esc(v) + '"></td>';
+  }
+  return '<td><input type="text"' + attrs + ' value="' + esc(v) + '"' +
+    (f.key === 'note' ? ' title="' + esc(v) + '"'
+      : f.key === 'assetNo' ? ' title="资产编号：点进去直接改，回车跳到下一台"'
+      : '') + '></td>';
+}
+function abulkTableHeadHtml() {
+  const base = abulkBaseCols();
+  const fields = assetBulkFields();
+  return '<tr>' + base.map((c, i) =>
+    '<th' + (i === 0 ? ' class="abulk-sticky"' : '') + '>' + esc(c.label) + '</th>').join('') +
+    fields.map(f => '<th>' + esc(f.label) + '</th>').join('') + '</tr>';
+}
+function abulkRowsHtml(ids) {
+  const base = abulkBaseCols();
+  const fields = assetBulkFields();
+  return ids.map(id => {
+    const o = abulkRecordOf(id);
+    if (!o) return '';
+    return '<tr>' + base.map((c, i) => {
+      const f = abulkBaseField(c);
+      /* 带 key 的前缀列（资产编号）直接铺成可编辑格，脏值 / 保存都走同一套 */
+      if (f) return abulkCellHtml(o, f);
+      return '<td' + (i === 0 ? ' class="abulk-sticky"' : '') +
+        ' title="' + esc((abulkBaseVal(o, c.k) || '—') +
+          (c.k === '_sn' ? ' · SN 是设备唯一身份，批量里不改；要改请逐条进详情' : '')) + '">' +
+        esc(abulkBaseVal(o, c.k) || '—') + '</td>';
+    }).join('') +
+      fields.map(f => abulkCellHtml(o, f)).join('') + '</tr>';
+  }).join('');
+}
+/* 只把值刷进现有控件，不重建 DOM —— 整列套用 / 还原改动都走这里，几百行也不卡 */
+function abulkPaintCell(el) {
+  const id = el.dataset.abulkCell, key = el.dataset.key;
+  const o = abulkRecordOf(id);
+  if (!o) return;
+  const v = abulkCellValue(o, key);
+  if (String(el.value) !== v) el.value = v;
+  const box = abulkState.edits[id];
+  const td = el.closest ? el.closest('td') : null;
+  if (td) td.classList.toggle('is-dirty', !!(box && Object.prototype.hasOwnProperty.call(box, key)));
+}
+function abulkPaint(key) {
+  const wrap = document.getElementById('abulkTableWrap');
+  if (!wrap) return;
+  wrap.querySelectorAll(key ? '[data-abulk-cell][data-key="' + key + '"]' : '[data-abulk-cell]')
+    .forEach(abulkPaintCell);
+}
+function abulkRefresh() {
+  if (!abulkState) return;
+  const wrap = document.getElementById('abulkTableWrap');
+  if (!wrap) return;
+  wrap.innerHTML = '<table class="abulk-table"><thead>' + abulkTableHeadHtml() +
+    '</thead><tbody id="abulkTbody"></tbody></table>';
+  /* 一次铺几百行会把弹窗卡住小半秒，分帧塞：先 40 行能用，剩下的接着补 */
+  const body = document.getElementById('abulkTbody');
+  const CHUNK = 40;
+  let from = 0;
+  const step = () => {
+    if (!abulkState || !body || !body.isConnected) return;
+    body.insertAdjacentHTML('beforeend', abulkRowsHtml(abulkState.ids.slice(from, from + CHUNK)));
+    from += CHUNK;
+    if (from < abulkState.ids.length) { requestAnimationFrame(step); return; }
+    abulkPaint(null);        // 补完把「改过」的格子和计数对一遍
+    abulkCountRefresh();
+  };
+  step();
+  /* 回车 = 同一列下一行，像表格那样一路往下敲；不让它误触发提交 */
+  wrap.onkeydown = e => {
+    if (e.key !== 'Enter' || !e.target || !e.target.dataset || !e.target.dataset.abulkCell) return;
+    e.preventDefault();
+    abulkCellEdited(e.target);
+    const tr = e.target.closest('tr');
+    const next = tr && tr.nextElementSibling;
+    const box = next && next.querySelector('[data-abulk-cell][data-key="' + e.target.dataset.key + '"]');
+    if (box) { box.focus(); if (box.tagName === 'INPUT' && box.select) box.select(); }
+  };
+  const msg = document.getElementById('abulkMsg');
+  if (msg) {
+    msg.innerHTML = state.assetTab === 'accounts'
+      ? '凭据不在表格里改，免得误覆盖；需要改密码 / 密钥请逐条进详情。改过的账号各记一条「批量编辑」事件，可在时间线回溯。'
+      : '实施阶段改了会自动记一条「批量编辑」阶段履历，停留天数从今天重算；其余字段直接覆盖原值。';
+  }
+}
+/* 一格改完：跟原值一样就把草稿删掉（等于没改），不一样才留着 */
+function abulkCellEdited(el) {
+  if (!abulkState) return;
+  const id = el.dataset.abulkCell, key = el.dataset.key;
+  const o = abulkRecordOf(id);
+  if (!o) return;
+  const v = String(el.value == null ? '' : el.value);
+  const orig = abulkOrig(o, key);
+  const box = abulkState.edits[id] || (abulkState.edits[id] = {});
+  if (v === orig) delete box[key]; else box[key] = v;
+  if (!Object.keys(box).length) delete abulkState.edits[id];
+  const td = el.closest ? el.closest('td') : null;
+  if (td) td.classList.toggle('is-dirty', v !== orig);
+  abulkCountRefresh();
+}
+function abulkCounts() {
+  let rows = 0, cells = 0;
+  Object.keys((abulkState && abulkState.edits) || {}).forEach(id => {
+    const n = Object.keys(abulkState.edits[id] || {}).length;
+    if (n) { rows += 1; cells += n; }
+  });
+  return { rows: rows, cells: cells };
+}
+function abulkCountRefresh() {
+  const c = abulkCounts();
+  const btn = document.getElementById('abulkApply');
+  if (btn) {
+    btn.innerHTML = icon('check') + (c.cells
+      ? '保存修改（' + c.rows + ' 行 · ' + c.cells + ' 格）'
+      : '保存修改');
+  }
+  const reset = document.querySelector('[data-action="abulk-reset"]');
+  if (reset) { reset.disabled = !c.cells; reset.style.opacity = c.cells ? '' : '.5'; }
+}
+/* 整列套用：一个值刷到所有行的这一列，本质还是往 edits 里写 */
+function abulkApplyFill() {
+  if (!abulkState) return;
+  const sel = document.getElementById('abulkField');
+  const f = abulkFieldOf(sel ? sel.value : '');
+  if (!f) return;
+  const box = document.getElementById('abulkValue');
+  const value = String(box ? box.value : '').trim();
+  if ((f.type === 'stage' || f.type === 'select') && !value) {
+    toast('先选一个「' + f.label + '」再填', 'warn');
+    return;
+  }
+  if (f.type === 'project' && value && !projectById(value)) { toast('所选关联项目已不存在', 'warn'); return; }
+  let n = 0;
+  abulkState.ids.forEach(id => {
+    const o = abulkRecordOf(id);
+    if (!o) return;
+    const bag = abulkState.edits[id] || (abulkState.edits[id] = {});
+    if (value === abulkOrig(o, f.key)) delete bag[f.key];
+    else { bag[f.key] = value; n += 1; }
+    if (!Object.keys(bag).length) delete abulkState.edits[id];
+  });
+  abulkPaint(f.key);
+  abulkCountRefresh();
+  toast('已把「' + f.label + '」' + (value ? ' → ' + (abulkShow(f.key, value) || value) : ' → 清空') +
+    ' 填到 ' + n + ' 行，点「保存修改」才落库');
+}
+function abulkReset() {
+  if (!abulkState) return;
+  abulkState.edits = {};
+  abulkPaint(null);
+  abulkCountRefresh();
+  toast('已还原成原始值，库里还没动过');
+}
+/* 保存：逐行逐格比对，只写真的变了的；阶段走履历分支 */
+async function confirmAssetBulkEdit() {
+  if (!abulkState) return;
+  const isAsset = state.assetTab !== 'accounts';
+  const src = isAsset ? DATA.assets : DATA.accounts;
+  const ids = Object.keys(abulkState.edits || {}).filter(id => Object.keys(abulkState.edits[id] || {}).length);
+  if (!ids.length) { toast('还没有改动任何一格', 'warn'); return; }
+  let rowN = 0, cellN = 0;
+  ids.forEach(id => {
+    const obj = src.find(x => x.id === id);
+    if (!obj) return;
+    const bag = abulkState.edits[id];
+    const changes = [];
+    Object.keys(bag).forEach(key => {
+      const f = abulkFieldAny(key);
+      if (!f) return;
+      const v = String(bag[key] == null ? '' : bag[key]).trim();
+      const old = abulkOrig(obj, key);
+      if (old === v) return;
+      if (key === 'stage') {
+        if (!ASSET_STAGE[v] || !isAsset) return;
+        const from = stageOf(obj);
+        if (from === v) return;
+        obj.stage = v;
+        obj.stageAt = todayKey();
+        obj.stageLog = (obj.stageLog || []).concat([{
+          from: from, to: v, at: Date.now(), date: todayKey(), note: '批量编辑调整', by: ''
+        }]);
+        changes.push('实施阶段：' + ((ASSET_STAGE[from] || {}).label || from) + ' → ' + ASSET_STAGE[v].label);
+        cellN += 1;
+        return;
+      }
+      obj[key] = v;
+      if (f.type === 'person') obj.owner = v ? (personName(v) || v) : '';
+      changes.push(f.label + '：' + (f.type === 'person'
+        ? (old ? personName(old) || old : '空') + ' → ' + (v ? personName(v) || v : '空')
+        : (old || '空') + ' → ' + (v || '空')));
+      cellN += 1;
+    });
+    if (!changes.length) return;
+    logEvent(isAsset ? 'asset' : 'account', '批量编辑：' + changes.join('；'),
+      [{ type: isAsset ? 'asset' : 'account', id: obj.id }].concat(obj.projectId ? [{ type: 'project', id: obj.projectId }] : []),
+      { type: isAsset ? 'asset' : 'account', id: obj.id });
+    rowN += 1;
+  });
+  abulkState = null;
+  state.assetPick = {};
+  state.assetBulkMode = false;   // 改完收起勾选列，回到平时的干净表格
+  save(); render(); closeModal();
+  toast('已更新 ' + rowN + ' ' + (isAsset ? '台设备' : '个账号') + '、' + cellN + ' 处改动，没动过的格子保持原样');
+}

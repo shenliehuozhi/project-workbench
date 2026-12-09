@@ -92,7 +92,10 @@
       summary,
       body: parts.join('\n\n'),
       projectId: l.projectId || ctx.projectId || '',
+      /* 问题可以涉及多台设备：知识表单收 assetIds；assetId 留第一台兼容旧读取点 */
       assetId: l.assetId || ctx.assetId || '',
+      assetIds: (Array.isArray(l.assetIds) && l.assetIds.length ? l.assetIds
+        : (l.assetId ? [l.assetId] : (ctx.assetId ? [ctx.assetId] : []))),
       logId: l.id || '',
       source: 'issue'
     };

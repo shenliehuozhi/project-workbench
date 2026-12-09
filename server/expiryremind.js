@@ -1,13 +1,15 @@
 /* ============================================================================
  * server/expiryremind.js —— 到期主动提醒（企业微信群机器人）
  *
- * 两类提醒，都从 SQLite 快照取数（数据就是前端导出的 JSON 行，口径一致）：
+ * 三类提醒，都从 SQLite 快照取数（数据就是前端导出的 JSON 行，口径一致）：
  *   1) License 授权到期：每台设备当前有效的那份授权（与前端 licNewestOf 同口径）的 expireAt。
  *   2) 待确认事项超时：status === 'waiting' 且 updatedAt/createdAt 距今超过阈值天数。
+ *   3) 问题下一步截止：开放事项的 nextDue，提前 30/7/3 天，以及逾期 3/7/30 天各一档。
  *
  * 去重口径（关键，避免天天轰炸）：
  *   每条提醒算一个「档位」——到期按剩余天数落在 [7天, 30天, 60天, 已过期] 的哪一档，
- *   超时按超了几天落在 [阈值, 阈值*2, 阈值*3...] 哪一档。同一 (实体, 档位) 只推一次；
+ *   超时按超了几天落在 [阈值, 阈值*2, 阈值*3...] 哪一档，下一步截止按 30/7/3/逾期分档。
+ *   同一 (实体, 档位) 只推一次；
  *   升级到更紧急的档位会再推一次，降级/恢复后重新进入又会推（指纹里带档位）。
  *   状态存 data/expiry-remind.json，含 sent 指纹表 + lastRun/lastAuto/settings。
  *
@@ -54,6 +56,23 @@ function expiryTierOf(days) {
   return null;
 }
 
+/* 问题下一步截止档：提前 1 个月 / 7 天 / 3 天，逾期后再按 3 / 7 / 30 天升档。
+ * 只看剩余天数，跟前端「久未跟进」无关 —— 答应了时间却没做到，比很久没写字更该提醒。
+ * 超过 30 天以后不再每多一天升一档，避免长期挂起的事项天天刷屏。 */
+function nextDueTierOf(days) {
+  if (days == null) return null;
+  if (days >= 0) {
+    if (days <= 3) return { key: 'nd3', label: '3 天内到期', days };
+    if (days <= 7) return { key: 'nd7', label: '7 天内到期', days };
+    if (days <= 30) return { key: 'nd30', label: '1 个月内到期', days };
+    return null;
+  }
+  const late = -days;
+  if (late <= 3) return { key: 'od3', label: '逾期 3 天内', days };
+  if (late <= 7) return { key: 'od7', label: '逾期 7 天内', days };
+  if (late <= 30) return { key: 'od30', label: '逾期 1 个月内', days };
+  return { key: 'od30p', label: '逾期超过 1 个月', days };
+}
 /* 待确认超时档：超过阈值 N 天后，每多 N 天升一档（N / 2N / 3N ...），最多 5 档封顶。 */
 function waitingTierOf(days, base) {
   const n = Math.max(1, Number(base) || 3);
@@ -80,6 +99,7 @@ function scan(data, opts) {
   const scope = settings.scope || {};
   const wantLicense = scope.license !== false;
   const wantWaiting = scope.waiting !== false;
+  const wantNextDue = scope.nextDue !== false;
 
   if (wantLicense) {
     assets.forEach(a => {
@@ -139,13 +159,41 @@ function scan(data, opts) {
     });
   }
 
-  /* 紧急优先：已过期 > 超时高档 > 7天 > 30天 > 60天；同类按天数升序 */
-  const urgency = { overdue: 0, d0: 1, d7: 2, w5: 2, w4: 2, w3: 2, d30: 3, w2: 3, d60: 4, w1: 4 };
+  if (wantNextDue) {
+    logs.forEach(l => {
+      if (!l || !l.nextDue || l.status === 'resolved') return; // 关闭的事项不再催
+      const days = daysUntil(l.nextDue, now);
+      const tier = nextDueTierOf(days);
+      if (!tier) return;
+      out.push({
+        key: 'nd:' + l.id,
+        kind: 'nextDue',
+        tier: tier.key, tierLabel: tier.label, days: days,
+        date: String(l.nextDue),
+        title: l.title || '未命名事项',
+        subject: l.owner || personName(l.ownerId) || '未指派',
+        projectName: projectName(l.projectId),
+        detail: l.nextAction || '',
+        reason: '下一步截止',
+        fingerprint: 'nd|' + l.id + '|' + String(l.nextDue) + '|' + tier.key
+      });
+    });
+  }
+
+  /* 紧急优先：逾期 > 当天 > 3天 > 7天/超时高档 > 30天 > 60天。
+   * 下一步截止内部按偏离天数降序：逾期越久越靠前，提前 30 天则排最后。 */
+  const urgency = {
+    od30p: 0, od30: 0, overdue: 0, od7: 1, od3: 1, d0: 1,
+    nd3: 2, d7: 2, w5: 2, w4: 2, w3: 2,
+    nd7: 3, d30: 3, w2: 3,
+    nd30: 4, d60: 4, w1: 4
+  };
   out.sort((a, b) => {
     const ua = urgency[a.tier] == null ? 9 : urgency[a.tier];
     const ub = urgency[b.tier] == null ? 9 : urgency[b.tier];
     if (ua !== ub) return ua - ub;
     if (a.kind !== b.kind) return a.kind === 'license' ? -1 : 1;
+    if (a.kind === 'nextDue' && b.kind === 'nextDue') return Math.abs(b.days) - Math.abs(a.days);
     return (a.days || 0) - (b.days || 0);
   });
   return out;
@@ -158,7 +206,7 @@ function createExpiryRemind({ dataDir, store, wecom, log }) {
     time: '09:00',
     waitDays: 3,
     atMobiles: [],
-    scope: { license: true, waiting: true }
+    scope: { license: true, waiting: true, nextDue: true }
   };
   let state = { settings: JSON.parse(JSON.stringify(defaultSettings)), sent: {}, lastRun: null, lastAuto: null };
   try {
@@ -170,7 +218,8 @@ function createExpiryRemind({ dataDir, store, wecom, log }) {
   if (typeof state.settings.enabled !== 'boolean') state.settings.enabled = false;
   if (typeof state.settings.time !== 'string' || !/^\d{1,2}:\d{2}$/.test(state.settings.time)) state.settings.time = '09:00';
   state.settings.waitDays = Math.max(1, Number(state.settings.waitDays) || 3);
-  if (!state.settings.scope || typeof state.settings.scope !== 'object') state.settings.scope = { license: true, waiting: true };
+  if (!state.settings.scope || typeof state.settings.scope !== 'object') state.settings.scope = { license: true, waiting: true, nextDue: true };
+  if (typeof state.settings.scope.nextDue !== 'boolean') state.settings.scope.nextDue = true;
   if (!state.sent || typeof state.sent !== 'object' || Array.isArray(state.sent)) state.sent = {};
 
   function save() {
@@ -187,6 +236,7 @@ function createExpiryRemind({ dataDir, store, wecom, log }) {
     if (p.scope && typeof p.scope === 'object') {
       if (typeof p.scope.license === 'boolean') s.scope.license = p.scope.license;
       if (typeof p.scope.waiting === 'boolean') s.scope.waiting = p.scope.waiting;
+      if (typeof p.scope.nextDue === 'boolean') s.scope.nextDue = p.scope.nextDue;
     }
     if (Array.isArray(p.atMobiles)) s.atMobiles = p.atMobiles.slice(0, 20);
     save();
@@ -214,6 +264,7 @@ function createExpiryRemind({ dataDir, store, wecom, log }) {
       pending: items.filter(x => x.newTier).length,
       licenseCount: items.filter(x => x.kind === 'license').length,
       waitingCount: items.filter(x => x.kind === 'waiting').length,
+      nextDueCount: items.filter(x => x.kind === 'nextDue').length,
       settings: getSettings()
     };
   }
@@ -225,6 +276,7 @@ function createExpiryRemind({ dataDir, store, wecom, log }) {
     const stamp = toKey(now) + ' ' + pad(now.getHours()) + ':' + pad(now.getMinutes());
     const lic = items.filter(x => x.kind === 'license');
     const wait = items.filter(x => x.kind === 'waiting');
+    const nd = items.filter(x => x.kind === 'nextDue');
     const lines = ['**工作台 · 到期提醒**（' + stamp + '）', ''];
     if (lic.length) {
       lines.push('> **License 授权到期 ' + lic.length + ' 项**');
@@ -244,7 +296,18 @@ function createExpiryRemind({ dataDir, store, wecom, log }) {
       });
       if (wait.length > 12) lines.push('- …另有 ' + (wait.length - 12) + ' 项');
     }
-    if (!lic.length && !wait.length) lines.push('当前没有到期或超时事项，一切正常。');
+    if (nd.length) {
+      lines.push('> **下一步截止 ' + nd.length + ' 项**');
+      nd.slice(0, 12).forEach(x => {
+        const when = x.days < 0 ? '已逾期 ' + (-x.days) + ' 天' : (x.days === 0 ? '今天截止' : '还剩 ' + x.days + ' 天');
+        const detail = [x.projectName, '责任人 ' + x.subject, x.detail, x.date + '（' + when + '）']
+          .filter(Boolean).join(' / ');
+        lines.push('- ' + x.title + '：' + detail);
+      });
+      if (nd.length > 12) lines.push('- …另有 ' + (nd.length - 12) + ' 项');
+      lines.push('');
+    }
+    if (!lic.length && !wait.length && !nd.length) lines.push('当前没有到期或超时事项，一切正常。');
     const content = lines.join('\n').slice(0, 4096);
     const mobiles = Array.isArray(atMobiles) ? atMobiles.filter(x => /^1\d{10}$/.test(String(x))).slice(0, 20) : [];
     if (mobiles.length) {
@@ -277,7 +340,8 @@ function createExpiryRemind({ dataDir, store, wecom, log }) {
         result.count = items.length;
         result.pushed = items.map(x => ({ key: x.key, kind: x.kind, tier: x.tier, title: x.title }));
         result.detail = '已推送 ' + items.length + ' 项（License ' + items.filter(x => x.kind === 'license').length +
-          ' / 待确认 ' + items.filter(x => x.kind === 'waiting').length + '）';
+          ' / 待确认 ' + items.filter(x => x.kind === 'waiting').length +
+          ' / 下一步截止 ' + items.filter(x => x.kind === 'nextDue').length + '）';
       }
     } catch (e) {
       result.status = 'error';
@@ -299,7 +363,7 @@ function createExpiryRemind({ dataDir, store, wecom, log }) {
     const stamp = toKey(now) + ' ' + pad(now.getHours()) + ':' + pad(now.getMinutes());
     const content = ['**工作台 · 群机器人测试消息**（' + stamp + '）',
       '这是一条测试消息，用于确认「到期主动提醒」的群机器人配置正确、消息能送达本群。',
-      '收到即表示推送通道正常；真实的 License 到期 / 待确认超时提醒只在出现新档位时发送，不会每天刷屏。'].join('\n');
+      '收到即表示推送通道正常；真实的 License 到期 / 待确认超时 / 问题下一步截止（提前 1 个月、7 天、3 天及逾期）提醒只在出现新档位时发送，不会每天刷屏。'].join('\n');
     const mobiles = (bot.atMobiles || []).filter(x => /^1\d{10}$/.test(String(x))).slice(0, 20);
     const msg = mobiles.length
       ? { msgtype: 'text', text: { content: content.replace(/[*`>#]/g, ''), mentioned_mobile_list: mobiles } }
@@ -364,4 +428,4 @@ function createExpiryRemind({ dataDir, store, wecom, log }) {
     state: () => state };
 }
 
-module.exports = { createExpiryRemind, scan, daysUntil, expiryTierOf, waitingTierOf };
+module.exports = { createExpiryRemind, scan, daysUntil, expiryTierOf, waitingTierOf, nextDueTierOf };

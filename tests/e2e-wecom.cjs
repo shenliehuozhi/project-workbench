@@ -206,7 +206,7 @@ function cleanup() {
       const b = document.querySelector('[data-action="wecom-push"]');
       return { has: !!b, label: b ? b.textContent.trim() : '' };
     })()`);
-    check(btn.has && /推送到企微/.test(btn.label), '工作安排页有「推送到企微」按钮');
+    check(btn.has && /推送到企业微信/.test(btn.label), '工作安排工具栏有「推送到企业微信」按钮（常驻，不收进更多）');
 
     /* 5. 生成记录并预览（mock push API，验证前端确实调用了它） */
     const preview = await ev(`(async () => {

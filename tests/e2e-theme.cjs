@@ -143,6 +143,8 @@ function cleanup() {
 
     /* 5. 刷新后仍是午夜（记忆生效，且不闪回默认） */
     await send('Page.reload');
+    /* reload 瞬间旧 DOM 还在：先让新文档换上来，再等 boot，避免取到空 body */
+    await new Promise(r => setTimeout(r, 300));
     await waitFor(booted, '刷新后重新 boot', 60000);
     const afterReload = await ev(`(() => {
       const el = document.documentElement;

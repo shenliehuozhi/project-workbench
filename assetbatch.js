@@ -38,12 +38,13 @@ const AssetBatch = (function () {
     if (looksFingerprint(serial) && !looksFingerprint(fingerprint)) return serial;
     return fingerprint;
   }
-  /* 产品类别取证书里的 productType（<product type>，ICEYE 映射为 NIDPS），没有才退回产品系列串 */
+  /* 产品类别：model 有映射就按 model 显示（ips → NIPS / ids → NIDS，全大写）；
+     否则取证书里的 productType（<product type>，ICEYE 映射为 NIDPS），再退回产品系列串 */
   function categoryOf(meta) {
     if (!meta) return '';
-    const src = txt(meta.productType) || txt(meta.model);
+    const src = txt(meta.modelType) || txt(meta.productType) || txt(meta.model);
     if (!src) return '';
-    if (!meta.productType && /[a-z]/.test(src) && src === src.toLowerCase()) return src.toUpperCase();
+    if (!meta.productType && !meta.modelType && /[a-z]/.test(src) && src === src.toLowerCase()) return src.toUpperCase();
     return src;
   }
 

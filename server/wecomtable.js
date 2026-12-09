@@ -99,7 +99,7 @@ function createWecomTable({ dataDir, store, wecom, log }) {
       todoTextOf: p => logs.filter(l => l.kind === 'todo' && (l.planIds || []).indexOf(p.id) >= 0)
         .map(l => l.title + (l.nextAction && l.status !== 'resolved' ? '（下一步：' + l.nextAction + '）' : ''))
         .filter(Boolean).join('；'),
-      logs, tickets: data.tickets || [],
+      logs,
       plain
     };
   }

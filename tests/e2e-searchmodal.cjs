@@ -103,11 +103,16 @@ function cleanup() {
           { id: 'pe3', name: '孙浩', department: '安全交付部', role: '运维工程师' }],
         plans: [{ id: 'pl1', projectId: 'p1', date: '2026-11-10', period: 'morning', title: '割接前检查',
           status: 'done', staff: '刘洋', completedAt: at - 60000 }],
-        logs: [{ id: 'l1', projectId: 'p1', date: '2026-11-09', kind: 'issue', title: '策略未生效',
-          detail: 'NAT 不通', status: 'resolved', owner: '孙浩', updates: [] }],
-        tickets: [{ id: 't1', no: 'CASE-H3C-001', vendor: 'H3C', contact: '李工', projectId: 'p1',
-          type: 'fault', status: 'open', title: '板卡告警', detail: '', resolution: '',
-          openedAt: at - 5000, updates: [] }],
+        logs: [
+          { id: 'l1', projectId: 'p1', date: '2026-11-09', kind: 'issue', title: '策略未生效',
+            detail: 'NAT 不通', status: 'resolved', owner: '孙浩', updates: [] },
+          /* 外部支持单已并入问题：带 ticket 的 log，不再有独立 tickets 表 */
+          { id: 't1', projectId: 'p1', date: '2026-11-09', kind: 'issue', title: '板卡告警',
+            detail: '', status: 'open', owner: '', updates: [],
+            ticket: { no: 'CASE-H3C-001', vendor: 'H3C', contact: '李工', chatName: '', type: 'fault',
+              openedAt: at - 5000, closedAt: 0, contacts: [], fromTicket: '' } }
+        ],
+        tickets: [],
         assets: [{ id: 'a1', projectId: 'p1', sn: 'XH-1', model: 'F5000',
           stageLog: [{ date: '2026-11-05', from: 'toMount', to: 'installing' }],
           licenses: [{ name: 'lic-1.lic', uploadedAt: at - 4000 }] }],
@@ -119,9 +124,9 @@ function cleanup() {
         accounts: [], batches: [], slots: [], copies: [], templates: [], templatesSeeded: true
       }));
       render();
-      return { ticketKept: (DATA.tickets || []).length === 1, planDone: DATA.plans[0].status === 'done' };
+      return { ticketKept: DATA.logs.filter(l => !!l.ticket).length === 1, planDone: DATA.plans[0].status === 'done' };
     })()`);
-    check(seeded.ticketKept && seeded.planDone, '隔离数据注入（支持单保留、安排完成）');
+    check(seeded.ticketKept && seeded.planDone, '隔离数据注入（外部单作为问题保留、安排完成）');
 
     const mods = await ev(`({ s: typeof window.SearchLogic === 'object', t: typeof window.TimelineLogic === 'object' })`);
     check(mods.s, 'SearchLogic 模块随页面挂载');
@@ -234,6 +239,67 @@ function cleanup() {
     check(sres.work === 9 && sres.issue === 0 && sres.group, '小事在搜索里独立成组，不混进问题');
     check(sres.res === 1, '常用资源能被搜索命中');
     check(sres.hasMore && sres.before === 6 && sres.after === 9, '结果超过 6 条可展开看完（' + sres.before + ' → ' + sres.after + '）');
+
+    /* 4.6 搜索结果逐条详情：资产 SN / HASH，账号用户名 / 密码（按掩码规则） */
+    const sdet = await ev(`(async () => {
+      const a = DATA.assets.find(x => x.id === 'a1');
+      a.hash = 'ABC-DEF-123'; a.sn = 'XH-1'; a.model = 'F5000';
+      DATA.accounts.push({ id: 'acc-detail', projectId: 'p1', assetId: 'a1', platform: 'WAF 控制台',
+        accountType: '管理员', username: 'admin', credential: 'Pwd@2026', url: 'https://waf', role: '管理员',
+        status: 'active', expireDate: '2027-01-01', note: '' });
+      openSearchModal();
+      const input = document.getElementById('globalSearchInput');
+      input.value = 'ABC-DEF-123';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 180));
+      let box = document.getElementById('searchResults');
+      const kv = Array.from(box.querySelectorAll('.sr-kv')).map(x => x.textContent.trim());
+      const detailRows = box.querySelectorAll('.sr-detail').length;
+      /* 逐字段复制按钮：拦下 copyText 记录剪贴板内容，再点 HASH 那一项 */
+      const btnInfo = Array.from(box.querySelectorAll('.sr-kv .cp-btn')).map(b => ({ k: b.title, v: b.dataset.copy }));
+      const origCopy = window.copyText;
+      window.__searchCopied = '';
+      window.copyText = t => { window.__searchCopied = t; };
+      const hashBtn = Array.from(box.querySelectorAll('.sr-kv .cp-btn')).find(b => b.dataset.copy === 'ABC-DEF-123');
+      if (hashBtn) hashBtn.click();
+      await new Promise(r => setTimeout(r, 80));
+      const copiedHash = window.__searchCopied;
+      window.__searchCopied = '';
+      const snVal = Array.from(box.querySelectorAll('.sr-kv-copy')).find(x => x.dataset.copy === 'XH-1');
+      if (snVal) snVal.click();
+      await new Promise(r => setTimeout(r, 80));
+      const copiedVal = window.__searchCopied;
+      window.copyText = origCopy;
+      input.value = 'WAF 控制台';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 180));
+      box = document.getElementById('searchResults');
+      const accText = box.textContent;
+      const maskedBefore = /••••••••/.test(accText);
+      const showBtn = box.querySelector('[data-action="toggle-credential"]');
+      if (showBtn) showBtn.click();
+      await new Promise(r => setTimeout(r, 140));
+      const shownText = document.getElementById('searchResults').textContent;
+      const userBtn = Array.from(box.querySelectorAll('.sr-kv .cp-btn')).some(b => b.dataset.copy === 'admin');
+      const credKv = Array.from(box.querySelectorAll('.sr-kv')).find(x => /凭据/.test(x.textContent));
+      closeModal();
+      return { kv, detailRows, btnInfo, copiedHash, copiedVal, userBtn,
+        credHasCopy: !!(credKv && (credKv.querySelector('.cp-btn') || credKv.querySelector('.sr-kv-copy'))),
+        hasUser: /admin/.test(accText), hasPlatform: /WAF 控制台/.test(accText),
+        maskedBefore, hasShow: !!showBtn, shown: /Pwd@2026/.test(shownText) };
+    })()`);
+    check(sdet.detailRows >= 1 && sdet.kv.some(x => /序列号 SN\s*[:：]?\s*XH-1/.test(x)) &&
+      sdet.kv.some(x => /硬件 HASH\s*[:：]?\s*ABC-DEF-123/.test(x)),
+      '资产搜索结果逐条显示 SN 与 HASH：' + sdet.kv.join(' | ').slice(0, 120));
+    check(sdet.btnInfo.filter(x => x.v).length >= 5 &&
+      sdet.btnInfo.some(x => x.v === 'XH-1' && /SN/.test(x.k)) &&
+      sdet.btnInfo.some(x => x.v === 'ABC-DEF-123' && /HASH/.test(x.k)),
+      '搜索详情每一项都有独立复制按钮，数据项带原始值：' + JSON.stringify(sdet.btnInfo));
+    check(sdet.copiedHash === 'ABC-DEF-123', '点 HASH 右侧按钮只复制该字段值：' + sdet.copiedHash);
+    check(sdet.copiedVal === 'XH-1', '直接点字段值本身也只复制这一项：' + sdet.copiedVal);
+    check(sdet.hasUser && sdet.hasPlatform && sdet.maskedBefore && sdet.hasShow && sdet.shown,
+      '账号结果显示平台 / 账号，密码默认掩码、点显示后明文：' + JSON.stringify(sdet));
+    check(sdet.userBtn && !sdet.credHasCopy, '账号用户名可独立复制，凭据不给复制入口');
 
     /* 4. 项目页时间线聚合渲染 */
     const tl = await ev(`(() => {

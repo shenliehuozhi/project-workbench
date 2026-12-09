@@ -147,34 +147,84 @@ function cleanup() {
     const t6 = await solState();
     check(t6.exist && !t6.hidden && t6.display !== 'none', '编辑带历史结论的待办：字段仍可见，内容不丢');
 
-    /* 详情页：跟进填写栏默认收起，点标题右侧按钮才展开；解决结论跟着状态走 */
+    /* 详情页不再内嵌跟进表单：只留一个「追加一次跟进」按钮，点了才叠出独立的填写窗。
+       这样详情是纯「读」的一屏（时间线 / 动态 / 附件连着），写的时候又是一整张干净的表 */
     await ev(`closeModal(); openIssueModal('l3')`);
     const t7 = await ev(`(() => {
+      const m = document.getElementById('modal');
+      const btn = m.querySelector('[data-action="log-follow-open"]');
+      const inDetail = !!m.querySelector('#formLogUpdate');
+      if (btn) btn.click();
+      const m2 = document.getElementById('modal');
       const f = document.getElementById('formLogUpdate');
-      const btn = document.querySelector('#modal [data-action="toggle-log-form"]');
       const box = f && f.querySelector('[data-log-solution]');
-      const out = { formHidden: !!(f && f.hidden), label: btn ? btn.textContent.trim() : '',
-        sol: !!box, hidden: !!(box && box.hidden),
-        text: !!document.querySelector('#formLogUpdate textarea[name="text"]') };
-      if (btn) btn.click();
-      out.afterOpen = !f.hidden && /收起填写栏/.test(btn.textContent);
-      if (btn) btn.click();
-      out.afterClose = f.hidden && /展开填写栏/.test(btn.textContent);
-      return out;
+      return { inDetail: inDetail, hasBtn: !!btn, opened: !!f, frames: modalFrames.length,
+        title: (m2.querySelector('.modal-title') || {}).textContent || '',
+        text: !!(f && f.querySelector('textarea[name="text"]')),
+        sol: !!box, hidden: !!(box && box.hidden) };
     })()`);
-    check(t7.text && t7.sol && t7.hidden, '待办详情：能追加跟进，「解决结论」栏默认收起');
-    check(t7.formHidden && t7.label.indexOf('展开填写栏') >= 0, '跟进填写栏默认收起，标题显示「展开填写栏」');
-    check(t7.afterOpen && t7.afterClose, '点按钮展开填写栏、再点收起，按钮文案同步切换');
+    check(!t7.inDetail && t7.hasBtn, '待办详情里不再内嵌跟进表单，只留一个「追加一次跟进」按钮');
+    check(t7.opened && t7.frames === 1 && /^追加一次跟进/.test(t7.title), '点按钮叠出独立跟进窗：' + t7.title);
+    check(t7.text && t7.sol && t7.hidden, '跟进窗：能写进展，「解决结论」栏默认收起');
+    /* 关掉跟进窗回到详情，两栏骨架与放大态都还在 */
+    const t7d = await ev(`(() => {
+      closeModal();
+      const m = document.getElementById('modal');
+      return { title: (m.querySelector('.modal-title') || {}).textContent || '',
+        max: m.classList.contains('modal-max'), cols: !!m.querySelector('.pf-cols'),
+        form: !!m.querySelector('#formLogUpdate') };
+    })()`);
+    check(/详情/.test(t7d.title) && t7d.max && t7d.cols && !t7d.form, '关掉跟进窗回到详情：仍是放大两栏，没有残留表单');
+
+    /* 底部「追加本次跟进」是 form 外的按钮（靠 form="formLogUpdate" 关联）：真点一下确认能提交 */
+    const submitFlow = await ev(`(async () => {
+      const l = DATA.logs.find(x => x.id === 'l3');
+      const before = (l.updates || []).length;
+      closeModal(); closeModal();
+      openIssueModal('l3');
+      document.querySelector('#modal [data-action="log-follow-open"]').click();
+      const f = document.getElementById('formLogUpdate');
+      f.querySelector('textarea[name="text"]').value = '已巡检完，温湿度正常';
+      document.querySelector('#modal .modal-foot button[type="submit"]').click();
+      await new Promise(r => setTimeout(r, 320));
+      const m = document.getElementById('modal');
+      return { before: before, after: (l.updates || []).length,
+        title: (m.querySelector('.modal-title') || {}).textContent || '',
+        form: !!m.querySelector('#formLogUpdate'), frames: modalFrames.length };
+    })()`);
+    check(submitFlow.after === submitFlow.before + 1, '跟进窗底部的提交按钮真的能提交：' + JSON.stringify(submitFlow));
+    check(/详情/.test(submitFlow.title) && !submitFlow.form && submitFlow.frames === 0, '提交后回到详情，跟进窗已关掉');
+
+    /* 从「跟进」入口进来：详情之上直接叠出跟进窗并聚焦输入框（点标题看记录的停在详情，不弹窗） */
+    const t7b = await ev(`(() => {
+      closeModal(); closeModal();
+      openIssueModal('l3', { follow: true });
+      const f = document.getElementById('formLogUpdate');
+      const ta = f && f.querySelector('textarea[name="text"]');
+      return { opened: !!f, frames: modalFrames.length, focused: !!ta && document.activeElement === ta };
+    })()`);
+    check(t7b.opened && t7b.frames === 1 && t7b.focused, '从「跟进」按钮进来：直接叠出跟进窗并聚焦输入框');
+    const t7c = await ev(`(() => {
+      closeModal(); closeModal();
+      openIssueModal('l3');
+      const m = document.getElementById('modal');
+      const ta = m.querySelector('#formLogUpdate textarea[name="text"]');
+      return { form: !!m.querySelector('#formLogUpdate'), frames: modalFrames.length,
+        focused: !!ta && document.activeElement === ta };
+    })()`);
+    check(!t7c.form && t7c.frames === 0 && !t7c.focused, '点标题看记录：只开详情，不弹跟进窗、也不抢焦点');
+    await ev(`closeModal()`);
 
     await ev(`closeModal(); openIssueModal('l2')`);
     const t8 = await ev(`(() => {
+      document.querySelector('#modal [data-action="log-follow-open"]').click();
       const box = document.querySelector('#formLogUpdate [data-log-solution]');
       const sel = document.querySelector('#formLogUpdate select[name="status"]');
       const initHidden = !!(box && box.hidden);
       sel.value = 'resolved'; sel.dispatchEvent(new Event('change', { bubbles: true }));
       return { sol: !!box, initHidden: initHidden, afterResolved: !!(box && box.hidden) };
     })()`);
-    check(t8.sol && t8.initHidden && !t8.afterResolved, '问题详情：默认收起，状态改「已解决」才展开');
+    check(t8.sol && t8.initHidden && !t8.afterResolved, '问题详情：解决结论默认收起，状态改「已解决」才展开');
 
     /* 问题 → 知识 / 支持单：入口在 ⋯ 菜单里，且必须把来源问题带过去 */
     await ev(`closeModal(); openIssueModal('l2')`);
@@ -274,7 +324,7 @@ function cleanup() {
       const note = m.querySelector('.closed-note');
       return {
         form: !!m.querySelector('#formLogUpdate'),
-        toggle: !!m.querySelector('[data-action="toggle-log-form"]'),
+        cta: !!m.querySelector('[data-action="log-follow-open"]'),
         upload: !!m.querySelector('[data-att-upload]'),
         attBar: !!m.querySelector('.att-bar'),
         attName: !!Array.from(m.querySelectorAll('.att-name')).find(x => /验收单/.test(x.textContent)),
@@ -285,7 +335,7 @@ function cleanup() {
         sub: (m.querySelector('.modal-sub') || {}).textContent || ''
       };
     })()`);
-    check(!d1.form && !d1.toggle, '已解决待办详情里没有「追加一次跟进」填写栏');
+    check(!d1.form && !d1.cta, '已解决待办详情里没有跟进入口（表单和按钮都没有）');
     check(!d1.upload && !d1.attBar, '已解决待办详情里没有「上传交付物」入口');
     check(d1.attName && d1.preview, '已解决待办的已有附件仍可查看 / 下载');
     check(!!d1.note && /重新打开/.test(d1.note), '改成一句明确的收尾说明：' + d1.note);
@@ -306,10 +356,10 @@ function cleanup() {
     await ev(`closeModal(); openIssueModal('d2')`);
     const d2 = await ev(`(() => {
       const m = document.getElementById('modal');
-      return { form: !!m.querySelector('#formLogUpdate'), toggle: !!m.querySelector('[data-action="toggle-log-form"]'),
+      return { form: !!m.querySelector('#formLogUpdate'), cta: !!m.querySelector('[data-action="log-follow-open"]'),
         upload: !!m.querySelector('[data-att-upload]'), note: !!m.querySelector('.closed-note') };
     })()`);
-    check(d2.form && d2.toggle && d2.upload && !d2.note, '未解决的记录照旧能跟进、能传交付物');
+    check(!d2.form && d2.cta && d2.upload && !d2.note, '未解决的记录有「追加一次跟进」入口、能传交付物，表单不常驻');
 
     /* 重新打开后回到处理中，填写栏与上传入口一并恢复 */
     await ev(`closeModal(); openIssueModal('d1')`);
@@ -321,9 +371,9 @@ function cleanup() {
       await new Promise(r => setTimeout(r, 180));
       const m = document.getElementById('modal');
       return { status: (DATA.logs.find(x => x.id === 'd1') || {}).status,
-        form: !!m.querySelector('#formLogUpdate'), upload: !!m.querySelector('[data-att-upload]') };
+        cta: !!m.querySelector('[data-action="log-follow-open"]'), upload: !!m.querySelector('[data-att-upload]') };
     })()`);
-    check(back.status === 'open' && back.form && back.upload, '重新打开后跟进与上传入口恢复：' + JSON.stringify(back));
+    check(back.status === 'open' && back.cta && back.upload, '重新打开后跟进入口与上传入口恢复：' + JSON.stringify(back));
 
     /* 归档页的按钮也不再承诺「追加」 */
     await ev(`closeModal(); state.view = 'issues'; state.issueTab = 'archive'; render()`);
@@ -345,12 +395,35 @@ function cleanup() {
       const pick = re => {
         const r = rows.find(x => re.test(x.textContent));
         const b = r && r.querySelector('td:last-child [data-action="open-issue"]');
-        return b ? b.textContent.trim() : '';
+        return b ? { text: b.textContent.trim(), follow: b.dataset.follow === '1' } : null;
       };
       return { done: pick(/已解决的问题/), open: pick(/进行中的问题/) };
     })()`);
-    check(acts.done === '查看', '已解决的问题行入口写「查看」而不是「跟进」：' + acts.done);
-    check(acts.open === '跟进', '进行中的问题行仍是「跟进」：' + acts.open);
+    check(acts.done && acts.done.text === '查看', '已解决的问题行入口写「查看」而不是「跟进」：' + JSON.stringify(acts.done));
+    check(acts.open && acts.open.text === '跟进', '进行中的问题行仍是「跟进」：' + JSON.stringify(acts.open));
+    check(acts.open && acts.open.follow && acts.done && !acts.done.follow,
+      '「跟进」按钮带 data-follow（点开直接落到填写栏），「查看」不带');
+
+    /* 真的点一下列表里的「跟进」：走动作注册那条路，能抓出 ctx 缺字段之类的运行时报错
+       （曾经 open-issue 里用了没解构的 el，点任何跟进都静默没反应） */
+    const clickOpen = await ev(`(async () => {
+      closeModal();
+      const r = Array.from(document.querySelectorAll('.issue-table tbody tr'))
+        .find(x => /进行中的问题/.test(x.textContent));
+      const b = r && r.querySelector('td:last-child [data-action="open-issue"]');
+      if (!b) return { err: '没找到跟进按钮' };
+      b.click();
+      await new Promise(r => setTimeout(r, 260));
+      const m = document.getElementById('modal');
+      const f = document.getElementById('formLogUpdate');
+      const ta = f && f.querySelector('textarea[name="text"]');
+      return { opened: !document.getElementById('modalLayer').hidden && /进行中的问题/.test(m.textContent),
+        follow: !!(f && /^追加一次跟进/.test((m.querySelector('.modal-title') || {}).textContent || '')),
+        focused: !!ta && document.activeElement === ta };
+    })()`);
+    check(clickOpen.opened, '点列表里的「跟进」能打开（不是点了没反应）：' + JSON.stringify(clickOpen));
+    check(clickOpen.follow && clickOpen.focused, '从「跟进」点进来直接叠出跟进窗并聚焦输入框');
+    await ev(`closeModal()`);
 
     /* 已交代的工作安排：只读详情里能看到交付物，但上传入口留在编辑态 */
     await ev(`(() => {
@@ -369,8 +442,13 @@ function cleanup() {
     })()`);
     check(roPlan.attName, '已交代安排的只读详情能看到交付物');
     check(!roPlan.upload, '只读详情里没有上传入口（上传留在「编辑安排」）');
-    check(roPlan.secs.some(t => /交付物/.test(t)) && roPlan.secs.length === 9,
-      '只读详情小节编号连续（含交付物共 9 节）：' + JSON.stringify(roPlan.secs));
+    /* 小节数会随分栏调整（右栏排期 / 交代结果 / 工时另起小节），断言改成「编号从 ① 起连续」，
+       不写死节数，免得每加一节就误报 */
+    const BUL = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩', '⑪'];
+    check(roPlan.secs.some(t => /交付物/.test(t)) &&
+      roPlan.secs.length <= BUL.length &&
+      roPlan.secs.every((t, i) => t.indexOf(BUL[i]) === 0),
+      '只读详情小节编号从 ① 起连续排到 ' + BUL[roPlan.secs.length - 1] + '（共 ' + roPlan.secs.length + ' 节）：' + JSON.stringify(roPlan.secs));
     await ev(`closeModal()`);
   } catch (e) {
     fail++; console.log('FAIL  脚本异常：' + ((e && e.stack) || e));

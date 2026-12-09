@@ -132,16 +132,20 @@ function cleanup() {
     check(!/重要紧急/.test(list.cells[1]), '待办标题列不再混排优先级标签');
     check(/1\/2/.test(list.badge), '列表显示子任务进度 1/2：' + list.badge);
 
-    /* 4. 详情不再有子任务编辑区；点「编辑原始记录」才出现清单与进度 */
+    /* 4. 详情里直接能看到子任务清单（可勾选 / 新增），另有「完整编辑」入口去改原始记录 */
     const noDetail = await ev(`(() => {
       openIssueModal('st_todo');
       const m = document.querySelector('.modal');
       const out = { hasBox: !!m.querySelector('.subtask-box'), hasForm: !!m.querySelector('[data-subtask-add]'),
+        items: m.querySelectorAll('.subtask-item').length,
+        toEdit: !!m.querySelector('[data-action="edit-log-from-issue"]'),
         badge: !!m.querySelector('.st-badge') };
       closeModal();
       return out;
     })()`);
-    check(!noDetail.hasBox && !noDetail.hasForm, '详情弹窗不再出现子任务清单与新增输入框：' + JSON.stringify(noDetail));
+    check(noDetail.hasBox && noDetail.hasForm && noDetail.items === 2,
+      '详情弹窗直接列出子任务，可就地勾选 / 新增：' + JSON.stringify(noDetail));
+    check(noDetail.toEdit, '详情里有「完整编辑」入口跳到原始记录：' + noDetail.toEdit);
 
     await ev(`openLogModal('st_todo'); true`);
     await settle();

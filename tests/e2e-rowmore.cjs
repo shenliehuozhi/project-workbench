@@ -191,8 +191,8 @@ function cleanup() {
       const td = document.querySelector('.issue-link[data-id="rm_todo"]').closest('tr').querySelector('td:last-child');
       return Array.from(td.querySelectorAll('[data-action]')).map(b => b.dataset.action);
     })()`);
-    check(JSON.stringify(todoActs) === JSON.stringify(['resolve-log', 'row-more']),
-      '待办行只留「完成 / ⋯」：' + JSON.stringify(todoActs));
+    check(JSON.stringify(todoActs) === JSON.stringify(['follow-quick', 'resolve-log', 'row-more']),
+      '待办行只留「跟进 / 完成 / ⋯」：' + JSON.stringify(todoActs));
     await ev(`document.querySelector('[data-action="row-more"][data-id="rm_todo"]').click(); true`);
     await settle();
     const todoMenu = await ev(`(() => {
@@ -232,16 +232,19 @@ function cleanup() {
       '问题详情里没有已下线的「生成工单报告 / 登记外部支持单」文字');
     check(foot.acts.includes('resolve-log') && foot.acts.includes('edit-log-from-issue') && foot.acts.includes('schedule-log'),
       '底部的记录本身动作保留：关闭并写结论 / 编辑原始记录 / 排到工作安排');
+    /* 详情改两栏后，主列的小节标题只看 .pf-main 里的；右栏（属性 / 子任务 / 关联）不算顺序 */
     const order = await ev(`(() => {
       const m = document.getElementById('modal');
-      const heads = Array.from(m.querySelectorAll('.modal-body .sub-head')).map(x => (x.textContent || '').trim());
+      const main = m.querySelector('.pf-main') || m;
+      const heads = Array.from(main.querySelectorAll('.sub-head')).map(x => (x.textContent || '').trim());
       const idxAtt = heads.findIndex(x => x.indexOf('交付物 / 附件') >= 0);
-      const idxForm = heads.findIndex(x => x.indexOf('追加一次跟进') >= 0);
-      const f = document.getElementById('formLogUpdate');
-      return { last: idxAtt === heads.length - 1, afterForm: idxAtt > idxForm, formHidden: !!f && f.hidden };
+      const cta = main.querySelector('.log-follow-cta');
+      const kids = Array.from(main.children);
+      return { last: idxAtt === heads.length - 1, ctaAt: kids.indexOf(cta), kids: kids.length,
+        form: !!document.getElementById('formLogUpdate') };
     })()`);
-    check(order.last && order.afterForm, '交付物 / 附件挪到详情最后，排在追加跟进之后');
-    check(order.formHidden, '跟进填写栏默认收起');
+    check(order.last, '交付物 / 附件排在主列最后');
+    check(!order.form && order.ctaAt > 0, '主列里只有一个「追加一次跟进」入口，没有内嵌表单：' + JSON.stringify(order));
     await ev(`closeRowMore(); closeModal(); render(); true`);
 
     /* 待办详情同理：底部没有「转为问题」，标题栏⋯里就得有 */

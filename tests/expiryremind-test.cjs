@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 const https = require('https');
 const { EventEmitter } = require('events');
-const { createExpiryRemind, scan, daysUntil, expiryTierOf, waitingTierOf } = require('../server/expiryremind.js');
+const { createExpiryRemind, scan, daysUntil, expiryTierOf, waitingTierOf, nextDueTierOf } = require('../server/expiryremind.js');
 const { createWecom, validateBotUrl, maskUrl } = require('../server/wecom.js');
 
 let pass = 0, fail = 0;
@@ -25,6 +25,10 @@ check(expiryTierOf(-1).key === 'overdue' && expiryTierOf(0).key === 'd0', '过�
 check(expiryTierOf(7).key === 'd7' && expiryTierOf(30).key === 'd30' && expiryTierOf(60).key === 'd60', '7/30/60 天档位正确');
 check(expiryTierOf(61) === null, '超过 60 天不提醒');
 check(waitingTierOf(2, 3) === null && waitingTierOf(3, 3).key === 'w1' && waitingTierOf(7, 3).key === 'w2', '待确认超时按阈值分档');
+check(nextDueTierOf(30).key === 'nd30' && nextDueTierOf(7).key === 'nd7' && nextDueTierOf(3).key === 'nd3', '下一步截止按 1 个月 / 7 天 / 3 天分档');
+check(nextDueTierOf(31) === null && nextDueTierOf(0).key === 'nd3', '超过 1 个月不提醒，今天算 3 天档');
+check(nextDueTierOf(-1).key === 'od3' && nextDueTierOf(-5).key === 'od7' &&
+  nextDueTierOf(-20).key === 'od30' && nextDueTierOf(-40).key === 'od30p', '逾期按 3 / 7 / 30 / 超 30 天升档');
 
 /* ---- 2. 扫描：License 与待确认 ---- */
 const data = {
@@ -66,6 +70,25 @@ check(onlyLic.every(x => x.kind === 'license'), 'scope 关掉待确认后只剩 
 const onlyWait = scan(data, { now: NOW, settings: { scope: { license: false, waiting: true } } });
 check(onlyWait.every(x => x.kind === 'waiting'), 'scope 关掉 License 后只剩待确认');
 
+/* 下一步截止：从开放事项的 nextDue 推算，已关闭与远期都不提醒 */
+const ndData = {
+  projects: data.projects, people: data.people, assets: [],
+  logs: [
+    { id: 'nd1', title: '周四给方案', status: 'doing', projectId: 'pr1', ownerId: 'pe1', nextAction: '联系客户', nextDue: dayOffset(-2) },
+    { id: 'nd2', title: '还没到期', status: 'open', nextDue: dayOffset(40) },
+    { id: 'nd3', title: '已关闭', status: 'resolved', nextDue: dayOffset(-5) },
+    { id: 'nd4', title: '3 天内', status: 'open', nextDue: dayOffset(3) }
+  ]
+};
+const ndItems = scan(ndData, { now: NOW, settings: { scope: { license: false, waiting: false, nextDue: true } } });
+check(ndItems.length === 2, '只扫出逾期与 3 天内到期的两条（远期与已关闭不算）');
+check(ndItems[0].kind === 'nextDue' && ndItems[0].tier === 'od3' && ndItems[0].days === -2, '逾期项优先且档位正确');
+check(ndItems[1].tier === 'nd3', '3 天内到期项排在逾期之后');
+check(ndItems[0].fingerprint === 'nd|nd1|' + dayOffset(-2) + '|od3', '去重指纹含实体、截止日与档位');
+check(ndItems[0].detail === '联系客户' && ndItems[0].subject === '张三', '消息带出下一步动作与责任人');
+check(scan(ndData, { now: NOW, settings: { scope: { license: false, waiting: false, nextDue: false } } }).length === 0,
+  'scope 关掉 nextDue 后不扫下一步截止');
+
 /* ---- 3. 消息组装（text @人 / markdown） ---- */
 const R = require('../server/expiryremind.js');
 /* buildMessage 在工厂闭包内，用实例验证（下面创建实例时再测）；这里测纯函数 */
@@ -80,8 +103,12 @@ const store = { read: () => ({ bytes: null }) };
 const remind = createExpiryRemind({ dataDir: DIR, store, wecom, log: m => logs2.push(m) });
 
 check(remind.getSettings().waitDays === 3 && remind.getSettings().enabled === false, '默认配置：3 天阈值、关闭');
+check(remind.getSettings().scope.nextDue === true, '下一步截止提醒默认开启');
 const s = remind.setSettings({ enabled: true, waitDays: 5, time: '08:30', scope: { license: true, waiting: false } });
-check(s.enabled === true && s.waitDays === 5 && s.time === '08:30' && s.scope.waiting === false, '配置保存成功');
+check(s.enabled === true && s.waitDays === 5 && s.time === '08:30' && s.scope.waiting === false && s.scope.nextDue === true, '配置保存成功，未动的开关保留');
+const s2 = remind.setSettings({ scope: { nextDue: false } });
+check(s2.scope.nextDue === false && s2.scope.license === true, '下一步截止可单独关闭，其它开关不受影响');
+remind.setSettings({ scope: { nextDue: true } });
 check(remind.nextRunAt() > 0, '启用后有下次运行时间');
 
 /* 预览：带 newTier 标记 */
@@ -131,6 +158,21 @@ check(remind.nextRunAt() > 0, '启用后有下次运行时间');
   https.request = origRequest;
   check(r3.status === 'ok', 'force 模式忽略去重，仍推送');
 
+  /* 下一步截止走同一条企微通道：推送消息里带分组和逾期天数 */
+  const ndBodies = [];
+  https.request = function (url, opts, cb) {
+    const req = new EventEmitter();
+    req.write = chunk => { ndBodies.push(JSON.parse(chunk.toString())); };
+    req.end = () => { const res = new EventEmitter(); res.statusCode = 200; cb(res);
+      process.nextTick(() => { res.emit('data', Buffer.from(JSON.stringify({ errcode: 0 }))); res.emit('end'); }); };
+    req.destroy = e => req.emit('error', e);
+    return req;
+  };
+  const rNd = await remind.runAuto({ data: ndData, now: NOW, settings: { scope: { license: false, waiting: false, nextDue: true } } });
+  https.request = origRequest;
+  check(rNd.status === 'ok' && /下一步截止/.test(ndBodies[0].markdown.content), '下一步截止进入企微推送消息');
+  check(/已逾期 2 天/.test(ndBodies[0].markdown.content), '推送消息写明逾期天数');
+
   /* 状态：sentCount 与清空 */
   check(remind.status().sentCount > 0, '状态里有去重指纹');
   remind.clearSent();
@@ -140,6 +182,8 @@ check(remind.nextRunAt() > 0, '启用后有下次运行时间');
   const msg = remind.buildMessage(items, []);
   check(msg.msgtype === 'markdown' && /到期提醒/.test(msg.markdown.content), '无 @ 时用 markdown 消息');
   check(/License 授权到期/.test(msg.markdown.content) && /待确认超时/.test(msg.markdown.content), 'markdown 含两类提醒标题');
+  const ndMsg = remind.buildMessage(ndItems, []);
+  check(/下一步截止/.test(ndMsg.markdown.content) && /已逾期 2 天/.test(ndMsg.markdown.content), 'markdown 含下一步截止分组与逾期天数');
 
   /* ---- 5. 发送测试消息：不依赖真实数据、不污染去重指纹 ---- */
   fs.writeFileSync(botFile, JSON.stringify({ url: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=' + 'B'.repeat(50), atMobiles: ['13800138000'] }));

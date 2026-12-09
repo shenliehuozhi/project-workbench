@@ -388,6 +388,80 @@ const LicParse = (function () {
   function firstOf(node, tag) { return walk(node, tag, [])[0] || null; }
   function attr(node, name) { return (node && node.attrs && node.attrs[String(name).toLowerCase()]) || ''; }
 
+  /* ---------- NGFW（NF 下一代防火墙）的特性模块 ----------
+     NF 把能力拆成一串 <feature name="ips" enabled="1" expiration="2027-10-04" capacity=""/>：
+     有的是模块开关（fw / qos / ddos / ipsecvpn …），有的是特征库订阅（appid / ips / av / url，
+     带自己的 expiration，往往比证书本身更早到期）。
+     设备侧和它的授权接口都按「特性 + 中文名」展示（waf_rule=WEB防护规则库、nti=威胁情报库 …），
+     所以这里带一张对照表：证书里只有英文代码，中文名由这张表补上。
+     表里没有的代码不硬编中文，界面上照原代码显示并标「中文名待补」，免得写错意思。 */
+  const NGFW_FEATURE_CN = {
+    /* 特征库 / 规则库订阅（带到期日，最需要盯的就是这几项） */
+    appid: '应用特征库',
+    ips: '入侵防护特征库',
+    av: '病毒特征库',
+    url: 'URL 分类库',
+    waf_rule: 'WEB 防护规则库',
+    nti: '威胁情报库',
+    /* 功能模块（开关型） */
+    fw: '传统防火墙',
+    qos: '流量管理',
+    ddos: 'DDoS 防护',
+    ipsecvpn: 'IPSec VPN',
+    sslvpn: 'SSL VPN',
+    assets: '资产识别',
+    atp: '高级威胁防护',
+    rsas: '漏洞扫描（RSAS）',
+    ks8: '容器安全（K8s）',
+    protection_traffic: '防护带宽',
+    protection_times: '防护次数'
+  };
+  /* ICEYE（NIDPS）把授权模块写成 <service><function name="idps" .../>，名字是下划线代码。
+     中文名按设备「授权模块」页的叫法对齐（appid/ips/av/url 那套是 NF 的口径，不要混用）：
+       lic_auth_modules / lic_auth_cloud / lic_auth_update 里能对上的就照抄。 */
+  const ICEYE_FUNC_CN = {
+    idps: '入侵防护',
+    application_management: '应用管理',
+    url_category: 'URL 分类库',
+    antivirus: '病毒库',
+    av_stream: '流式防病毒',
+    reputation_lib: '系统规则库',
+    nti: '威胁情报检测',
+    tac_cloud: '威胁情报攻击源追溯',
+    ssl: 'SSL 解密',
+    /* 设备模块列表里有、证书暂时没出现的，先留着，遇到就自动对上 */
+    traffic: '流量管理',
+    dlp: '数据泄露防护',
+    sandbox: '云端沙箱检测',
+    engine_update: '引擎软件更新'
+  };
+  /* <pubservice> 里的云服务子标签：tac 就是证书 service 里的 tac_cloud */
+  const ICEYE_PUB_ALIAS = { nti: 'nti', tac: 'tac_cloud' };
+  const iceyeCn = key => ICEYE_FUNC_CN[String(key || '').toLowerCase()] || '';
+
+  /* ICEYE 的 model 才是真正的型号：ips = 入侵防御（NIPS）、ids = 入侵检测（NIDS）。
+     <product type="ICEYE" model="ips"> 与老证书 <private><config model="ips"> 两种位置都读。 */
+  const MODEL_CN = {
+    ips: { code: 'NIPS', cn: '入侵防御' },
+    ids: { code: 'NIDS', cn: '入侵检测' }
+  };
+  const modelTypeOf = m => {
+    const x = MODEL_CN[String(m || '').trim().toLowerCase()];
+    return x ? x.code : '';
+  };
+  const modelLabelOf = m => {
+    const x = MODEL_CN[String(m || '').trim().toLowerCase()];
+    return x ? x.code + '（' + x.cn + '）' : '';
+  };
+  const featureCn = key => NGFW_FEATURE_CN[String(key || '').toLowerCase()] || '';
+  /* enabled 在 XML 里是 "1"/"0"，也见过 true/false：统一成 'on' / 'off' / '' */
+  function flagOn(v) {
+    const s = String(v == null ? '' : v).trim().toLowerCase();
+    if (s === '1' || s === 'true' || s === 'yes' || s === 'on') return 'on';
+    if (s === '0' || s === 'false' || s === 'no' || s === 'off') return 'off';
+    return '';
+  }
+
   function nsfFields(text) {
     const root = xmlNodes(text);
     const lic = firstOf(root, 'license');
@@ -413,15 +487,20 @@ const LicParse = (function () {
       productType: productType,
       productVersion: attr(prod, 'version'),
       mode: attr(prod, 'mode') || attr(cfg, 'mode'),
-      model: attr(cfg, 'model') || attr(prod, 'model'),
+      /* 先读 <product model>（新证书），老证书才退回 <private><config model> */
+      model: attr(prod, 'model') || attr(cfg, 'model'),
       typeDesc: attr(get('type_desc'), 'value'),
       /* COLLAPSAR 用 <user>文本</user>，老证书用 <user name="..."/>，两种都收 */
       subject: val('user') || attr(user, 'name'),
       serial: attr(ser, 'value') || val('serial'),
       beginAt: dateOf(attr(exp, 'start') || attr(exp, 'begin')),
       expireAt: dateOf(attr(exp, 'end')),
-      seats: [], details: [], services: [], flags: []
+      seats: [], details: [], services: [], flags: [], features: []
     };
+    /* 型号：ICEYE 证书的 model="ips"/"ids" 就是 NIPS / NIDS，直接给出可读叫法。
+       modelType 是给「产品类别」那格用的（按 model 显示，全大写），modelLabel 带中文解释 */
+    f.modelType = modelTypeOf(f.model);
+    f.modelLabel = modelLabelOf(f.model);
     /* 指纹可能有多条（多机/多指纹证书）：全部保留，fingerprint 仍取第一条兼容旧逻辑 */
     const hashes = walk(lic, 'hash', []);
     f.fingerprints = hashes.map(h => attr(h, 'value')).filter(Boolean);
@@ -432,15 +511,29 @@ const LicParse = (function () {
       const v = attr(cfg, a);
       if (v && !f.seats.some(s => s.value === v)) f.seats.push({ label: label, value: v });
     });
-    /* <private> / <pubservice> 的授权细节：主机数、硬件指纹、云授权、增值服务等 */
+    /* <private> / <pubservice> 的授权细节：主机数、硬件指纹、云授权、增值服务等
+       feature 单独结构化（见下），这里跳过，免得同一批特性又被拼成一行糊状文本 */
     [['private', '私有段'], ['pubservice', '增值服务']].forEach(([tag, label]) => {
       const box = get(tag);
       if (!box) return;
       (box.children || []).forEach(ch => {
+        if (ch.tag === 'feature') return;
         const kv = Object.keys(ch.attrs || {}).map(k => k + '=' + ch.attrs[k]).join(' ');
         const value = (kv || (ch.text || '').trim()).replace(/\s+/g, ' ').slice(0, 120);
         if (!value) return;
         f.details.push({ label: label + '·' + ch.tag, value: value });
+      });
+    });
+    /* NGFW 的特性模块：<feature name="ips" enabled="1" expiration="2027-10-04" capacity=""/>
+       按原文顺序收；中文名查对照表，查不到就留空（界面标「中文名待补」） */
+    walk(lic, 'feature', []).forEach(fn => {
+      const key = String(attr(fn, 'name') || '').trim();
+      if (!key || f.features.some(x => x.key.toLowerCase() === key.toLowerCase())) return;
+      f.features.push({
+        key: key, cn: featureCn(key),
+        enabled: flagOn(attr(fn, 'enabled')),
+        expiration: dateOf(attr(fn, 'expiration')),
+        capacity: String(attr(fn, 'capacity') || '').trim()
       });
     });
     /* <service>/<function-group> 里的功能项与起止时间：订阅类证书的真正到期分散在这里 */
@@ -461,6 +554,33 @@ const LicParse = (function () {
       const name = attr(ap, 'appalias') || attr(ap, 'name') || attr(ap, 'appid');
       if (name) f.services.push({ name: name, enabled: attr(ap, 'enabled'), begin: '', end: '' });
     });
+    /* ICEYE（NIDPS）把授权模块写在 <service><function name="idps" begin_time end_time/>，
+       和 NGFW 的 <feature> 是同一层意思：并进 features，界面统一按「特性模块」展示。
+       停用的模块也留着（能看出「买了没开」），各自的起止就是那条订阅的截止。 */
+    if (/^ICEYE$/i.test(f.product) || /^NIDPS$/i.test(f.productType)) {
+      f.services.forEach(sv => {
+        const key = String(sv.name || '').trim();
+        if (!key || f.features.some(x => x.key.toLowerCase() === key.toLowerCase())) return;
+        f.features.push({
+          key: key, cn: iceyeCn(key), enabled: flagOn(sv.enabled),
+          expiration: sv.end || '', capacity: ''
+        });
+      });
+      /* 云服务的 key 有的只写在 <pubservice>（nti / tac），没有起止：
+         并到同名模块上，别在特性表里再开一行重复的 */
+      const pub = get('pubservice');
+      (pub && pub.children ? pub.children : []).forEach(ch => {
+        const key = ICEYE_PUB_ALIAS[String(ch.tag || '').toLowerCase()];
+        if (!key) return;
+        const hit = f.features.find(x => x.key.toLowerCase() === key.toLowerCase());
+        if (hit) {
+          if (!hit.cn) hit.cn = iceyeCn(key);
+          if (!hit.enabled) hit.enabled = 'on';
+          return;
+        }
+        f.features.push({ key: key, cn: iceyeCn(key), enabled: 'on', expiration: '', capacity: '' });
+      });
+    }
     const sms = get('nscloudsms');
     if (sms) f.flags.push('云短信 ' + (attr(sms, 'isuse') === 'true' ? '开' : '关') + (attr(sms, 'value') ? '（额度 ' + attr(sms, 'value') + '）' : ''));
     const pcl = get('publiccloud');
@@ -649,7 +769,8 @@ const LicParse = (function () {
       'typeDesc', 'subject', 'serial', 'beginAt', 'expireAt'].filter(k => f && f[k]).length +
       ((f && Array.isArray(f.seats)) ? f.seats.length : 0) +
       ((f && Array.isArray(f.details)) ? f.details.length : 0) +
-      ((f && Array.isArray(f.services)) ? f.services.length : 0);
+      ((f && Array.isArray(f.services)) ? f.services.length : 0) +
+      ((f && Array.isArray(f.features)) ? f.features.length : 0);
   }
   function parseFile(file) {
     return file.arrayBuffer().then(buf => parseBytes(new Uint8Array(buf), file.name));
@@ -672,6 +793,10 @@ const LicParse = (function () {
       typeDesc: String(f.typeDesc || ''),
       mode: String(f.mode || ''),
       model: String(f.model || ''),
+      /* ips → NIPS / ids → NIDS：产品类别按 model 显示时用它，没收录的型号留空 */
+      modelType: String(f.modelType || ''),
+      /* ips → NIPS（入侵防御）/ ids → NIDS（入侵检测），没收录的型号留空 */
+      modelLabel: String(f.modelLabel || ''),
       /* <user name> / <user>文本</user> 在厂商文件里就是「授权给谁」——即客户名称 */
       subject: String(f.subject || ''),
       customer: String(f.subject || ''),
@@ -685,7 +810,19 @@ const LicParse = (function () {
       expireAt: String(f.expireAt || ''),
       seats: short(f.seats, 8),
       details: short(f.details, 16),
-      services: short(f.services, 16),
+      /* 服务 / 应用是 name + 开关 + 起止，不是 label/value 对，单独收（否则名字会全空） */
+      services: Array.isArray(f.services) ? f.services.slice(0, 16).filter(x => x && (x.name || x.label))
+        .map(x => ({
+          name: String(x.name || x.label || ''), enabled: String(x.enabled || ''),
+          begin: String(x.begin || ''), end: String(x.end || '')
+        })) : [],
+      /* NGFW 特性模块：代码 + 中文名 + 开关 + 各自到期 + 规格，界面上按「特性」成表展示 */
+      features: Array.isArray(f.features) ? f.features.slice(0, 40).map(x => ({
+        key: String(x.key || ''), cn: String(x.cn || ''),
+        enabled: String(x.enabled || ''),
+        expiration: String(x.expiration || ''),
+        capacity: String(x.capacity || '')
+      })) : [],
       flags: short(f.flags, 6).map(x => String(x)),
       desc: String(f.desc || ''),
       sign: res.sign && res.sign.state === 'verified' ? 'verified' : 'unknown',
@@ -720,7 +857,8 @@ const LicParse = (function () {
     addKey: addKey, keys: allKeys,
     addRsaPub: addRsaPub, rsaKeys: rsaKeys,
     classify: classifyContainer, diagnose: diagnoseContainer,
-    dateOf: dateOf, hexOf: hexOf, serialFromName: serialFromName
+    dateOf: dateOf, hexOf: hexOf, serialFromName: serialFromName,
+    featureCn: featureCn, featureDict: NGFW_FEATURE_CN
   };
 })();
 

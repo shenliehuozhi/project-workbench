@@ -13,7 +13,7 @@
  * 5. HTTP 探测 / 读取失败必须停止启动；只有 file:// 或明确的 health 404 使用本地存储。
  * 6. inspectFile / encodeData 是同步纯候选操作；restoreFile 排队持久恢复并抛出失败。
  * ============================================================ */
-const DB_SCHEMA_VERSION = 15;
+const DB_SCHEMA_VERSION = 16;
 const DB_FILE_NAME = 'project_workbench.sqlite';
 const DB_FILE_DB = 'project_workbench_sqlite';   // 存文件字节的 IndexedDB
 const DB_FILE_STORE = 'files';
@@ -109,7 +109,13 @@ const DB = (function () {
         'opened_at TEXT', 'closed_at TEXT'],
       pick: o => [o.vendor || '', o.no || '', o.projectId || '', o.assetId || '',
         o.type || '', o.status || '', o.logId || '', o.contact || '',
-        o.openedAt ? String(o.openedAt) : '', o.closedAt ? String(o.closedAt) : ''] }
+        o.openedAt ? String(o.openedAt) : '', o.closedAt ? String(o.closedAt) : ''] },
+    /* 报销跟踪：只记自己的费用，跟踪到到账结束。状态/单号/日期拆列便于查。 */
+    expenses: { cols: ['date TEXT', 'project_id TEXT', 'category TEXT', 'status TEXT',
+        'amount REAL', 'report_no TEXT', 'paid_amount REAL'],
+      pick: o => [o.date || '', o.projectId || '', o.category || '', o.status || '',
+        Number(o.amount) > 0 ? Number(o.amount) : 0, o.reportNo || '',
+        Number(o.paidAmount) > 0 ? Number(o.paidAmount) : 0] }
   };
   const TABLE_NAMES = Object.keys(TABLES);
   const INDEXES = [
@@ -137,6 +143,9 @@ const DB = (function () {
     'CREATE INDEX IF NOT EXISTS idx_tickets_project ON tickets(project_id)',
     'CREATE INDEX IF NOT EXISTS idx_tickets_status ON tickets(status)',
     'CREATE INDEX IF NOT EXISTS idx_tickets_opened ON tickets(opened_at)',
+    'CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(date)',
+    'CREATE INDEX IF NOT EXISTS idx_expenses_status ON expenses(status)',
+    'CREATE INDEX IF NOT EXISTS idx_expenses_project ON expenses(project_id)',
     /* 只建普通索引：唯一性由上层校验（老库里可能已经有重复 SN，硬加 UNIQUE 会让整库打不开） */
     'CREATE INDEX IF NOT EXISTS idx_assets_sn ON assets(sn)',
     'CREATE INDEX IF NOT EXISTS idx_assets_hash ON assets(hash)',

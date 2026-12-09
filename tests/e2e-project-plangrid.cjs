@@ -153,6 +153,16 @@ function cleanup() {
       '同一行里工作内容 / 工作总结 / 遗留问题并列展示');
     check(r[1][7].indexOf('已交代') >= 0 && r[2][7].indexOf('未交代') >= 0, '反馈状态按条目标注');
     check(r[0][3] === '—', '没有工作总结的条目（11-24）显示占位符');
+    /* 日期与星期并排一行：两点在同一基线上、星期紧跟日期右侧，不再上下两行 */
+    const dline = await ev(`(() => {
+      const cell = document.querySelector('.pp-table .pp-date');
+      const s = cell.querySelector('span'), e = cell.querySelector('em');
+      const rs = s.getBoundingClientRect(), re = e.getBoundingClientRect();
+      return { sameLine: Math.abs(rs.top - re.top) < 8, afterDate: re.left >= rs.right - 1,
+        gap: Math.round(re.left - rs.right), text: cell.textContent.trim() };
+    })()`);
+    check(dline.sameLine && dline.afterDate && dline.gap <= 12,
+      '日期与星期并排一行（不再上下两行）：' + dline.text);
     const clickable = await ev(`(() => {
       const tr = document.querySelectorAll('.pp-table tbody tr')[1];
       const cells = tr.querySelectorAll('td.pp-fb-cell');

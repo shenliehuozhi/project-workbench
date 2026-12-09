@@ -118,7 +118,11 @@
   });
 
   def(['export-csv'], async (__ctx) => {
-    exportAssetCsv(); return;
+    exportAssetCsv('filtered'); return;
+  });
+
+  def(['export-csv-all'], async (__ctx) => {
+    exportAssetCsv('all'); return;
   });
 
   def(['project-report'], async (__ctx) => {

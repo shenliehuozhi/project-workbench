@@ -6,7 +6,9 @@
 
 /* ============ 视图：资产台账 ============ */
 function filteredAssets() {
-  const isAsset = state.assetTab === 'assets';
+  /* board（实施进度）页展示的也是硬件设备，导出 / 计数必须跟它同口径；
+     只有账号资产页才走账号表。原来写 === 'assets'，看板页导出会错出账号表。 */
+  const isAsset = state.assetTab !== 'accounts';
   const kw = state.assetKeyword.trim().toLowerCase();
   return (isAsset ? DATA.assets : DATA.accounts).filter(x => {
     if (state.assetProject !== 'all' && x.projectId !== state.assetProject) return false;
@@ -569,12 +571,13 @@ function licFillForm(got, asset) {
     snIn.dispatchEvent(new Event('input', { bubbles: true }));
     out.sn = pair.serial;
   }
-  /* 产品类别主要取证书的 <product type>（COLLAPSAR / ADS / ICEYE…；ICEYE 记为 NIDPS），
-     解析层已做映射；没有 product type 才退回 <config model> 的产品系列串。
+  /* 产品类别主要按 model 来（ips → NIPS、ids → NIDS，跟设备 lic_object 一致）；
+     model 没收录的型号才取证书的 <product type>（COLLAPSAR / ADS / ICEYE→NIDPS），
+     连 product type 都没有才退回 <config model> 的产品系列串。
      设备型号是具体机型（PowerEdge R750 这种），证书里没有，留给人手填 */
-  const catSrc = String(p.productType || '').trim() || String(p.model || '').trim();
+  const catSrc = String(p.modelType || '').trim() || String(p.productType || '').trim() || String(p.model || '').trim();
   if (catIn && !String(catIn.value || '').trim() && catSrc && !(asset && asset.category)) {
-    const m = p.productType ? catSrc : (/[a-z]/.test(catSrc) && catSrc === catSrc.toLowerCase() ? catSrc.toUpperCase() : catSrc);
+    const m = (p.modelType || p.productType) ? catSrc : (/[a-z]/.test(catSrc) && catSrc === catSrc.toLowerCase() ? catSrc.toUpperCase() : catSrc);
     catIn.value = m;
     catIn.classList.add('field-filled');
     out.category = m;
@@ -879,6 +882,40 @@ function dropPendingLic() {
 /* ---- 弹窗：授权详情 ----
    证书里读到的东西全部摊开，顺手和当前设备核对一遍：
    SN 对不对、有效期有没有被改过、签名是否匹配已知签发公钥。 */
+/* ---- 特性模块（NGFW）----
+   证书里只写英文代码（appid / ips / av / url / fw …），中文名在 LicParse 的对照表里补。
+   特征库类（带 expiration）单独标到期日 —— 证书本身没过期、特征库先过期是最常见的坑。 */
+function licFeatureName(f) {
+  return String(f.cn || f.key || f.label || '');
+}
+function licFeaturesHtml(features) {
+  const list = (features || []).filter(f => f && (f.key || f.label || f.cn));
+  if (!list.length) return '';
+  /* 有独立到期日的（特征库订阅）排前面；其次启用在前，停用沉底 */
+  const rank = f => (f.expiration ? 0 : 10) + (f.enabled === 'off' ? 1 : 0);
+  const sorted = list.slice().sort((a, b) => rank(a) - rank(b));
+  const subs = list.filter(f => f.expiration).length;
+  const today = typeof todayKey === 'function' ? todayKey() : '';
+  const rows = sorted.map(f => {
+    const off = f.enabled === 'off';
+    const expired = !!(today && f.expiration && f.expiration < today);
+    return '<div class="lic-feat-row' + (off ? ' is-off' : '') + '">' +
+      '<div class="lic-feat-main"><b>' + esc(licFeatureName(f)) + '</b>' +
+        (f.cn ? '<code>' + esc(f.key) + '</code>' : '<span class="lic-feat-todo" title="证书里只有代码，中文名还没收录">中文名待补</span>') +
+        (f.capacity ? '<span class="lic-feat-cap">规格 ' + esc(f.capacity) + '</span>' : '') +
+      '</div>' +
+      '<div class="lic-feat-side">' +
+        (off ? '<span class="lic-feat-state">未授权</span>' : '') +
+        (f.expiration ? '<span class="lic-feat-end' + (expired ? ' is-exp' : '') + '">' +
+          (expired ? '已过期 ' : '到期 ') + esc(f.expiration) + '</span>' : '') +
+      '</div>' +
+    '</div>';
+  }).join('');
+  return '<div class="sub-head lic-feat-head"><span>特性模块' +
+      '<span class="lic-feat-cnt">' + list.length + ' 项' +
+        (subs ? ' · ' + subs + ' 项带独立到期日' : '') + '</span></span></div>' +
+    '<div class="lic-feat" id="licFeat">' + rows + '</div>';
+}
 function licDetailRows(p) {
   const rows = [];
   const add = (k, v) => { if (v) rows.push([k, v]); };
@@ -890,9 +927,12 @@ function licDetailRows(p) {
   add('类型描述', p.typeDesc);
   add('产品线', p.product ? p.product + (p.mode ? ' / ' + p.mode : '') : '');
   add('产品版本', p.productVersion || p.certVersion);
-  /* 产品类别取 <product type>（ICEYE 统一记 NIDPS），导入时直接填到设备档案 */
-  add('产品类别', p.productType ? p.productType + '（product type，导入时填到「产品类别」）' : '');
-  add('产品系列', p.model ? p.model + (p.productType ? '' : '（导入时填到「产品类别」）') : '');
+  /* 产品类别那一格按 model 显示（ips → NIPS / ids → NIDS，全大写）；
+     model 没收录的型号才退回 <product type>（ICEYE 记 NIDPS） */
+  add('产品类别', String(p.modelType || p.productType || '').toUpperCase());
+  /* 型号：<product model> 优先，老证书在 <private><config model>；ICEYE 的 ips/ids 就是 NIPS/NIDS */
+  add('产品系列 / 型号', p.model ? p.model + (p.modelLabel ? ' · ' + p.modelLabel : '') +
+    (p.productType ? '' : '（导入时填到「产品类别」）') : '');
   add('客户名称', p.customer || p.subject);
   add('绑定 SN', p.serial ? p.serial + (p.serialFrom === 'name' ? '（正文未写序列号，取自文件名）' : '') : '');
   add('设备指纹', p.fingerprint);
@@ -902,9 +942,14 @@ function licDetailRows(p) {
   add('证书到期', p.expireAt);
   add('授权规格', (p.seats || []).map(s => s.label + ' ' + s.value).join(' / '));
   add('授权细节', (p.details || []).map(d => d.label + ' ' + d.value).join('；'));
-  add('服务 / 应用', (p.services || []).map(s => {
+  /* 服务 / 应用：已经并进「特性模块」的（ICEYE 的 <service><function>）不再重复列一遍 */
+  const svcExtra = (p.services || []).filter(s => {
+    const nm = String(s.name || s.label || '').toLowerCase();
+    return nm && !(p.features || []).some(f => String(f.key || '').toLowerCase() === nm);
+  });
+  add('服务 / 应用', svcExtra.map(s => {
     const nm = s.name || s.label || '';
-    return nm + (s.enabled === 'false' ? '（停用）' : '') + (s.end ? ' 至 ' + s.end : '');
+    return nm + (s.enabled === 'false' ? '（未授权）' : '') + (s.end ? ' 至 ' + s.end : '');
   }).join('；'));
   add('其它开关', (p.flags || []).join(' · '));
   add('授权说明', p.desc);
@@ -997,6 +1042,7 @@ function openLicDetail(assetId, licId) {
     '<div class="modal-body">' +
       '<div class="lic-sign ' + signCls + '"><b>' + esc(signText) + '</b><span>' + esc(signNote) + '</span></div>' +
       '<div class="kv-grid">' + kv + '</div>' +
+      licFeaturesHtml(p.features) +
       (checks ? '<div class="sub-head" style="margin-top:14px">与设备的核对</div><div class="chk-list">' + checks + '</div>' : '') +
       '<details class="lic-raw-wrap"><summary>原始内容</summary><pre class="lic-raw" id="licRaw">读取中…</pre></details>' +
     '</div>' + modalFoot(
@@ -1016,6 +1062,16 @@ function openLicDetail(assetId, licId) {
   }).then(r => {
     if (!r || !rawBox.isConnected) return;
     rawBox.textContent = r.ok ? r.plain : ('未能读取内容：' + (r.error || '未知原因'));
+    /* 旧记录（这次改版之前解析入账的）没有 features：既然文件就在手边，顺手补进档案，
+       下次打开、导出都不用再算一遍。只补不清，读不到就保持原样。 */
+    const fresh = (r.ok && r.fields && Array.isArray(r.fields.features)) ? r.fields.features : [];
+    if (!fresh.length || (p.features && p.features.length)) return;
+    const pm = LicParse.toMeta(r);
+    if (!pm || !pm.features.length) return;
+    p.features = pm.features;
+    if (a) save();
+    const grid = document.querySelector('.modal .kv-grid');
+    if (grid && !document.getElementById('licFeat')) grid.insertAdjacentHTML('afterend', licFeaturesHtml(p.features));
   }).catch(() => { if (rawBox.isConnected) rawBox.textContent = '内容读取失败'; });
 }
 function licApplyExpire(assetId, licId) {
@@ -1058,8 +1114,8 @@ function expiryTableHtml() {
     const mk = EXPIRY_KIND[x.kind];
     return '<tr>' +
       '<td><span class="ek-chip ' + mk.cls + '">' + icon(mk.ico) + mk.label + '</span></td>' +
-      '<td><button class="ref-title" data-action="open-entity" data-type="' + x.target.type + '" data-id="' + esc(x.target.id) + '" title="' + esc(x.title) + '">' + esc(x.title) + '</button>' +
-        '<div class="cell-sub">' + esc(x.sub || mk.full) + '</div></td>' +
+      '<td class="cell-one"><button class="ref-title" data-action="open-entity" data-type="' + x.target.type + '" data-id="' + esc(x.target.id) + '" title="' + esc(x.title) + '">' + esc(x.title) + '</button>' +
+        '<span class="cell-inline-sub">' + esc(x.sub || mk.full) + '</span></td>' +
       '<td class="mono">' + esc(x.subject) + '</td>' +
       '<td>' + (p ? entityChip('project', p.id, { short: true }) : '<span class="muted">未关联项目</span>') + '</td>' +
       '<td class="mono">' + esc(x.date) + '</td>' +

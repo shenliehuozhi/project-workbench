@@ -111,7 +111,9 @@ function cleanup() {
       const L = (id, title, priority, status, date, extra) => Object.assign({
         id, kind: 'todo', title, priority: priority || '', status: status || 'open',
         date: date || today, projectId: '', planIds: [], updates: [], nextAction: '',
-        someday: false, createdAt: Date.now(), resolvedAt: status === 'resolved' ? Date.now() : null
+        someday: false, createdAt: Date.now(), resolvedAt: status === 'resolved' ? Date.now() : null,
+        /* 完成 ≠ 归档：归档过（archivedAt 非 0）的待办从看板移除，这里造的是「完成但没归档」 */
+        archivedAt: 0
       }, extra || {});
       DATA.logs = [
         L('p_q1', '重要紧急-服务器宕机', 'q1', 'open', past),

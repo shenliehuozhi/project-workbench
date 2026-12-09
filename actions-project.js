@@ -12,8 +12,29 @@
 
   const def = window.defClickAction;
 
+  /* 项目详情页 chips：不跳视图，就地弹窗看本项目的对应条目 */
+  def(['project-chip'], async (__ctx) => {
+    const { el } = __ctx;
+    openProjectChipModal(el.dataset.kind, el.dataset.pid); return;
+  });
+
+  /* 详情页版块导航：滚到对应版块并高亮（不重绘页面，不跳视图） */
+  def(['project-jump'], async (__ctx) => {
+    const { el } = __ctx;
+    const t = el.dataset.target;
+    if (!t || !jumpToProjectSection(t)) return;
+    /* 地址栏跟着记一下，方便刷新或复制给别人时落在同一块；用 replaceState 免得浏览器再跳一次。
+       保留 history.state：项目详情里的锚点跳转不能把「视图后退」的记录清掉 */
+    try { history.replaceState(history.state, '', '#' + t); } catch (e) {}
+    updateProjectNavActive();
+    return;
+  });
+
   def(['new-person'], async (__ctx) => {
-    openPersonModal(); return;
+    /* 人员档案正按某个客户筛着：新增时把客户名称带上，省得再选一次 */
+    const co = state.personCompany && state.personCompany !== 'all' ? state.personCompany : '';
+    openPersonModal(null, { company: co, defaultType: co ? 'customer' : 'internal' });
+    return;
   });
 
   def(['set-me'], async (__ctx) => {
@@ -78,6 +99,19 @@
     state.personType = el.dataset.value; render(); return;
   });
 
+  /* 人员表里点客户名：只看这个客户的人员。类型筛选保持原样 —— 表里点的那一位可能是
+     我方驻场人员，硬切到「客户方」会让他自己消失在结果里。 */
+  def(['person-company-only'], async (__ctx) => {
+    const { el } = __ctx;
+    state.personCompany = String(el.dataset.company || 'all');
+    state.personKeyword = '';
+    render(); return;
+  });
+
+  def(['person-company-clear'], async () => {
+    state.personCompany = 'all'; render(); return;
+  });
+
   def(['open-person-projects'], async (__ctx) => {
     const { id } = __ctx;
     openPersonProjectsModal(id); return;
@@ -94,8 +128,15 @@
 
   def(['person-add-full'], async (__ctx) => {
     const { el } = __ctx;
+    /* 从项目表单里点「新增客户联系人」时，把当前填的客户名称带进人员档案，
+       保存后这个人就挂在该客户下，下次选这个客户能直接筛到。 */
+    let company = el.dataset.company || '';
+    if (!company) {
+      const f = el.closest('form');
+      if (f && f.elements['company']) company = f.elements['company'].value || '';
+    }
     openPersonModal(null, { above: true, defaultType: el.dataset.defaultType || 'internal',
-      returnField: el.dataset.returnField || '' });
+      returnField: el.dataset.returnField || '', company });
     return;
   });
 
@@ -200,6 +241,15 @@
 
   def(['import-projects-xlsx'], async (__ctx) => {
     document.getElementById('projectXlsxFile').click(); return;
+  });
+
+  /* 导入模板：顶栏「更多」里给一个，导入弹窗里再给一个（表头对不上就地补） */
+  def(['project-template'], async (__ctx) => {
+    downloadProjectTemplate(); return;
+  });
+
+  def(['pimp-template'], async (__ctx) => {
+    downloadProjectTemplate(); return;
   });
 
   def(['copy-docpath'], async (__ctx) => {
@@ -308,6 +358,15 @@
 
   def(['switch-project'], async (__ctx) => {
     openProjectSwitchModal(); return;
+  });
+
+  /* 设备与账号的状态 chips：点一个只看这一类（含「已停用」），点同一个（或「全部」）回到全部 */
+  def(['pd-asset-filter'], async (__ctx) => {
+    const { el } = __ctx;
+    const v = el.dataset.value || '';
+    state.pdAssetFilter = (v && state.pdAssetFilter === v) ? '' : v;
+    refreshProjectAssetsBoard();
+    return;
   });
 
   def(['switch-project-pick'], async (__ctx) => {
@@ -432,6 +491,40 @@
     return;
   });
 
+  def(['guide-add'], async (__ctx) => {
+    const { el } = __ctx;
+    guideAddRow(el.closest('form')); return;
+  });
+
+  def(['guide-remove'], async (__ctx) => {
+    const { el } = __ctx;
+    const row = el.closest('[data-guide-row]');
+    if (row && row.parentElement) row.parentElement.removeChild(row);
+    return;
+  });
+
+  /* 一条须知可以挂多个链接：这里只管加减链接行，行的读写都在 app.js 里 */
+  def(['guide-link-add'], async (__ctx) => {
+    const { el } = __ctx;
+    guideAddLinkRow(el); return;
+  });
+  def(['guide-link-remove'], async (__ctx) => {
+    const { el } = __ctx;
+    guideRemoveLinkRow(el); return;
+  });
+
+  /* 项目详情页就地增改：不用打开整个项目编辑弹窗 */
+  def(['guide-quick-open'], async (__ctx) => {
+    const { el } = __ctx;
+    openGuideQuickModal(el.dataset.id, el.dataset.index);
+    return;
+  });
+  def(['guide-quick-remove'], async (__ctx) => {
+    const { el } = __ctx;
+    removeGuideQuick(el.dataset.id, el.dataset.index);
+    return;
+  });
+
   def(['fix-addr'], async (__ctx) => {
     const { el } = __ctx;
     fixProjectAddr(el.dataset.id); return;
@@ -509,6 +602,8 @@
     const { el } = __ctx;
     state.projectStatus = el.dataset.value; render(); return;
   });
+
+  /* 维度切换、客户 / 经理筛选条、字段搜索语法的取消动作已拆到 actions-projfilter.js */
 
   def(['delete-project'], async (__ctx) => {
     const { id } = __ctx;

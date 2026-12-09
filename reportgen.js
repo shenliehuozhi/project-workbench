@@ -56,13 +56,14 @@ const ReportGen = (function () {
     ctx = ctx || {};
     const l = ctx.issue || {};
     const a = ctx.asset || null;
+    const assets = (Array.isArray(ctx.assets) && ctx.assets.length) ? ctx.assets : (a ? [a] : []);
     const ups = Array.isArray(l.updates) ? l.updates : [];
     const lines = [].concat(projectLines(ctx.project), [
       '记录类型：' + text(l.kindLabel || '问题'),
       '登记日期：' + text(l.date || ''),
       '当前状态：' + text(l.statusLabel || ''),
       '责任人：' + text(l.ownerLabel || '未指派'),
-      a ? '关联设备：' + [a.sn, a.model].map(text).filter(Boolean).join(' / ') : ''
+      assets.length ? '关联设备：' + assets.map(x => [x.sn, x.model].map(text).filter(Boolean).join(' / ')).filter(Boolean).join('、') : ''
     ]);
     let md = head('工单报告 · ' + text(l.title || '未命名问题'), lines, nowOf(ctx));
     md += '\n## 一、问题描述\n\n' + (text(l.detail) || '（未填写问题描述）') + '\n';

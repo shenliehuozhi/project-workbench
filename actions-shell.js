@@ -113,9 +113,20 @@
 
   def(['goto'], async (__ctx) => {
     const { el } = __ctx;
+    /* 先记下「从哪来」：浏览器左上角 ← 要能退回这一页（工作复核 / 考勤记录 → 工作安排） */
+    if (typeof pushNavHistory === 'function') pushNavHistory();
     state.view = el.dataset.view;
     // 进入「项目档案」：带具体项目就展开其详情，否则回到表格总览（含从左侧导航/概览卡片跳入）
-    if (state.view === 'projects') state.projectView = el.dataset.selectProject ? 'detail' : 'table';
+    if (state.view === 'projects') {
+      state.projectView = el.dataset.selectProject ? 'detail' : 'table';
+      /* 从导航 / 概览重新进来，按「全部项目」看：上次的客户 / 没下一步筛选不带过来，免得只剩一两个项目还以为丢了 */
+      if (!el.dataset.selectProject) { state.projectClient = null; state.projectNext = false; }
+    }
+    /* 周回顾「项目没下一步」点进来：直接筛出这几条，不再让人自己在 82 个项目里找 */
+    if (el.dataset.next) {
+      state.projectNext = el.dataset.next === 'idle';
+      state.projectStatus = 'all';
+    }
     if (el.dataset.filter) {
       state.issueFilter = el.dataset.filter;
       if (state.view === 'ops') state.opsTab = 'list';
@@ -150,7 +161,14 @@
     if (el.dataset.reviewDate) { state.reviewScope = 'day'; state.reviewDate = el.dataset.reviewDate; state.reviewFilter = 'all'; }
     if (el.dataset.reviewScope) state.reviewScope = el.dataset.reviewScope;
     if (el.dataset.reviewDim) state.reviewDim = el.dataset.reviewDim;
+    /* 概览「去派单（N 条）」直接落到「未派单」那一格，别让人再自己找 */
+    if (el.dataset.reviewFilter) state.reviewFilter = el.dataset.reviewFilter;
     if (el.dataset.settleMonth) state.settleMonth = el.dataset.settleMonth;
+    if (el.dataset.leaveTab) state.leaveTab = el.dataset.leaveTab === 'ot' ? 'ot' : 'leave';
+    if (el.dataset.otApplyFilter) {
+      const f = el.dataset.otApplyFilter;
+      state.otApplyFilter = f === 'todo' ? 'todo' : (OT_APPLY[f] ? f : 'all');
+    }
     if (el.dataset.leaveMonth) {
       state.leaveMonth = /^\d{4}-\d{2}$/.test(el.dataset.leaveMonth) ? el.dataset.leaveMonth : todayKey().slice(0, 7);
       state.leaveKeyword = ''; state.leaveType = 'all';
@@ -163,7 +181,8 @@
       state.opsTab = 'archive'; state.archiveProject = el.dataset.archiveProject;
       state.archiveYear = 'all'; state.archiveKeyword = '';
     }
-    closeModal();
+    /* 跳页时把弹窗连同叠在上面的层一起关掉：只 pop 一层会留下半开的弹窗压在新页面上 */
+    closeModal({ hard: true });
     render();
     return;
   });
@@ -231,7 +250,7 @@
       state.weekStart = mondayOf(new Date());
       state.assetTab = 'assets'; state.assetProject = 'all'; state.assetStatus = 'all'; state.projectKeyword = ''; state.issueFilter = 'all';
       state.assetKeyword = ''; state.credentialShown = {}; state.expiryKind = 'all'; state.expiryLevel = 'all';
-      state.personType = 'all'; state.personStatus = 'all'; state.personKeyword = '';
+      state.personType = 'all'; state.personStatus = 'all'; state.personKeyword = ''; state.personCompany = 'all';
       commit('示例数据已载入');
     }
     return;
@@ -253,7 +272,7 @@
       state.selectedProjectId = null;
       state.assetTab = 'assets'; state.assetProject = 'all'; state.assetStatus = 'all'; state.projectKeyword = ''; state.issueFilter = 'all';
       state.assetKeyword = ''; state.credentialShown = {}; state.expiryKind = 'all'; state.expiryLevel = 'all';
-      state.personType = 'all'; state.personStatus = 'all'; state.personKeyword = '';
+      state.personType = 'all'; state.personStatus = 'all'; state.personKeyword = ''; state.personCompany = 'all';
       commit('数据已清空');
     }
     return;

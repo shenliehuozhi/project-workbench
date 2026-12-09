@@ -95,9 +95,11 @@ function cleanup() {
     /* ---------------- 1. 旧数据兼容：normalize 补 nextAction ---------------- */
     const norm = await ev(`(() => {
       const x = normalize({ logs: [{ id: 'old1', kind: 'issue', title: '旧问题', status: 'open' }], projects: [], plans: [], assets: [] });
-      return { has: 'nextAction' in x.logs[0], val: x.logs[0].nextAction };
+      return { has: 'nextAction' in x.logs[0], val: x.logs[0].nextAction,
+        dueHas: 'nextDue' in x.logs[0], dueVal: x.logs[0].nextDue };
     })()`);
     check(norm.has && norm.val === '', 'normalize 给旧数据补上空的 nextAction');
+    check(norm.dueHas && norm.dueVal === '', 'normalize 给旧数据补上空的 nextDue');
 
     /* ---------------- 2. 造数据 ---------------- */
     const setup = await ev(`(() => {
@@ -172,6 +174,7 @@ function cleanup() {
       const l = DATA.logs.find(x => x.id === 'na_issue');
       l.status = 'doing'; l.solution = '';
       openIssueModal(l.id);
+      openLogFollowModal(l.id, { above: true });   // 跟进窗是叠上来的一层，不再内嵌在详情里
       const f = document.getElementById('formLogUpdate');
       const box = f.querySelector('[data-log-solution]');
       const sel = f.querySelector('select[name="status"]');
@@ -191,6 +194,7 @@ function cleanup() {
       const l = DATA.logs.find(x => x.id === 'na_issue');
       l.status = 'doing'; l.solution = ''; l.updates = [];
       openIssueModal(l.id);
+      openLogFollowModal(l.id, { above: true });   // 跟进窗是叠上来的一层，不再内嵌在详情里
       const f = document.getElementById('formLogUpdate');
       const ta = f.querySelector('textarea[name="solution"]');
       ta.value = '这条不该被写进去';
@@ -206,6 +210,7 @@ function cleanup() {
       const l = DATA.logs.find(x => x.id === 'na_issue');
       l.status = 'doing'; l.solution = '';
       openIssueModal(l.id);
+      openLogFollowModal(l.id, { above: true });   // 跟进窗是叠上来的一层，不再内嵌在详情里
       const f = document.getElementById('formLogUpdate');
       const sel = f.querySelector('select[name="status"]');
       sel.value = 'resolved'; sel.dispatchEvent(new Event('change', { bubbles: true }));
@@ -221,6 +226,7 @@ function cleanup() {
     const synced = await ev(`(() => {
       const l = DATA.logs.find(x => x.id === 'na_issue');
       openIssueModal(l.id);
+      openLogFollowModal(l.id, { above: true });   // 跟进窗是叠上来的一层，不再内嵌在详情里
       const f = document.getElementById('formLogUpdate');
       const next = f.querySelector('input[name="next"]');
       const before = next.value;
@@ -236,6 +242,43 @@ function cleanup() {
     check(synced.after === '等客户确认窗口', '追加跟进把下一步同步到事项级');
     check(synced.lastNext === '等客户确认窗口', '同一轮跟进流水也记下下一步');
 
+    /* ---------------- 6. 下一步截止日：表单 / 写入 / 逾期催办 ---------------- */
+    const dueFlow = await ev(`(() => {
+      const l = DATA.logs.find(x => x.id === 'na_issue');
+      openIssueModal(l.id);
+      openLogFollowModal(l.id, { above: true });   // 跟进窗是叠上来的一层，不再内嵌在详情里
+      const f = document.getElementById('formLogUpdate');
+      const el = f && f.querySelector('input[name="nextDue"]');
+      const exists = !!el;
+      const d = new Date(); d.setDate(d.getDate() - 1);
+      const overdue = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+      if (el) el.value = overdue;
+      f.querySelector('textarea[name="text"]').value = '昨天答应给方案，还没给';
+      f.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      return { exists: exists, after: l.nextDue, last: (l.updates || []).slice(-1)[0].nextDue,
+        overdue: isNextDueOverdue(l), stale: isStale(l), html: nextActionHtml(l, { compact: true }) };
+    })()`);
+    check(dueFlow.exists, '跟进表单有「下一步截止日」字段');
+    check(dueFlow.after && dueFlow.after === dueFlow.last, '截止日同时写入事项与这轮跟进流水');
+    check(/逾期 1 天/.test(dueFlow.html), '卡片条把逾期天数标出来：' + dueFlow.html.slice(0, 90));
+    check(dueFlow.overdue && dueFlow.stale, '下一步逾期即触发催办，不必等「久未跟进」');
+
+    /* 约定了未来某个时间点再跟进（如「1 月中旬再问 SP 进度」），中间没写字不该被催 */
+    const futureDue = await ev(`(() => {
+      const l = DATA.logs.find(x => x.id === 'na_issue');
+      const d = new Date(); d.setDate(d.getDate() + 30);
+      const k = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+      l.nextDue = k;
+      l.updatedAt = Date.now() - 6 * 86400000;
+      const waiting = { stale: isStale(l), overdue: isNextDueOverdue(l) };
+      l.nextDue = '';
+      const noDue = { stale: isStale(l) };
+      return { waiting, noDue };
+    })()`);
+    check(!futureDue.waiting.stale && !futureDue.waiting.overdue,
+      '下一步截止日还没到：即使 6 天没更新也不算久未跟进：' + JSON.stringify(futureDue.waiting));
+    check(futureDue.noDue.stale, '没定下一步截止日：仍按超过 3 天没更新提醒');
+
     const closed = await ev(`(() => {
       const l = DATA.logs.find(x => x.id === 'na_issue');
       resolveBack = null;
@@ -244,9 +287,9 @@ function cleanup() {
       if (f) { f.value = '统一 9000 MTU 后恢复，已观察三天'; f.dispatchEvent(new Event('input', { bubbles: true })); }
       const btn = document.querySelector('#formResolve button[type="submit"]');
       if (btn) btn.click();
-      return { status: l.status, nextAction: l.nextAction };
+      return { status: l.status, nextAction: l.nextAction, nextDue: l.nextDue };
     })()`);
-    check(closed.status === 'resolved' && closed.nextAction === '', '关闭问题后清空 nextAction');
+    check(closed.status === 'resolved' && closed.nextAction === '' && closed.nextDue === '', '关闭问题后清空 nextAction 与 nextDue');
 
     const cardHidden = await ev(`(() => {
       const l = DATA.logs.find(x => x.id === 'na_issue');

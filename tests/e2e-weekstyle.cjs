@@ -158,11 +158,12 @@ function cleanup() {
     check(s.every(x => /^[0-9]$/.test(x.dow)), '每行都带 wk-dow-0..6 星期标识');
     check(uniq('color') >= 5, '周一到周日有 5 种以上不同色条色');
     check(uniq('stripeColor') >= 5, '色条实际渲染出 5 种以上颜色');
-    check(s.every(x => x.stripe === '4px'), '日期列左侧 4px 星期色条存在');
+    check(s.every(x => x.stripe === (/wk-today/.test(x.cls) ? '6px' : '4px')),
+      '日期列左侧星期色条 4px（今天行加粗到 6px 并用主色）');
     check(s.some(x => /wk-alt/.test(x.cls)) && s.some(x => !/wk-alt/.test(x.cls)), '相邻日期有斑马纹交替');
     check(uniq('bg') >= 2, '不同日期行背景色不再完全相同');
     check(uniq('dowColor') >= 5, '星期文字跟色条同色，放大辨识效果');
-    check(s.every(x => x.dowColor !== x.grayInk), '含空白日在内，每天星期简称都用星期色而非灰色兜底');
+    check(s.every(x => x.dowColor !== x.grayInk), '含空白日在内，每天星期都用星期色而非灰色兜底');
     check(s.some(x => /wk-today/.test(x.cls)), '今天那一行有 wk-today 高亮');
     check(s.every(x => x.layout.topRowAligned && x.layout.bottomRowAligned), '年份/星期标签同一行、月日/星期简称同一行');
     check(s.every(x => x.layout.yearAboveMain), '年份在上、月日在下');
@@ -179,6 +180,81 @@ function cleanup() {
     const thu = s.find(x => x.dow === '3');
     check(!!wed && Number(wed.dowWeight) <= 500 && !!thu && wed.dowColor !== thu.dowColor,
       '星期简称不加粗（字重≤500），星期三仍用红色区分、其余六天各自星期色');
+
+    /* 表格框按可视区铺满：内容少时行高均分，下方不再留一大片空白 */
+    const fill = await ev(`(() => {
+      const wrap = document.getElementById('weekTableWrap');
+      const content = document.getElementById('content');
+      if (!wrap || !content) return null;
+      const wr = wrap.getBoundingClientRect(), cr = content.getBoundingClientRect();
+      const rows = Array.from(wrap.querySelectorAll('.week-table tbody tr'));
+      const table = wrap.querySelector('.week-table');
+      return {
+        wrapH: Math.round(wr.height), contentH: Math.round(cr.height),
+        bottomGap: Math.round(cr.bottom - wr.bottom),
+        tableH: Math.round(table.getBoundingClientRect().height),
+        rowH: Math.round(rows[0] ? rows[0].getBoundingClientRect().height : 0),
+        rowNH: rows.length,
+        cssHeight: getComputedStyle(wrap).height
+      };
+    })()`);
+    check(fill && fill.bottomGap < 40, '表格框铺到内容区底部，下方空白很小：' + JSON.stringify(fill && { gap: fill.bottomGap, wrapH: fill.wrapH, contentH: fill.contentH }));
+    check(fill && fill.tableH >= fill.wrapH - 2, '表格高度撑满框（内容少时行高均分）：' + JSON.stringify(fill && { tableH: fill.tableH, wrapH: fill.wrapH }));
+
+    /* 跨日区分靠「按天交替的底色块」，不靠画粗线：同天多行共用一个底色，换天才换档。
+       色块必须是冷调（蓝分量不低于红分量），中性灰在明亮界面里会显脏。 */
+    const dayTint = await ev(`(() => {
+      const rows = Array.from(document.querySelectorAll('.week-table tbody tr')).filter(r =>
+        !r.classList.contains('wk-group') && !r.classList.contains('wk-today') &&
+        !r.classList.contains('wk-weekend') && !r.classList.contains('wk-holiday') && !r.classList.contains('wk-makeup'));
+      const bg = r => r ? getComputedStyle(r.querySelector('td:not(.wk-date)')).backgroundColor : '';
+      const rgb = s => {
+        const n = (String(s).match(/[\\d.]+/g) || []).slice(0, 3).map(Number);
+        if (n.length !== 3) return [255, 255, 255];
+        return n[0] <= 1 ? n.map(v => v * 255) : n;
+      };
+      const dist = (a, b) => {
+        const x = rgb(a), y = rgb(b);
+        return Math.round(Math.sqrt(Math.pow(x[0] - y[0], 2) + Math.pow(x[1] - y[1], 2) + Math.pow(x[2] - y[2], 2)));
+      };
+      const alt = rows.find(r => r.classList.contains('wk-alt'));
+      const plain = rows.find(r => !r.classList.contains('wk-alt'));
+      const alts = rows.filter(r => r.classList.contains('wk-alt'));
+      const td = alt && alt.querySelector('td:not(.wk-date)');
+      const ac = rgb(bg(alt));
+      return {
+        altBg: bg(alt), plainBg: bg(plain),
+        diff: dist(bg(alt), bg(plain)),
+        cool: ac[2] >= ac[0],
+        topWidth: td ? getComputedStyle(td).borderTopWidth : '',
+        altRows: alts.length,
+        sameColor: alts.length < 2 || alts.every(r => bg(r) === bg(alts[0]))
+      };
+    })()`);
+    check(dayTint && dayTint.diff >= 12 && dayTint.cool,
+      '跨日底色交替且是冷调浅蓝，不发灰：' + JSON.stringify(dayTint));
+    check(dayTint && dayTint.topWidth !== '2px' && dayTint.sameColor,
+      '不加粗分隔线，同一天多行共用同一底色：' + JSON.stringify(dayTint));
+
+    /* 内容很多时仍可滚动：框高固定，表格比框高，行高回到自然高度不被压扁 */
+    const many = await ev(`(() => {
+      const wrap = document.getElementById('weekTableWrap');
+      const tbody = wrap.querySelector('tbody');
+      const row = tbody.querySelector('tr');
+      if (!row) return null;
+      const clone = () => { const r = row.cloneNode(true); r.classList.remove('wk-today'); return r; };
+      for (let i = 0; i < 16; i++) tbody.appendChild(clone());
+      const table = wrap.querySelector('.week-table');
+      const out = {
+        wrapH: Math.round(wrap.getBoundingClientRect().height),
+        tableH: Math.round(table.getBoundingClientRect().height),
+        scrollable: wrap.scrollHeight > wrap.clientHeight + 2,
+        rowH: Math.round(row.getBoundingClientRect().height)
+      };
+      return out;
+    })()`);
+    check(many && many.scrollable && many.tableH > many.wrapH && many.rowH >= 40,
+      '内容多时框高固定、表格可滚、行高不被压扁：' + JSON.stringify(many));
 
     console.log('\n工作安排日期辨识度回归：通过 ' + pass + ' 项，失败 ' + fail + ' 项');
     if (fail) process.exitCode = 1;

@@ -12,6 +12,15 @@
 
   const def = window.defClickAction;
 
+  /* 待办清单底部「已排期」那块：点「查看安排」直接跳到那条安排，不用先去日历翻 */
+  def(['open-sched-plan'], async (__ctx) => {
+    const { el } = __ctx;
+    const lp = (DATA.plans || []).find(x => x.id === el.dataset.id);
+    if (!lp) { toast('这条工作安排已经删掉了，待办会自动回到未完成'); return; }
+    openPlanReadOnly(lp.id, 'todo-sched');
+    return;
+  });
+
   def(['open-leftover-plan'], async (__ctx) => {
     const { el } = __ctx;
 
@@ -254,19 +263,30 @@
     document.getElementById('planXlsxFile').click(); return;
   });
 
+  /* 导入模板：菜单里给一个，导入弹窗里再给一个（表头对不上就地补） */
+  def(['plan-template'], async (__ctx) => {
+    downloadPlanTemplate(); return;
+  });
+
+  def(['plimp-template'], async (__ctx) => {
+    downloadPlanTemplate(); return;
+  });
+
   def(['copy-week-plan'], async (__ctx) => {
 
     const txt = weekPlanCopyText();
     if (!txt.replace(/[\t\s]/g, '')) { toast('本周（周一到周五）还没有工作安排可复制', 'warn'); return; }
-    copyText(txt, '已复制本周安排：周一到周五 20 格。若粘出来挤在一个格子里，说明目标行是合并单元格，请用「逐条复制」');
+    copyText(txt, '已复制本周安排：上午 / 下午 / 晚上 三行，每行周一到周五 20 格，全天工作已拆进上午和下午');
     return;
   });
 
-  def(['copy-week-plan-lines'], async (__ctx) => {
+  def(['copy-day-plan'], async (__ctx) => {
 
-    const txt = weekPlanCopyTextLines();
-    if (!txt) { toast('本周（周一到周五）还没有工作安排可复制', 'warn'); return; }
-    copyText(txt, '已复制：每条安排一行，适合粘贴到合并单元格的内部表');
+    const { el } = __ctx;
+    const date = el.dataset.date || todayKey();
+    const txt = dayPlanCopyText(date);
+    if (!txt) { toast(fmtCN(date) + ' 还没有安排可复制', 'warn'); return; }
+    copyText(txt, '已复制 ' + fmtCN(date) + ' 的安排：每条一行，适合粘贴到合并单元格的内部表');
     return;
   });
 
@@ -298,6 +318,17 @@
     return;
   });
 
+  def(['guide-tip-toggle'], async (__ctx) => {
+    const { el } = __ctx;
+    const box = el.closest('[data-plan-guide-tip]');
+    if (!box) return;
+    const body = box.querySelector('.pgt-body');
+    if (body) body.hidden = !body.hidden;
+    const more = box.querySelector('.pgt-more');
+    if (more) more.textContent = body && !body.hidden ? '收起 ↑' : '展开看 →';
+    return;
+  });
+
   def(['edit-plan'], async (__ctx) => {
     const { id } = __ctx;
 
@@ -314,19 +345,7 @@
     if (await askConfirm('确定删除这条工作安排吗？')) {
       const pf = document.getElementById('formPlan');
       const backDate = pf && pf.dataset.daily === '1' ? pf.dataset.originDate : null;
-      DATA.plans = DATA.plans.filter(x => x.id !== id);
-      // 问题侧同步摘掉这条安排，避免留下悬空关联
-      DATA.logs.forEach(l => {
-        if ((l.planIds || []).indexOf(id) >= 0) {
-          l.planIds = l.planIds.filter(x => x !== id);
-          l.planId = l.planIds[0] || null;
-        }
-      });
-      /* 派单批次也要摘掉：批次头写「已发出 N 条」是按 planIds 计数的，
-         不清理就会出现「写着 5 条、明细只有 4 条」的对不上。 */
-      (DATA.batches || []).forEach(b => {
-        if ((b.planIds || []).indexOf(id) >= 0) b.planIds = b.planIds.filter(x => x !== id);
-      });
+      removePlanCleanup(id);   // 摘双向关联 + 批次计数 + 因转排结案的待办回退
       closeModal(); commit('安排已删除');
       if (backDate) openDailyModal(backDate);
     }

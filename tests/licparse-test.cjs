@@ -51,6 +51,31 @@ const read = p => new Uint8Array(fs.readFileSync(p));
     assert.strictEqual(r.fields.serial, '18-16-0075');
   });
 
+  await t('NGFW：<feature> 解析成特性模块，中文名对照 + 各自到期', async () => {
+    if (!haveRef) return;
+    const xml = fs.readFileSync(path.join(REF, 'xml/NF-6.0.3-nosecret-内部培训专用-21-19-P-0206-352517.xml'), 'utf8');
+    const r = await LicParse.parseBytes(new TextEncoder().encode(xml), 'nf.xml');
+    assert.strictEqual(r.fields.productType, 'NGFW');
+    const feats = r.fields.features || [];
+    assert.strictEqual(feats.length, 19, '19 项特性都要收：' + feats.length);
+    const byKey = k => feats.find(f => String(f.key).toLowerCase() === k) || {};
+    assert.strictEqual(byKey('ips').cn, '入侵防护特征库');
+    assert.strictEqual(byKey('appid').cn, '应用特征库');
+    assert.strictEqual(byKey('av').cn, '病毒特征库');
+    assert.strictEqual(byKey('url').cn, 'URL 分类库');
+    assert.strictEqual(byKey('fw').cn, '传统防火墙');
+    assert.strictEqual(byKey('ips').expiration, '2023-04-06', '特征库有自己的到期日');
+    assert.strictEqual(byKey('cfd').enabled, 'off', 'enabled=0 归一成 off');
+    assert.strictEqual(byKey('fw').enabled, 'on');
+    assert.strictEqual(byKey('ipsecvpn').capacity, '50');
+    assert.ok(!(r.fields.details || []).some(d => /feature/i.test(d.label)), '特性不该再糊进「授权细节」');
+    const meta = LicParse.toMeta(r);
+    assert.strictEqual(meta.features.length, 19);
+    assert.strictEqual(meta.features.find(f => f.key === 'ips').cn, '入侵防护特征库');
+    assert.strictEqual(LicParse.featureCn('IPS'), '入侵防护特征库', '查表不分大小写');
+    assert.strictEqual(LicParse.featureCn('not-a-feature'), '', '没收录的代码不硬编中文');
+  });
+
   group('v1 真实容器（解密 + 验签 + 字段）');
   const v1Cases = [
     ['espc-v7-gzncsyyhgfysgs-18-16-0075.lic', '20C803', 'ESPC', '2024-12-03', '2026-12-02', '18-16-0075'],
@@ -212,6 +237,73 @@ const read = p => new Uint8Array(fs.readFileSync(p));
     assert.strictEqual(r.ok, true);
     assert.strictEqual(r.fields.serial, '');
     assert.strictEqual(LicParse.toMeta(r).serialFrom, '');
+  });
+
+  group('ICEYE：<product model> 与 <service><function> 模块');
+  /* 真机样本 eoi.agent.lic 的明文结构（NSFL 解密后的 XML） */
+  const ICEYE_XML = [
+    '<?xml version="1.0" encoding="utf-8" ?>',
+    '<license type="try" id="394903" version="5.6.11">',
+    '  <product type="ICEYE" model="ips"/>  <expiration begin="20241223" end="20261222" />',
+    '  <user name="试用证书6725567" />',
+    '  <hashes count="1"><hash value="32C0-59B7-2892-F39F" /></hashes>',
+    '  <serial value="32C0-59B7-2892-F39F"/>',
+    '  <private><config type="engine" mode="all" nic="4" model="ips" language="zh_CN" libversion="CN" /></private>',
+    '  <pubservice><nti key="d2fa399c"/><tac key="e37b846d"/></pubservice>',
+    '  <service>',
+    '    <function id="1" enabled="true" begin_time="20241223" end_time="20261222" name="application_management" />',
+    '    <function id="2" enabled="true" begin_time="20241223" end_time="20261222" name="reputation_lib" />',
+    '    <function id="3" enabled="true" begin_time="20241223" end_time="20261222" name="url_category" />',
+    '    <function id="4" enabled="true" begin_time="20241223" end_time="20261222" name="antivirus" />',
+    '    <function id="5" enabled="true" begin_time="20241223" end_time="20261222" name="tac_cloud" />',
+    '    <function id="6" enabled="true" begin_time="20241223" end_time="20261222" name="nti" />',
+    '    <function id="7" enabled="true" begin_time="20241223" end_time="20261222" name="idps" />',
+    '    <function id="8" enabled="false" begin_time="" end_time="" name="av_stream" />',
+    '    <function id="9" enabled="false" begin_time="" end_time="" name="ssl" trial="false"/>',
+    '    <function id="10" enabled="true" begin_time="" end_time="" name="brand_new_module" />',
+    '  </service>',
+    '</license>'
+  ].join('\n');
+  await t('product type=ICEYE：model="ips" 当型号，读成 NIPS（入侵防御）', async () => {
+    const r = await LicParse.parseBytes(new TextEncoder().encode(ICEYE_XML), 'eoi.agent.lic');
+    assert.strictEqual(r.ok, true);
+    assert.strictEqual(r.fields.product, 'ICEYE');
+    assert.strictEqual(r.fields.productType, 'NIDPS', '产品类别仍按 ICEYE → NIDPS 归档');
+    assert.strictEqual(r.fields.model, 'ips');
+    assert.strictEqual(r.fields.modelLabel, 'NIPS（入侵防御）');
+    assert.strictEqual(r.fields.modelType, 'NIPS', '产品类别按 model 显示：NIPS');
+    assert.strictEqual(LicParse.toMeta(r).modelLabel, 'NIPS（入侵防御）');
+    assert.strictEqual(LicParse.toMeta(r).modelType, 'NIPS');
+  });
+  await t('老证书 model 只写在 <private><config>：照样能取到', async () => {
+    const old = ICEYE_XML.replace(' type="ICEYE" model="ips"', ' type="ICEYE"');
+    const r = await LicParse.parseBytes(new TextEncoder().encode(old), 'iceye-old.lic');
+    assert.strictEqual(r.fields.model, 'ips');
+    assert.strictEqual(r.fields.modelLabel, 'NIPS（入侵防御）');
+  });
+  await t('<service><function> 并进特性模块：中文对照 + 开关 + 各自到期', async () => {
+    const r = await LicParse.parseBytes(new TextEncoder().encode(ICEYE_XML), 'eoi.agent.lic');
+    const fs2 = r.fields.features;
+    const by = k => fs2.find(x => x.key === k) || {};
+    assert.strictEqual(fs2.length, 10, '10 个 function 全部结构化：' + fs2.length);
+    assert.strictEqual(by('idps').cn, '入侵防护');
+    assert.strictEqual(by('application_management').cn, '应用管理');
+    assert.strictEqual(by('url_category').cn, 'URL 分类库');
+    assert.strictEqual(by('nti').cn, '威胁情报检测');
+    assert.strictEqual(by('tac_cloud').cn, '威胁情报攻击源追溯');
+    assert.strictEqual(by('idps').expiration, '2026-12-22');
+    assert.strictEqual(by('idps').enabled, 'on');
+    assert.strictEqual(by('ssl').enabled, 'off');
+    assert.strictEqual(by('av_stream').enabled, 'off');
+    assert.strictEqual(by('av_stream').expiration, '', '未授权模块没有到期日');
+    assert.strictEqual(by('brand_new_module').cn, '', '没收录的代码不硬编中文');
+  });
+  await t('<pubservice> 的 nti/tac 不重复开行，中文名与开关补齐', async () => {
+    const r = await LicParse.parseBytes(new TextEncoder().encode(ICEYE_XML), 'eoi.agent.lic');
+    const keys = r.fields.features.map(x => x.key);
+    assert.strictEqual(keys.filter(k => k === 'nti').length, 1, 'nti 只出现一次');
+    assert.strictEqual(keys.filter(k => k === 'tac_cloud').length, 1, 'tac 并到 tac_cloud');
+    assert.strictEqual(LicParse.toMeta(r).features.length, 10);
   });
 
   group('校验与分类');

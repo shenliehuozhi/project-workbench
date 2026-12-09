@@ -98,6 +98,9 @@ function cleanup() {
           status: 'resolved', createdAt: new Date('2026-11-18T09:00:00').getTime(),
           resolvedAt: Date.now() - 3600000, updatedAt: Date.now() - 3600000,
           detail: '证书续期完成', owner: '周敏', updates: [] },
+        { id: 'ta_done3', kind: 'todo', title: '完成待办丁-先留在已完成', projectId: p1, date: '2026-11-25',
+          status: 'resolved', createdAt: Date.now() - 7200000, resolvedAt: Date.now() - 3600000,
+          updatedAt: Date.now() - 3600000, archivedAt: 0, updates: [] },
         { id: 'ta_open', kind: 'todo', title: '未完成待办丙-不要进归档', projectId: p1, date: '', status: 'open', createdAt: Date.now(), updates: [] },
         { id: 'ta_issue', kind: 'issue', title: '已解决问题-不要进归档', projectId: p1, date: '2025-03-11', status: 'resolved', resolvedAt: Date.now(), createdAt: Date.now(), updates: [] },
         { id: 'ta_note', kind: 'note', title: '已归档备忘-不要进归档', projectId: p1, date: '2025-03-12', status: 'resolved', resolvedAt: Date.now(), createdAt: Date.now(), updates: [] }
@@ -208,6 +211,53 @@ function cleanup() {
       '重新打开后回到未完成、清掉完成时间并累计重开：' + JSON.stringify(reopened));
     check(reopened.cards.length === 1 && reopened.cards.indexOf('归档待办乙-证书续期') >= 0,
       '重开后这条从归档列表消失');
+
+    /* 7. 显式归档：完成先留在「已完成」，归档后才进「归档」并从已完成消失 */
+    await ev(`(() => {
+      state.view = 'issues'; state.issueTab = 'todo'; state.todoFilter = 'done';
+      state.todoArchiveYear = 'all'; state.todoArchiveProject = 'all'; state.todoArchiveKeyword = '';
+      render(); return true;
+    })()`);
+    await settle();
+    const split = await ev(`(() => {
+      const segs = Array.prototype.map.call(document.querySelectorAll('.seg button'), b => b.textContent);
+      const titles = Array.prototype.map.call(document.querySelectorAll('.issue-table tbody tr .issue-link'), b => b.textContent);
+      const tabs = Array.prototype.map.call(document.querySelectorAll('.tabs-bar .tab'), b => b.textContent);
+      return { segs, titles, tabs };
+    })()`);
+    check(split.titles.indexOf('完成待办丁-先留在已完成') >= 0 && split.titles.indexOf('归档待办甲-割接验证') < 0,
+      '已归档的不在「已完成」，刚完成的还在：' + JSON.stringify(split.titles));
+    check(split.tabs.some(t => /归档 1/.test(t)), '归档页签只数真正归档的一条（前面已重开一条）：' + JSON.stringify(split.tabs));
+
+    await ev(`(() => {
+      const row = Array.prototype.find.call(document.querySelectorAll('.issue-table tbody tr'), tr => tr.textContent.indexOf('完成待办丁') >= 0);
+      const btn = row && row.querySelector('[data-action="archive-log"]');
+      if (btn) btn.click(); return !!btn;
+    })()`);
+    await settle();
+    const archived = await ev(`(() => {
+      const l = DATA.logs.find(x => x.id === 'ta_done3');
+      const titles = Array.prototype.map.call(document.querySelectorAll('.issue-table tbody tr .issue-link'), b => b.textContent);
+      state.issueTab = 'archive'; render();
+      const cards = Array.prototype.map.call(document.querySelectorAll('.archive-card .archive-title'), b => b.textContent);
+      return { at: l.archivedAt, status: l.status, titles, cards };
+    })()`);
+    check(!!archived.at && archived.status === 'resolved' && archived.titles.indexOf('完成待办丁-先留在已完成') < 0,
+      '点归档后从「已完成」消失、完成状态不变：' + JSON.stringify({ at: !!archived.at, status: archived.status, titles: archived.titles }));
+    check(archived.cards.indexOf('完成待办丁-先留在已完成') >= 0, '归档页立刻出现这条：' + JSON.stringify(archived.cards));
+
+    await ev(`document.querySelector('.archive-card [data-action="unarchive-log"][data-id="ta_done3"]').click(); true`);
+    await settle();
+    const unarchived = await ev(`(() => {
+      const l = DATA.logs.find(x => x.id === 'ta_done3');
+      const cards = Array.prototype.map.call(document.querySelectorAll('.archive-card .archive-title'), b => b.textContent);
+      state.issueTab = 'todo'; state.todoFilter = 'done'; render();
+      const titles = Array.prototype.map.call(document.querySelectorAll('.issue-table tbody tr .issue-link'), b => b.textContent);
+      return { at: l.archivedAt, status: l.status, cards, titles };
+    })()`);
+    check(unarchived.at === 0 && unarchived.status === 'resolved' &&
+      unarchived.cards.indexOf('完成待办丁-先留在已完成') < 0 && unarchived.titles.indexOf('完成待办丁-先留在已完成') >= 0,
+      '移回已完成：归档页消失、回到已完成、状态不变：' + JSON.stringify({ at: unarchived.at, status: unarchived.status }));
 
     console.log('\n待办归档：通过 ' + pass + ' 项，失败 ' + fail + ' 项');
     process.exitCode = fail ? 1 : 0;

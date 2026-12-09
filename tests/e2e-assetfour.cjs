@@ -203,18 +203,67 @@ function cleanup() {
     check(batchOpen.devOpts.indexOf('as-a1') >= 0 && batchOpen.devOpts.indexOf('as-b1') < 0,
       '批量录入行内设备下拉也只列 pa 的设备');
 
-    /* 同一序列号多个账号：设备旁的「＋」在其下方插入同设备新行 */
-    const sameDev = await ev(`(() => {
-      document.querySelector('[data-action="accbatch-add-same"]').click();
-      const devs = Array.from(document.querySelectorAll('[data-accbatch-field="assetId"]')).map(s => s.value);
-      const out = { n: devs.length, devs: devs.slice() };
-      document.querySelectorAll('[data-action="accbatch-del-row"]')[1].click();   // 删掉刚插的那行，还原
-      out.restored = document.querySelectorAll('[data-accbatch-field="assetId"]').length;
+    /* 空账号提交不该静默「录入 0」：按钮先写 0 条，提交后标红缺的格子并落光标 */
+    const emptySubmit = await ev(`(async () => {
+      const btn = document.getElementById('accBatchConfirm');
+      const before = { btn: btn.textContent.replace(/\\s+/g, ' ').trim(), idle: btn.classList.contains('is-idle') };
+      document.getElementById('formAccountBatch').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await new Promise(r => setTimeout(r, 400));
+      const t = document.getElementById('toast');
+      const out = {
+        before,
+        modal: !document.getElementById('modalLayer').hidden,
+        accounts: DATA.accounts.filter(a => a.projectId === 'pa').length,
+        toast: t && !t.hidden ? ((t.querySelector('.toast-msg') || {}).textContent || '') : '',
+        warn: t ? /is-warn/.test(t.className) : false,
+        need: document.querySelectorAll('#accBatchTableWrap td.accb-need').length,
+        err: document.querySelectorAll('#accBatchTableWrap .field-error').length,
+        hint: (document.getElementById('accBatchMsg') || {}).textContent || '',
+        focused: (document.activeElement && document.activeElement.dataset || {}).accbatchField || ''
+      };
+      /* 补第一行账号：红框撤掉、按钮条数涨到 1、顶部提示清空 */
+      const el = document.querySelector('#accBatchTableWrap [data-accbatch-field="username"]');
+      el.value = 'admin'; el.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 120));
+      const after = document.getElementById('accBatchConfirm');
+      out.afterFill = { btn: after.textContent.replace(/\\s+/g, ' ').trim(),
+        need: document.querySelectorAll('#accBatchTableWrap td.accb-need').length,
+        hint: (document.getElementById('accBatchMsg') || {}).textContent || '' };
       return out;
     })()`);
-    check(sameDev.n === 3 && sameDev.devs[0] === sameDev.devs[1] && sameDev.devs[0] === 'as-a1',
-      '同序列号旁「＋」下方插入一行且设备相同');
-    check(sameDev.restored === 2, '删掉插入行后回到 2 行');
+    check(/0 条/.test(emptySubmit.before.btn) && emptySubmit.before.idle,
+      '还没填账号时按钮就写「确认录入（0 条）」并变暗：' + JSON.stringify(emptySubmit.before));
+    check(emptySubmit.modal && emptySubmit.accounts === 0,
+      '空账号提交不会悄悄写 0 条：弹窗留着、库里也没多账号');
+    check(emptySubmit.warn && /还没填「账号/.test(emptySubmit.toast),
+      '提示直接说清是缺账号，不是泛泛的「没有可录入的行」：' + emptySubmit.toast);
+    check(emptySubmit.need === 2 && emptySubmit.err === 2,
+      '缺账号的两行整格标红（2 格）：' + JSON.stringify([emptySubmit.need, emptySubmit.err]));
+    check(/账号 /.test(emptySubmit.hint) && emptySubmit.focused === 'username',
+      '提示条点名「账号 / 用户名」是必填，光标落在第一个空账号格：' + JSON.stringify([emptySubmit.hint, emptySubmit.focused]));
+    check(/确认录入 1 条/.test(emptySubmit.afterFill.btn) && emptySubmit.afterFill.need === 1 && !emptySubmit.afterFill.hint,
+      '补上一行后：红框剩 1 格、按钮变 1 条、旧提示自动收掉：' + JSON.stringify(emptySubmit.afterFill));
+
+    /* 同一序列号多个账号：设备只占一格（rowspan），账号往下添行 */
+    const sameDev = await ev(`(() => {
+      document.querySelector('[data-action="accbatch-add-same"]').click();
+      const cells = () => Array.from(document.querySelectorAll('.accb-dev-cell')).map(td => ({
+        span: +td.getAttribute('rowspan'), dev: td.querySelector('select').value,
+        badge: (td.querySelector('.accb-count') || {}).textContent || '',
+        addBtn: !!td.querySelector('[data-action="accbatch-add-same"]')
+      }));
+      const out = { first: cells() };
+      document.querySelectorAll('[data-action="accbatch-del-row"]')[1].click();   // 删掉刚插的那行，还原
+      out.restored = cells();
+      out.rowsAfter = document.querySelectorAll('[data-accbatch-field="username"]').length;
+      return out;
+    })()`);
+    check(sameDev.first.length === 2 && sameDev.first[0].span === 2 && sameDev.first[0].dev === 'as-a1',
+      '一台设备加第二个账号：设备格合并成 2 行（设备下拉只出现一次）');
+    check(/2 个账号/.test(sameDev.first[0].badge) && sameDev.first[0].addBtn,
+      '设备格里显示「2 个账号」和「加账号」按钮');
+    check(sameDev.restored.length === 2 && sameDev.restored[0].span === 1 && sameDev.rowsAfter === 2,
+      '删掉第 2 个账号后设备格回到 1 行，总行数回到 2');
 
     /* 批量填写：应用到全部行（文本字段 + 下拉字段各验一次） */
     const fill = await ev(`(() => {
@@ -231,11 +280,21 @@ function cleanup() {
       v2.value = 'active';
       document.querySelector('[data-action="accbatch-apply-fill"]').click();
       const stats = Array.from(document.querySelectorAll('[data-accbatch-field="status"]')).map(s => s.value);
-      return { urls, isSelect, stats };
+      const f3 = document.getElementById('accBatchFillField');
+      f3.value = 'username'; f3.dispatchEvent(new Event('change', { bubbles: true }));
+      const v3 = document.getElementById('accBatchFillValue');
+      v3.value = 'admin';
+      document.querySelector('[data-action="accbatch-apply-fill"]').click();
+      const names = Array.from(document.querySelectorAll('[data-accbatch-field="username"]')).map(i => i.value);
+      return { urls, isSelect, stats, names,
+        opts: Array.from(document.querySelectorAll('#accBatchFillField option')).map(o => o.value) };
     })()`);
     check(fill.urls.length === 2 && fill.urls.every(u => u === 'https://waf.example.com'),
       '「登录地址」批量应用到全部行');
     check(fill.isSelect && fill.stats.every(s => s === 'active'), '下拉字段（状态）也能批量应用到全部行');
+    check(fill.opts.indexOf('username') >= 0, '「批量填写」字段里有「账号 / 用户名」：' + JSON.stringify(fill.opts));
+    check(fill.names.length === 2 && fill.names.every(n => n === 'admin'),
+      '「账号 / 用户名」能批量刷到全部行：' + JSON.stringify(fill.names));
 
     const batchEdit = await ev(`(() => {
       document.querySelector('[data-action="accbatch-add-row"]').click();
@@ -262,17 +321,54 @@ function cleanup() {
       '落库字段正确：项目/平台/账号/关联设备');
     check(batchSave.tab === 'accounts', '录入完成停在账号资产 tab');
 
-    /* 去重：同项目 + 同平台 + 同账号不重复插入 */
+    /* 去重：只有「同一台设备 + 同平台 + 同账号」才跳过（别的设备同名 admin 不算重复） */
     const dedup = await ev(`(async () => {
-      state.assetProject = 'pa'; render(); openAccountBatchModal();
-      const setIn = (v) => { const el = document.querySelector('[data-accbatch-field="username"]'); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); };
-      setIn('admin1');
+      accBatchDraftDrop();
+      state.assetProject = 'pa'; render(); openAccountBatchModal('pa');
+      /* 只留一行，把它换成库里那条账号所在的设备 + 同平台同账号 */
+      const dels = document.querySelectorAll('[data-action="accbatch-del-row"]');
+      for (let i = dels.length - 1; i > 0; i--) document.querySelectorAll('[data-action="accbatch-del-row"]')[i].click();
+      const target = DATA.accounts.find(a => a.projectId === 'pa');
+      const dev = document.querySelector('[data-accbatch-field="assetId"]');
+      dev.value = target.assetId; dev.dispatchEvent(new Event('change', { bubbles: true }));
+      const put = (field, v) => document.querySelectorAll('[data-accbatch-field="' + field + '"]').forEach(el => {
+        el.value = v; el.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      put('platform', target.platform);
+      put('username', target.username);
       const before = DATA.accounts.length;
       document.getElementById('formAccountBatch').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
       await new Promise(r => setTimeout(r, 400));
-      return { before, after: DATA.accounts.length };
+      const out = { before, after: DATA.accounts.length,
+        msg: (document.getElementById('accBatchMsg') || {}).textContent || '',
+        open: !document.getElementById('modalLayer').hidden };
+      accBatchDraftDrop(); closeModal({ hard: true });
+      return out;
     })()`);
-    check(dedup.after === dedup.before, '同项目+平台+账号重复录入被跳过，不产生重复数据');
+    check(dedup.after === dedup.before && dedup.open,
+      '同一台设备 + 同平台 + 同账号重复录入被跳过，不产生重复数据');
+    check(/已经录过同样的/.test(dedup.msg), '被拦下时写清是这台设备下已经录过：' + dedup.msg.slice(0, 30));
+
+    /* 批量编辑账号：「整列套用」也能选账号 / 用户名，表里那列能直接改（不是只读前缀） */
+    const accBulk = await ev(`((async () => {
+      modalFrames = []; document.getElementById('modalLayer').hidden = true; document.getElementById('modal').innerHTML = '';
+      state.view = 'assets'; state.assetTab = 'accounts'; state.assetProject = 'pa';
+      state.assetPick = {}; DATA.accounts.forEach(a => { state.assetPick[a.id] = true; });
+      render(); openAssetBulkModal();
+      await new Promise(r => setTimeout(r, 200));
+      const out = {
+        fields: Array.from(document.querySelectorAll('#abulkField option')).map(o => o.value),
+        heads: Array.from(document.querySelectorAll('.abulk-table thead th')).map(x => x.textContent.trim()),
+        cells: document.querySelectorAll('.abulk-table [data-abulk-cell][data-key="username"]').length
+      };
+      closeModal({ hard: true });
+      state.assetPick = {}; state.assetBulkMode = false;
+      return out;
+    })())`);
+
+    check(accBulk.fields.indexOf('username') >= 0, '批量编辑账号「整列套用」可选账号 / 用户名：' + JSON.stringify(accBulk.fields));
+    check(accBulk.heads.filter(h => h === '账号 / 用户名').length === 1, '表头里账号 / 用户名只出现一次，不重复：' + JSON.stringify(accBulk.heads));
+    check(accBulk.cells === 2, '账号 / 用户名在表格里是可编辑格子（2 条账号 → 2 格）：' + accBulk.cells);
 
     /* ========== 3. 硬件资产行「登记账号」按钮 ========== */
     const rowBtn = await ev(`(() => {
@@ -284,6 +380,30 @@ function cleanup() {
     })()`);
     check(rowBtn.hasRow && rowBtn.hasBtn, '硬件资产每行都有「登记账号」按钮');
     check(rowBtn.asset === 'as-a1' && rowBtn.project === 'pa', '按钮带出该行设备 id 与所属项目');
+
+    /* 台账一条记录只占一行：所有列都不折行，行高一致且不被副信息撑成两三行 */
+    const oneLine = await ev(`(() => {
+      const wrap = document.getElementById('assetTableWrap');
+      const rows = Array.from(wrap.querySelectorAll('tbody tr')).filter(r => r.querySelector('td'));
+      const hs = rows.map(r => Math.round(r.getBoundingClientRect().height));
+      const stacked = Array.from(wrap.querySelectorAll('tbody td')).filter(td =>
+        Array.from(td.children).some(k => {
+          const d = getComputedStyle(k).display;
+          return d === 'block' || d === 'flex' || d === 'grid';
+        })).length;
+      const wrapped = Array.from(wrap.querySelectorAll('tbody td')).filter(td => {
+        const cs = getComputedStyle(td);
+        return cs.whiteSpace !== 'nowrap' && td.scrollHeight > td.clientHeight + 2;
+      }).length;
+      return { n: hs.length, hs, stacked, wrapped,
+        chipsEllipsis: getComputedStyle(wrap.querySelector('.ent-chip span')).textOverflow };
+    })()`);
+    check(oneLine.n > 0 && Math.max.apply(null, oneLine.hs) - Math.min.apply(null, oneLine.hs) <= 2,
+      '台账每行高度一致（不因某行副信息多而被撑高）：' + oneLine.hs.join('/'));
+    check(Math.max.apply(null, oneLine.hs) <= 60, '台账行高保持单行（≤60px）：' + Math.max.apply(null, oneLine.hs) + 'px');
+    check(oneLine.stacked === 0, '台账单元格里没有块级子元素（副信息不再另起一行）：' + oneLine.stacked + ' 处');
+    check(oneLine.wrapped === 0, '台账单元格都不折行（宽度不够由整表横向滚动）：' + oneLine.wrapped + ' 处溢出');
+    check(oneLine.chipsEllipsis === 'ellipsis', '长项目名用省略号截断而不是换行：' + oneLine.chipsEllipsis);
 
     const fromAsset = await ev(`(() => {
       document.querySelector('.asset-table [data-action="new-account"][data-asset="as-a1"]').click();
@@ -299,35 +419,66 @@ function cleanup() {
     const toolbar = await ev(`(() => {
       modalFrames = []; document.getElementById('modalLayer').hidden = true; document.getElementById('modal').innerHTML = ''; state.view = 'assets'; state.assetTab = 'assets'; render();
       const bar = document.querySelector('.filter-bar');
-      const batchBtn = bar.querySelector('[data-action="asset-batch-open"]');
+      const batchBtn = bar.querySelector('[data-action="asset-batch-hub"]');
       const more = bar.querySelector('.asset-more-menu');
       return {
         batchExists: !!batchBtn,
         batchBlue: !!(batchBtn && batchBtn.classList.contains('btn-primary')),
         headerBlue: !!document.querySelector('#topActions .btn-primary[data-action="new-asset"]'),
-        importDirect: !!(bar.querySelector(':scope > button[data-action="asset-xlsx-pick"]')),
-        importInMenu: !!(more && more.querySelector('button[data-action="asset-xlsx-pick"]')),
+        importDirect: !!(bar.querySelector('button[data-action="asset-import-open"]')),
+        importInMenu: !!(more && (more.querySelector('button[data-action="asset-xlsx-pick"]') ||
+          more.querySelector('button[data-action="account-xlsx-pick"]'))),
         more: !!more,
         items: more ? Array.from(more.querySelectorAll('[data-action]')).map(x => x.dataset.action) : []
       };
     })()`);
-    check(toolbar.batchExists && toolbar.more, '工具栏保留「批量录入」+「更多操作」下拉');
+    check(toolbar.batchExists && toolbar.more, '工具栏保留「批量录入」+「更多」下拉');
     check(!toolbar.batchBlue && toolbar.headerBlue,
       '一屏只有一个蓝色主操作：页头「登记设备」蓝，工具栏「批量录入」退成次操作');
-    check(!toolbar.importDirect && toolbar.importInMenu, '导入/导出按钮不再平铺，已收进「更多操作」下拉');
-    check(toolbar.items.indexOf('account-batch-open') >= 0 && toolbar.items.indexOf('asset-xlsx-pick') >= 0 &&
-      toolbar.items.indexOf('account-xlsx-pick') >= 0 && toolbar.items.indexOf('export-csv') >= 0,
-      '更多操作含：批量录入账号 / 导入设备 / 导入账号 / 导出 Excel');
+    check(toolbar.importDirect && !toolbar.importInMenu, '导入独立成一个按钮，不再藏在「更多」里');
+    check(toolbar.items.join(',') === 'copy-asset-list,export-csv,export-csv-all',
+      '「更多」只剩复制与导出三项，不再挤六条：' + toolbar.items.join(','));
 
-    const menuClick = await ev(`(() => {
-      const dd = document.querySelector('.asset-more-menu');
-      const it = dd.querySelector('[data-action="account-batch-open"]');
-      it.click();
-      return { closed: !dd.hasAttribute('open'),
-        modal: !!(document.getElementById('accBatchProject')) };
+    const importClick = await ev(`(() => {
+      state.assetTab = 'assets'; render();
+      document.querySelector('[data-action="asset-import-open"]').click();
+      return { cards: document.querySelectorAll('#modal .imp-card').length,
+        asset: !!document.querySelector('#modal [data-action="aimp-template"][data-kind="asset"]'),
+        acc: !!document.querySelector('#modal [data-action="aimp-template"][data-kind="account"]') };
     })()`);
-    check(menuClick.closed, '点菜单项后下拉自动收起');
-    check(menuClick.modal, '菜单项「批量录入账号」正常打开批量录入弹窗');
+    check(importClick.cards === 2 && importClick.asset && importClick.acc,
+      '「导入 Excel」一个入口给出设备 / 账号两张卡，各自的模板就地可下');
+
+    /* 「批量录入」跟「导入 Excel」一个套路：点开并排两张卡，不跟页签走 */
+    const batchHub = await ev(`(() => {
+      closeModal({ hard: true });
+      state.assetTab = 'assets'; render();
+      document.querySelector('[data-action="asset-batch-hub"]').click();
+      const cards = Array.from(document.querySelectorAll('#modal .imp-card')).map(c => ({
+        kind: (c.querySelector('[data-action="asset-batch-open"]') || {}).dataset
+          ? c.querySelector('[data-action="asset-batch-open"]').dataset.kind : '',
+        title: (c.querySelector('b') || {}).textContent || '',
+        btn: (c.querySelector('[data-action="asset-batch-open"]') || {}).textContent || ''
+      }));
+      /* 反例：站在硬件设备页，点账号那张卡要真的开账号弹窗 */
+      document.querySelector('#modal [data-kind="account"]').click();
+      const acc = !!document.getElementById('accBatchProject');
+      closeModal({ hard: true });
+      state.assetTab = 'accounts'; render();
+      document.querySelector('[data-action="asset-batch-hub"]').click();
+      document.querySelector('#modal [data-kind="asset"]').click();
+      const dev = !!document.getElementById('formAssetBatch');
+      closeModal({ hard: true });
+      return { cards: cards, acc: acc, dev: dev };
+    })()`);
+    check(batchHub.cards.length === 2 && /设备/.test(batchHub.cards[0].title) && /账号/.test(batchHub.cards[1].title),
+      '「批量录入」也是两张卡：' + batchHub.cards.map(c => c.title).join(' / '));
+    check(batchHub.cards[0].kind === 'asset' && batchHub.cards[1].kind === 'account',
+      '两张卡各带自己的 kind：' + batchHub.cards.map(c => c.kind).join(','));
+    check(/开始录入设备/.test(batchHub.cards[0].btn) && /开始录入账号/.test(batchHub.cards[1].btn),
+      '卡片按钮文案与导入弹窗对齐（开始录入… / 选择 Excel）');
+    check(batchHub.acc, '站在硬件设备页也能直接进「批量录入账号」（不用先切页签）');
+    check(batchHub.dev, '站在账号资产页也能直接进「批量录入设备」');
 
     const colors = await ev(`(() => {
       const css = Array.from(document.styleSheets).map(s => { try { return Array.from(s.cssRules).map(r => r.cssText).join(''); } catch (e) { return ''; } }).join('');
@@ -365,11 +516,14 @@ function cleanup() {
       openAccountBatchModal('pa');
       const rows = accBatchState.rows.map(r => ({ asset: r.assetId, url: r.url }));
       const eid = accBatchState.rows[0].eid;
-      const dev = document.querySelector('[data-accbatch-field="assetId"][data-eid="' + eid + '"]');
-      dev.value = ''; dev.dispatchEvent(new Event('change', { bubbles: true }));
-      const cleared = document.querySelector('[data-accbatch-field="url"][data-eid="' + eid + '"]').value;
-      dev.value = 'as-a1'; dev.dispatchEvent(new Event('change', { bubbles: true }));
-      const again = document.querySelector('[data-accbatch-field="url"][data-eid="' + eid + '"]').value;
+      /* 换设备会整组重绘，选择器每次重新拿 */
+      const setDev = v => {
+        const el = document.querySelector('[data-accbatch-field="assetId"][data-eid="' + eid + '"]');
+        el.value = v; el.dispatchEvent(new Event('change', { bubbles: true }));
+        return (document.querySelector('[data-accbatch-field="url"][data-eid="' + eid + '"]') || {}).value;
+      };
+      const cleared = setDev('');
+      const again = setDev('as-a1');
       return { rows, cleared, again };
     })()`);
     check(batchUrl.rows.some(r => r.asset === 'as-a1' && r.url === 'https://10.20.1.21'),

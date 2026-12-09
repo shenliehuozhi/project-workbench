@@ -234,9 +234,13 @@ const CERT = [
       '客户名不一致时给黄色提示与回填按钮：' + conflict.text);
 
     /* ---------- 7. 刷新后多地址与客户名仍在 ---------- */
+    /* 刷新前留个标记：新文档里这个变量必然不存在。只看 boot/db 标志的话，
+       刷新刚开始那一瞬间可能还在旧文档上求值（旧文档 boot 已经是 true），
+       等新文档脚本还没跑就往下走，DATA 会变成 undefined。 */
+    await ev(`window.__wbOldDoc = 1`);
     await send('Page.reload', { ignoreCache: true });
     await waitFor(async () => {
-      try { return await ev(`!!(document.body && document.body.dataset.boot && document.body.dataset.db && DATA.projects.length)`); }
+      try { return await ev(`!window.__wbOldDoc && document.readyState === 'complete' && !!(document.body && document.body.dataset.boot && document.body.dataset.db && DATA.projects.length)`); }
       catch (e) { return false; }
     }, '刷新后 boot 完成', 60000);
     const afterReload = await ev(`(() => {

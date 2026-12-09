@@ -187,11 +187,18 @@ const mkFile = (b64, name) => `(async () => {
       state.view = 'assets'; state.assetTab = 'assets'; render();
     })()`);
 
-    const entry = await ev(`(() => ({
-      assetBtn: !!document.querySelector('[data-action="asset-xlsx-pick"]'),
-      accountBtn: !!document.querySelector('[data-action="account-xlsx-pick"]')
-    }))()`);
-    check(entry && entry.assetBtn && entry.accountBtn, '资产台账同时提供「导入设备」与「导入账号」入口');
+    const entry = await ev(`(() => {
+      document.querySelector('[data-action="asset-import-open"]').click();
+      const out = {
+        assetBtn: !!document.querySelector('#modal [data-action="asset-xlsx-pick"]'),
+        accountBtn: !!document.querySelector('#modal [data-action="account-xlsx-pick"]'),
+        cards: document.querySelectorAll('#modal .imp-card').length
+      };
+      closeModal({ hard: true });
+      return out;
+    })()`);
+    check(entry && entry.assetBtn && entry.accountBtn && entry.cards === 2,
+      '「导入 Excel」一个入口同时给出「导入设备」与「导入账号」两条路');
 
     /* ---- 设备导入 ---- */
     const r1 = await ev(`(async () => {

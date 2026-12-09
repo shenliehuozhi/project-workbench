@@ -22,6 +22,9 @@ const PF_TIP = {
   cancel: '取消：留一句原因，才能解释这段工时为什么没有投入。'
 };
 function pfCarryChildOf(p) { return DATA.plans.some(x => x.carryFrom === p.id); }
+/* 续做：一条安排只允许有一个续做段，防止连点生成一堆重复安排 */
+function pfContinueChildOf(p) { return !!(p && (DATA.plans || []).some(x => x.continueFrom === p.id)); }
+function pfContinueChild(p) { return (DATA.plans || []).find(x => x.continueFrom === p.id) || null; }
 function pfStatusSegHtml(p, opt) {
   opt = opt || {};
   const locked = opt.disabled ? ' disabled' : '';
@@ -29,13 +32,6 @@ function pfStatusSegHtml(p, opt) {
     '<button type="button" class="fb-opt' + (p.status === k ? ' is-on is-' + k : '') + '"' +
       ' data-action="pf-status" data-id="' + esc(p.id) + '" data-value="' + k + '" title="' + esc(PF_TIP[k]) + '"' + locked + '>' +
       PLAN_STATUS[k].label + '</button>').join('') + '</div>';
-}
-function pfReasonHtml(p, f) {
-  return '<div class="fb-causes" data-pf-causes="' + esc(p.id) + '">' +
-    Object.keys(RESULT_CAUSE).map(k =>
-      '<button type="button" class="fb-cause' + (f.cause === k ? ' is-on' : '') + '"' +
-        ' data-action="pf-cause" data-id="' + esc(p.id) + '" data-value="' + esc(k) + '">' + RESULT_CAUSE[k] + '</button>').join('') +
-    '</div>';
 }
 function pfPeopleHtml(p, f) {
   const list = (DATA.people || []).slice(0, 12);
@@ -58,8 +54,6 @@ function pfCollect(p) {
   if (rm) p.note = rm.value;
   const cr = document.getElementById('pfCarryReason');
   if (cr) p.carryReason = cr.value;
-  const cn = document.getElementById('pfCauseNote');
-  if (cn) f.causeNote = cn.value;
   return f;
 }
 /* 表格「CASE / 现场情况」列取这段文字：新数据在 caseNote，老数据只有 feedback.note */
@@ -123,15 +117,6 @@ function pfLinkedLogs(p) {
   return (DATA.logs || []).filter(l => (l.planIds || []).indexOf(p.id) >= 0)
     .sort((a, b) => (logOpen(a) ? 0 : 1) - (logOpen(b) ? 0 : 1) ||
       String(a.title || '').localeCompare(String(b.title || ''), 'zh'));
-}
-/* 这条安排直接关联的外部支持单（plan.ticketIds），未关闭排前面。
- * 与问题 / 待办分开存、分开渲染：支持单有自己的详情与跟进流程，不套用 log 的快捷输入。 */
-function pfLinkedTickets(p) {
-  if (!p) return [];
-  const ids = p.ticketIds || [];
-  return (DATA.tickets || []).filter(t => ids.indexOf(t.id) >= 0)
-    .sort((a, b) => (a.status === 'closed' ? 1 : 0) - (b.status === 'closed' ? 1 : 0) ||
-      (Number(b.openedAt) || 0) - (Number(a.openedAt) || 0));
 }
 /* 反馈窗里就地给关联事项写一条跟进：不用跳到问题详情、不用填长表单。
  * 输入内容在弹窗重开（登记事项、挂上 / 摘掉）时会按 logId 还回去，写一半不会被冲掉。 */
@@ -201,13 +186,13 @@ function pfToIssueBarHtml(p) {
       '<button type="button" class="btn btn-sm" data-action="open-issue" data-id="' + esc(existed.id) + '">查看问题</button></div>';
   }
   return '<div class="pf-to-issue-bar"><div><b>只完成了一部分？</b>' +
-    '<span>把剩下的转成一条持续跟进的问题，进「问题跟进」后会被催办；原安排、工时与复核都保留。</span></div>' +
+    '<span>剩下的还是这块活、改天接着做 → 用顶部的「接着做」；是要排查的异常 → 转成问题进「问题跟进」被催办。原安排、工时与复核都保留。</span></div>' +
     '<button type="button" class="btn btn-sm btn-primary" data-action="pf-to-issue" data-id="' + esc(p.id) +
       '" title="生成一条关联到本安排的问题，去问题跟进里持续跟踪">转为跟进问题</button></div>';
 }
 function pfLeftCountText(p) {
   const parts = leftoverPartsOf(p);
-  const linked = pfLinkedLogs(p).length + pfLinkedTickets(p).length;
+  const linked = pfLinkedLogs(p).length;
   const bits = [];
   if (linked) bits.push('已关联 ' + linked + ' 条已置顶显示');
   if (parts.registered.length) bits.push('本条登记 ' + parts.registered.length + ' 条');
@@ -218,7 +203,9 @@ function pfLeftCountText(p) {
  * 置顶区块与「同项目当天」线索共用这一行；只有真正挂到本安排上的才有快捷反馈输入框，
  * 这样同一个 logId 在弹窗里只会出现一个输入框，草稿回写与回车不会找错地方。 */
 function pfLeftRowHtml(p, l, on) {
-  const k = LOG_KIND[l.kind] || LOG_KIND.issue;
+  /* 外部支持单就是带 ticket 的问题，共用同一条时间线与快捷输入，只把类型签换成紫色「外部支持单」 */
+  const ext = !!l.ticket;
+  const k = ext ? { label: '外部支持单' } : (LOG_KIND[l.kind] || LOG_KIND.issue);
   const s = LOG_STATUS[l.status] || LOG_STATUS.open;
   const last = updatesOf(l).slice(-1)[0];
   const ups = updatesOf(l).length;
@@ -238,9 +225,10 @@ function pfLeftRowHtml(p, l, on) {
     ? lastUpdateLine(last, esc(tlClip(mdText(last.text), 70)), 'pf-left-last')
     : (l.detail ? '<div class="pf-left-last">事项说明：' + leftoverRegDetailHtml(l, { clip: 70 }) + '</div>' : '');
   return '<div class="pf-left-row' + (on ? ' is-linked' : '') + '">' +
-    '<span class="pf-left-kind kind-' + esc(l.kind) + '" title="' + esc(k.label) + '">' + esc(k.label) + '</span>' +
+    '<span class="pf-left-kind kind-' + esc(ext ? 'ticket' : l.kind) + '" title="' + esc(k.label) + '">' + esc(k.label) + '</span>' +
     '<button type="button" class="pf-left-title" data-action="open-issue" data-id="' + esc(l.id) + '"' +
-      ' data-tip="打开完整跟进时间线 / 编辑原始记录\n（叠在反馈窗上，关掉就回来）">' + esc(l.title) + '</button>' +
+      ' data-tip="打开完整跟进时间线 / 编辑原始记录\n（叠在反馈窗上，关掉就回来）">' +
+      (ext && l.ticket.no ? '#' + esc(l.ticket.no) + ' ' : '') + esc(l.title) + '</button>' +
     '<span class="tag ' + s.cls + '">' + s.label + '</span>' +
     (ups ? '<span class="pf-left-follow" title="累计跟进次数">跟进 ' + ups + ' 次</span>' : '') +
     '<button type="button" class="btn btn-sm' + (on ? '' : ' btn-primary') + '" data-action="leftover-link"' +
@@ -249,34 +237,15 @@ function pfLeftRowHtml(p, l, on) {
       (on ? '摘掉' : '挂上') + '</button>' +
     '</div>' + quick + memo;
 }
-/* 置顶区里的外部支持单行：点工单号 / 标题叠层打开支持单详情（关掉回到反馈窗），
- * 跟进要走支持单自己的表单，所以这里不放 log 那套快捷输入框。 */
-function pfTicketRowHtml(p, t) {
-  const st = TICKET_STATUS[t.status] || TICKET_STATUS.open;
-  const ups = (t.updates || []).length;
-  const last = (t.updates || []).slice().sort((a, b) => b.at - a.at)[0];
-  const memo = last && last.text
-    ? lastUpdateLine(last, esc(tlClip(mdText(last.text), 70)), 'pf-left-last') : '';
-  return '<div class="pf-left-row is-linked">' +
-    '<span class="pf-left-kind kind-ticket" title="外部支持单">支持单</span>' +
-    '<button type="button" class="pf-left-title" data-action="open-ticket-linked" data-id="' + esc(t.id) + '"' +
-      ' data-tip="打开支持单详情写跟进 / 关闭\n（叠在反馈窗上，关掉就回来）">' +
-      (t.no ? '#' + esc(t.no) + ' ' : '') + esc(t.title || '') + '</button>' +
-    '<span class="tag ' + st.cls + '">' + st.label + '</span>' +
-    (ups ? '<span class="pf-left-follow" title="累计跟进次数">跟进 ' + ups + ' 次</span>' : '') +
-    '<button type="button" class="btn btn-sm" data-action="ticket-unlink-plan" data-id="' + esc(t.id) + '"' +
-      ' data-plan="' + esc(p.id) + '" title="从这条安排上摘掉这张支持单">摘掉</button>' +
-    '</div>' + memo;
-}
 /* 置顶区块：这条安排原先在「编辑安排 → 关联问题 / 待办」里挂上的记录，含已解决。
- * 打开反馈第一眼就能看到、直接写进展，不用翻到下面的「遗留问题」区块。 */
+ * 外部支持单已经并进问题（logs[].ticket），和待办 / 问题走同一条时间线、同一个 pfLeftRowHtml，
+ * 只把类型签换成「外部支持单」。打开反馈第一眼就能看到、直接写进展。 */
 function pfLinkedRowsHtml(p) {
   const linked = pfLinkedLogs(p);
-  const tickets = pfLinkedTickets(p);
-  if (!linked.length && !tickets.length) return '';
-  const sep = '<div class="pf-left-sep">本条安排关联 · ' + (linked.length + tickets.length) +
-    ' 条 <span>问题 / 待办下面写一句进展直接追加到时间线；支持单点标题打开详情跟进</span></div>';
-  return sep + linked.map(l => pfLeftRowHtml(p, l, true)).join('') + tickets.map(t => pfTicketRowHtml(p, t)).join('');
+  if (!linked.length) return '';
+  const sep = '<div class="pf-left-sep">本条安排关联 · ' + linked.length +
+    ' 条 <span>问题 / 待办 / 外部支持单在下面写一句进展，直接追加到同一条时间线</span></div>';
+  return sep + linked.map(l => pfLeftRowHtml(p, l, true)).join('');
 }
 /* 第 ② 块「遗留问题」：本条登记的事项 + 同项目当天可挂上的线索；关联记录已经置顶，不再重复渲染。
  * 登记的事项留在这一块，不写 planIds，所以待办 / 问题列表里也照常能看到；点「挂上」才移到顶部。 */
@@ -375,19 +344,20 @@ function openPlanFeedbackModal(planId, opt) {
   const st = p.status || 'todo';
   const isCarry = st === 'carry';
   const isResult = statusIsResult(st);
-  const needReason = st === 'part' || st === 'cancel';
+  const isDone = st === 'done';
+  const isPart = st === 'part';
   const headTitle = '工作反馈 · ' + (proj ? proj.name : '未关联项目');
   const linkedLogs = pfLinkedLogs(p);
-  const linkedTickets = pfLinkedTickets(p);
-  const linkedTotal = linkedLogs.length + linkedTickets.length;
-  const linkedOpenN = linkedLogs.filter(logOpen).length + linkedTickets.filter(t => t.status !== 'closed').length;
+  const linkedTotal = linkedLogs.length;
+  const linkedOpenN = linkedLogs.filter(logOpen).length;
+  const linkedExternalN = linkedLogs.filter(l => !!l.ticket).length;
   const headSub = fmtCN(p.date) + ' ' + PLAN_PERIOD[periodOf(p)].label +
     (p.title ? ' · ' + esc(mdText(p.title)) : '') + (staffLabel(p) ? ' · ' + esc(staffLabel(p)) : '') +
     (linkedTotal
       ? '<button type="button" class="pf-linked-chip" data-action="pf-focus-linked"' +
-          ' data-tip="这些是原先在「编辑安排 → 关联问题 / 待办 / 支持单」里挂上的记录\n点一下回到顶部的关联区块，可直接写进展">' +
+          ' data-tip="这些是原先在「编辑安排 → 关联问题 / 待办」里挂上的记录\n点一下回到顶部的关联区块，可直接写进展">' +
           icon('paperclip') + '关联 ' + linkedTotal + ' 条事项' +
-          (linkedTickets.length ? '（含支持单 ' + linkedTickets.length + '）' : '') + '</button>'
+          (linkedExternalN ? '（含外部支持单 ' + linkedExternalN + '）' : '') + '</button>'
       : '');
 
   const statusSec = '<div class="pf-head">' +
@@ -406,6 +376,23 @@ function openPlanFeedbackModal(planId, opt) {
         (staffLabel(p) ? ' · ' + esc(staffLabel(p)) : '') + '</div>' +
     '</div>';
 
+  /* 一项分几天做的工作：把整条续做链摊开，打开反馈就知道前面做到哪、当前是第几段。
+     只有一段时不渲染，普通安排不该多一块折叠区。 */
+  const chain = continueChainOf(p);
+  const chainSec = chain.length < 2 ? '' :
+    '<details class="pf-chain"><summary>这块活分 ' + chain.length + ' 段做 · 展开看历次进展</summary>' +
+      '<div class="pf-chain-list">' + chain.map((x, i) => {
+        const cur = x.id === p.id;
+        const sm = PLAN_STATUS[x.status] || PLAN_STATUS.todo;
+        const text = String(x.caseNote || (x.feedback && x.feedback.note) || '').replace(/\s+/g, ' ').trim();
+        return '<div class="pf-chain-row' + (cur ? ' is-cur' : '') + '">' +
+          '<span class="pf-chain-i">' + (i + 1) + '</span>' +
+          '<span class="pf-chain-date">' + esc(fmtCN(x.date)) + ' ' + esc(PLAN_PERIOD[periodOf(x)].label) + '</span>' +
+          '<span class="tag ' + sm.cls + '">' + esc(sm.label) + '</span>' +
+          '<span class="pf-chain-txt">' + esc(tlClip(text || '未写现场情况', 56)) + '</span>' +
+          (cur ? '<span class="pf-chain-now">当前</span>' : '') + '</div>';
+      }).join('') + '</div></details>';
+
   /* 顺延没有多余内容：只要一句为什么顺延 + 落到哪天。这句话会在保存时连同操作时间
      写进新安排的备注，多次顺延逐条追加；其余 CASE / 遗留 / 备注 / 原因等区块都不渲染。 */
   if (isCarry) {
@@ -423,7 +410,7 @@ function openPlanFeedbackModal(planId, opt) {
         '<div class="field-hint date-hint" id="pfCarryHint"></div></div>';
     const carryHtml = modalHead(headTitle, headSub) +
       '<div class="modal-body fb-body pf-body pf-carry-body" data-pf="' + esc(p.id) + '">' +
-        statusSec + workSec + carryWhySec + carryWhenSec +
+        statusSec + workSec + chainSec + carryWhySec + carryWhenSec +
         '<div class="fb-hint">顺延原条不再占工作安排表格的位置，' +
           '这句说明会写进新安排的备注（带操作时间）。' +
           (f.at ? '上次交代于 ' + esc(fmtTime(f.at)) + '。' : '') +
@@ -461,9 +448,12 @@ function openPlanFeedbackModal(planId, opt) {
   const no = () => String(++step);
   const caseVal = p.caseNote || f.note || '';
 
-  /* 这三块就是周表格里的三列，填完保存后表格立刻能看到，不用再打开编辑安排 */
-  const caseSec = '<div class="fb-sec"><div class="fb-head"><i>' + no() + '</i><b>CASE / 现场情况</b>' +
-      '<span>' + (isResult ? '保存后直接显示在表格的「CASE / 现场情况」列' : '还没开始可以先留空') +
+  /* 这三块就是周表格里的三列，填完保存后表格立刻能看到，不用再打开编辑安排。
+     「已完成」时标题换成产出视角：这时候要的不是「现场情况」，是「做完了什么」。 */
+  const caseSec = '<div class="fb-sec"><div class="fb-head"><i>' + no() + '</i><b>' +
+      (isDone ? '这次做完了什么' : 'CASE / 现场情况') + '</b>' +
+      '<span>' + (isDone ? '一句话写清产出，保存后就是表格的 CASE / 现场情况列'
+        : (isResult ? '保存后直接显示在表格的「CASE / 现场情况」列' : '还没开始可以先留空')) +
       '，支持 Markdown 与截图粘贴</span></div>' +
       '<textarea data-md data-md-preview-first data-md-project="' + esc(p.projectId || '') + '" data-md-kind="工作安排" data-md-title="' + esc((p.title || '').slice(0, 16)) + '" data-md-field="现场情况" id="pfCase">' +
       esc(caseVal) + '</textarea></div>';
@@ -495,16 +485,15 @@ function openPlanFeedbackModal(planId, opt) {
       '<div class="pf-left-foot"><span class="muted">这里登记的待办 / 问题显示在本区块，也照常留在待办 / 问题列表里；点「挂上」才会移到顶部关联区，就能就地写进展、「带入 CASE」或「✓ 已解决」。</span></div>' +
       '</div>';
 
-  const remarkSec = '<div class="fb-sec"><div class="fb-head"><i>' + no() + '</i><b>备注 / 交付说明</b>' +
-      '<span>依赖条件、交付物、注意事项，显示在表格的「备注」列</span></div>' +
-      '<textarea id="pfRemark" style="min-height:76px">' +
+  /* 已完成的收尾只该留「产出 / 遗留 / 一句话」：备注在这里降成一句话的高度，
+     CASE 里已经能写长文，没必要两个大文本框并排让人选哪个写。 */
+  const remarkSec = '<div class="fb-sec"><div class="fb-head"><i>' + no() + '</i><b>' +
+      (isDone ? '一句话交代' : '备注 / 交付说明') + '</b>' +
+      '<span>' + (isDone ? '做了什么、交付了什么，一句就够；过程写在上面的 CASE 里'
+        : '依赖条件、交付物、注意事项，显示在表格的「备注」列') + '</span></div>' +
+      '<textarea id="pfRemark"' + (isDone ? ' class="fb-short" style="min-height:48px"' : ' style="min-height:76px"') +
+        ' placeholder="' + (isDone ? '如：交付《割接报告》与配置备份，客户已签收' : '如：等客户确认端口范围后再开通策略') + '">' +
       esc(p.note || '') + '</textarea></div>';
-
-  const reasonSec = needReason
-    ? '<div class="fb-sec"><div class="fb-head"><i>' + no() + '</i><b>为什么是这个结果</b><span>选一条，月底看分布就知道卡在哪</span></div>' +
-        pfReasonHtml(p, f) +
-        '<textarea data-md data-md-preview-first data-md-project="' + esc(p.projectId || '') + '" data-md-kind="工作安排" data-md-title="' + esc((p.title || '').slice(0, 16)) + '" data-md-field="卡点说明" id="pfCauseNote" class="fb-short">' + esc(f.causeNote) + '</textarea></div>'
-    : '';
 
   const carrySec = st === 'carry'
     ? '<div class="fb-sec"><div class="fb-head"><i>' + no() + '</i><b>顺延到哪天</b>' +
@@ -515,6 +504,25 @@ function openPlanFeedbackModal(planId, opt) {
           (child ? '<span class="fb-done-tip">已排期</span>' : '') +
         '</div>' +
         '<div class="field-hint date-hint" id="pfCarryHint"></div></div>'
+    : '';
+
+  /* 部分完成的第四条出路，也是唯一「延续」而不是「结束」的一条：接着做。
+     顺延是整体没动挪天，这里是已经做了一部分、带着进度排下一段；
+     原安排状态仍是「部分」，当天的工时与复核照旧，新段默认未开始。 */
+  const contChild = isPart ? pfContinueChild(p) : null;
+  const contSec = isPart
+    ? '<div class="fb-sec pf-cont-sec"><div class="fb-head"><i>续</i><b>接着做（续做安排）</b>' +
+        '<span>' + (contChild ? '这项工作已经续到下一段，不用重复生成' :
+          '这块活还没干完？排一条新安排继续做，自动带上现场情况、剩余事项与已关联的问题 / 待办') + '</span></div>' +
+        (contChild
+          ? '<div class="pf-cont-done">' + icon('check') + ' 已续到 ' + esc(fmtCN(contChild.date)) + ' ' +
+            esc(PLAN_PERIOD[periodOf(contChild)].label) + ' · 这是第 ' + continueIndexOf(p) + '/' + chain.length + ' 段</div>'
+          : '<div class="pf-cont">' +
+              '<label class="pf-cont-l">续到<input type="date" class="fb-date" id="pfContinueDate" value="' + esc(nextWorkdayKey(p.date)) + '"></label>' +
+              '<label class="pf-cont-l">时段<select id="pfContinuePeriod" class="fb-select">' + periodOptions(periodOf(p)) + '</select></label>' +
+              '<label class="pf-check"><input type="checkbox" id="pfContinueMake" checked> 保存反馈时生成续做安排</label>' +
+            '</div>') +
+      '</div>'
     : '';
 
   /* 第三条出路：不排日期、先挂成待办。
@@ -531,27 +539,43 @@ function openPlanFeedbackModal(planId, opt) {
         '</div></div>'
     : '';
 
-  const peopleSec = isResult
-    ? '<div class="fb-sec"><div class="fb-head"><i>' + no() + '</i><b>需要谁配合</b>' +
-        '<span>选填，只是留个线索，不影响工时与复核</span></div>' +
-        '<div class="fb-people">' + pfPeopleHtml(p, f) + '</div></div>'
-    : '';
+  /* 「需要谁配合」是留线索用的选填项：已完成时收进折叠区，别让它多占一屏；
+     部分 / 取消时配合人往往是原因的一部分，仍然平铺。 */
+  const peopleInner = '<div class="fb-people">' + pfPeopleHtml(p, f) + '</div>';
+  const peopleSec = !isResult ? ''
+    : isDone
+      ? '<details class="fb-fold"><summary>需要谁配合（选填）</summary>' +
+          '<div class="fb-sec fb-sec-flat">' + peopleInner + '</div></details>'
+      : '<div class="fb-sec"><div class="fb-head"><i>' + no() + '</i><b>需要谁配合</b>' +
+          '<span>选填，只是留个线索，不影响工时与复核</span></div>' + peopleInner + '</div>';
 
+  /* 两栏：状态条独占顶部（先定这次交代成什么结果），
+     左边只放真正要写的三块（现场 / 遗留 / 备注），右边是只读上下文与配合人，
+     放大后不会被拉成一整条超长输入行。 */
   const html = modalHead(headTitle, headSub) +
-    '<div class="modal-body fb-body pf-body" data-pf="' + esc(p.id) + '">' +
-      statusSec + workSec + linkedTopSec + caseSec + leftoverSec + remarkSec + reasonSec + carrySec + wayOutSec + peopleSec +
-      '<div class="fb-hint">CASE / 现场情况、遗留问题、备注就是工作安排表格里的那三列，保存后立刻能在表格看到、点开再改；' +
-        '原先在「编辑安排 → 关联问题 / 待办」里挂上的事项已置顶到弹窗最前面，打开就能看到、写一句进展即可直接追加到它的跟进时间线，' +
-        '按「待办 / 问题」新登记的事项也会挂到这条安排并置顶，问题跟进与月底统计共用同一条记录。' +
-        '复核那一层（派单 / 打卡 / 工时能不能结算）与本反馈各管各的。' +
+    '<div class="modal-body fb-body pf-body pf-fb-body" data-pf="' + esc(p.id) + '">' +
+      '<div class="pf-fb-top">' + statusSec + '</div>' +
+      '<div class="pf-cols"><div class="pf-main pf-fb-col">' +
+        linkedTopSec + caseSec + leftoverSec + remarkSec +
+      '</div><aside class="pf-side pf-fb-col">' +
+        workSec + reviewStripOfPlan(p) + chainSec + contSec + carrySec + wayOutSec + peopleSec +
+      '</aside></div>' +
+      '<div class="pf-fb-note"><div class="fb-hint">' + (isDone
+        ? '保存后立刻显示在表格的 CASE / 遗留 / 备注三列里。复核（派单 / 打卡 / 工时）是另一条轨，确认后工时才锁定。'
+        : 'CASE / 现场情况、遗留问题、备注就是工作安排表格里的那三列，保存后立刻能在表格看到、点开再改；' +
+          '原先在「编辑安排 → 关联问题 / 待办」里挂上的事项已置顶到弹窗最前面，打开就能看到、写一句进展即可直接追加到它的跟进时间线，' +
+          '按「待办 / 问题」新登记的事项也会挂到这条安排并置顶，问题跟进与月底统计共用同一条记录。' +
+          '复核那一层（派单 / 打卡 / 工时能不能结算）与本反馈各管各的。') +
         (f.at ? '上次交代于 ' + esc(fmtTime(f.at)) + '。' : '') +
-        (isConfirmed(p) ? '这条已复核确认，改状态会留一条留痕供月底对账。' : '') + '</div>' +
+        (isConfirmed(p) ? '这条已复核确认，改状态会留一条留痕供月底对账。' : '') + '</div></div>' +
     '</div>' +
     modalFoot('<button type="button" class="btn btn-ghost" data-action="close-modal">关闭</button>' +
       (st !== 'todo' ? '<button type="button" class="btn" data-action="pf-reset" data-id="' + esc(p.id) + '">撤销交代</button>' : '') +
       '<button type="button" class="btn btn-primary" data-action="pf-save" data-id="' + esc(p.id) + '">' + icon('check') +
         (isResult ? '保存反馈' : '保存') + '</button>');
   openModal(html, true);
+  /* 现场情况 / 遗留问题 / 备注三块都要写，默认铺开一屏看全 */
+  modalMaximize();
   refreshCarryHint();
 }
 function savePlanFeedback(planId) {
@@ -569,7 +593,7 @@ function savePlanFeedback(planId) {
   const reason = String(p.carryReason || '').trim();
   const note = String(p.caseNote || f.note || '').trim();
   const opAt = Date.now();
-  let made = null;
+  let made = null, continued = null;
   if (st === 'carry') {
     if (!reason) return toast('先写一句为什么顺延（写在「顺延说明」里）', 'warn');
     const dateEl = document.getElementById('pfCarryDate');
@@ -582,11 +606,23 @@ function savePlanFeedback(planId) {
     f.note = note;
     if ((st === 'part' || st === 'cancel') && !note)
       return toast('先写一句「做到哪一步 / 为什么没做完」（写在 CASE / 现场情况里）', 'warn');
-    if ((st === 'part' || st === 'cancel') && !f.cause)
-      return toast('选一条原因，月底才能按原因看分布', 'warn');
     p.carryTo = '';
+    /* 部分完成：勾选了「接着做」就落一条新安排，原安排仍是「部分」，两段串成一条活 */
+    if (st === 'part') {
+      const makeEl = document.getElementById('pfContinueMake');
+      const dateEl = document.getElementById('pfContinueDate');
+      const periodEl = document.getElementById('pfContinuePeriod');
+      if (makeEl && makeEl.checked && !pfContinueChildOf(p)) {
+        const to = dateEl && /^\d{4}-\d{2}-\d{2}$/.test(dateEl.value) ? dateEl.value : nextWorkdayKey(p.date);
+        continued = createContinuePlan(p, to, periodEl ? periodEl.value : periodOf(p), opAt);
+      }
+    }
   }
   f.at = opAt;
+  /* 原因分类 / 卡点说明已经从表单里拿掉了，老数据残留的值不再可改，
+     再存一次就把它清掉，免得只读详情里冒出一段没人能编辑的「原因分类」。
+     handoff 不是原因，是「已转待办」的状态标记，复核统计靠它，必须留着。 */
+  if (f.cause && f.cause !== 'handoff') { f.cause = ''; f.causeNote = ''; }
   f.by = (DATA.people[0] || {}).id || '';
   logEvent('feedback', '工作反馈：' + fmtCN(p.date) + '「' + mdText(p.title) + '」→ ' + statusLabel(st) +
     ((st === 'carry' ? reason : note) ? '：' + tlClip((st === 'carry' ? reason : note).replace(/\s+/g, ' '), 40) : ''),
@@ -596,8 +632,10 @@ function savePlanFeedback(planId) {
   const back = pfBackDate;
   pfBackDate = '';
   closeModal();
-  if (back) { openDailyModal(back); toast(made ? '已排到 ' + fmtCN(made.date) + '，并记下这条反馈' : '反馈已保存'); }
-  else toast(made ? '已顺延到 ' + fmtCN(made.date) + ' 并生成安排' : '反馈已保存');
+  const doneTip = continued ? '已生成续做安排 ' + fmtCN(continued.date) + '，反馈已保存'
+    : made ? '已顺延到 ' + fmtCN(made.date) + ' 并生成安排' : '反馈已保存';
+  if (back) { openDailyModal(back); toast(doneTip); }
+  else toast(doneTip);
 }
 /* 顺延说明写进新安排的备注：一句为什么顺延 + 操作时间；多次顺延逐条追加，不覆盖旧说明。
    原记录不再在表格里占行，靠 carryFrom 与这段备注追溯挪到了哪。 */
@@ -631,14 +669,95 @@ function createCarryPlan(p, to, reason, at) {
     [{ type: 'project', id: p.projectId }], { type: 'plan', id: p.id });
   return np;
 }
-function togglePfCause(planId, code) {
-  const p = DATA.plans.find(x => x.id === planId);
-  if (!p) return;
-  const f = pfCollect(p);
-  f.cause = f.cause === code ? '' : code;
-  save();
-  document.querySelectorAll('[data-pf-causes] .fb-cause').forEach(b =>
-    b.classList.toggle('is-on', b.dataset.value === f.cause));
+/* 老版本续做把现场情况写成「上次做到：上次做到：…」，一层层叠前缀，根本看不出哪段是哪天做的。
+   统一改成「> 具体时间 现场情况：」的 Markdown 引用块；已经是新格式的原样返回，重复调用不叠加。
+   时间优先取这条反馈落笔的时刻，没写反馈时顺着 continueFrom 找上一段的落笔时刻，最后才用安排时段。 */
+function carryCaseText(raw, p, d) {
+  raw = String(raw || '').trim();
+  if (!raw || !/^(?:(?:上次做到|上次反馈)\s*[:：])/.test(raw)) return null;
+  const restM = raw.match(/\n\s*剩余\s*[:：]\s*([\s\S]*)$/);
+  const body = (restM ? raw.slice(0, restM.index) : raw).trim();
+  const rest = restM ? restM[1].trim() : '';
+  const done = body.replace(/^(?:(?:上次做到|上次反馈)\s*[:：]\s*)+/, '').trim();
+  if (!done) return null;
+  let at = p.feedback && p.feedback.at;
+  if (!at && p.continueFrom && d && Array.isArray(d.plans)) {
+    const src = d.plans.find(x => x.id === p.continueFrom);
+    if (src) at = src.feedback && src.feedback.at;
+  }
+  const when = at ? fmtStamp(at) : fmtCN(p.date) + ' ' + PLAN_PERIOD[periodOf(p)].label;
+  const quoted = done.split(/\r?\n/).map(line => '> ' + line.trim()).join('\n');
+  return '> ' + when + ' 现场情况：\n' + quoted + '\n\n剩余：' + (rest || '接着把这条做完');
+}
+/* 老版每次续做都往「一句话交代」里追加一条「续做说明（…）：从 X 续来；剩余：…」，
+   续几次就堆几行，和 CASE 的时间头、历次进展完全重复。这里只删这种自动行，
+   人自己写的备注原样保留；自动行删完只剩空白就清成空。 */
+const AUTO_CARRY_NOTE = /^续做说明（\d{4}-\d{2}-\d{2} \d{2}:\d{2}）：从 .* 续来；剩余：.*$/;
+/* 打开数据时把历史遗留的相对说法一次性转正：CASE 列与反馈流水里的同一段文案都改。 */
+function normalizeCarryNotes(d) {
+  (d.plans || []).forEach(p => {
+    const fixed = carryCaseText(p.caseNote, p, d);
+    if (fixed) p.caseNote = fixed;
+    if (p.feedback) {
+      const f = carryCaseText(p.feedback.note, p, d);
+      if (f) p.feedback.note = f;
+    }
+    const note = String(p.note || '');
+    if (note.indexOf('续做说明（') >= 0) {
+      p.note = note.split(/\r?\n/)
+        .filter(line => !AUTO_CARRY_NOTE.test(line.trim()))
+        .join('\n').replace(/\n{2,}/g, '\n').trim();
+    }
+  });
+}
+/* 续做落排期：和顺延一样按原项目 / 人员生成新安排，但语义不同 ——
+   顺延是整体没动挪天，续做是做了一半、带着现场情况与剩余事项接着做。
+   新段默认「未开始」，当天原安排仍是「部分」，两段靠 continueFrom / workRootId 串成一条活。 */
+function createContinuePlan(p, to, period, at) {
+  if (!p) return null;
+  to = to || nextWorkdayKey(p.date);
+  if (pfContinueChildOf(p)) return null;
+  /* 带过来的现场情况用「具体时间 + Markdown 引用」立块，不再写「上次做到」这种
+     相对说法：多段续做时它会层层叠成「上次做到：上次做到：…」，根本看不出哪段是哪段。
+     老数据里已经叠好的前缀一并剥掉；时间优先取这条反馈落笔的时刻，没写反馈时才用安排时段。 */
+  const rawDone = String(p.caseNote || (p.feedback && p.feedback.note) || '').trim();
+  const done = rawDone
+    .replace(/^(?:(?:上次做到|上次反馈)\s*[:：]\s*)+/, '')
+    .replace(/\n\s*剩余\s*[:：][\s\S]*$/, '')
+    .trim();
+  const when = (p.feedback && p.feedback.at) ? fmtStamp(p.feedback.at)
+    : fmtCN(p.date) + ' ' + PLAN_PERIOD[periodOf(p)].label;
+  const quoted = (done || '（未填写）').split(/\r?\n/).map(line => '> ' + line).join('\n');
+  const rest = String(p.leftover || '').trim() || '接着把这条做完';
+  const root = continueRootOf(p);
+  const np = {
+    id: uid(), projectId: p.projectId, date: to, title: p.title, status: 'todo',
+    period: PLAN_PERIOD[period] ? period : periodOf(p),
+    staff: p.staff || '', staffIds: (p.staffIds || []).slice(),
+    caseNote: '> ' + when + ' 现场情况：\n' + quoted + '\n\n剩余：' + rest,
+    leftover: '',
+    /* 「一句话交代」只放人写的那句话：从哪段续来、剩余什么，CASE 的时间头和历次进展里已经写清，
+       再自动追加「续做说明（…）：从 X 续来」只会在备注列越堆越多，看着像系统噪音。 */
+    note: String(p.note || '').trim(),
+    feedback: { note: '', cause: '', causeNote: '', supportIds: [], at: null, by: '' },
+    continueFrom: p.id, workRootId: p.workRootId || (root && root.id) || p.id,
+    carryTo: '', carryFrom: '', carryReason: '',
+    checkin: '', hoursRv: '', dispatch: '', dispatchRv: '', ticket: '',
+    reviewNote: '', reviewedAt: null, reviewerId: '',
+    confirmedAt: null, confirmedBy: '', confirmMode: '', confirmMiss: [],
+    hours: 0, issueIds: (p.issueIds || []).slice(), ticketIds: [],
+    batchId: '', dispatchedAt: null, ticketNo: '', submittedAt: null,
+    createdAt: at || Date.now()
+  };
+  DATA.plans.push(np);
+  /* 关联继承：原安排挂过的待办 / 问题，在新段反馈窗里照样置顶，不用重新挂一遍 */
+  (np.issueIds || []).forEach(id => {
+    const l = (DATA.logs || []).find(x => x.id === id);
+    if (l) applyPlanIssueLinks(l.id, (l.planIds || []).concat(np.id));
+  });
+  logEvent('plan', '续做：' + fmtCN(p.date) + '「' + mdText(p.title) + '」→ ' + fmtCN(to),
+    [{ type: 'project', id: p.projectId }], { type: 'plan', id: np.id });
+  return np;
 }
 function togglePfPerson(planId, id) {
   const p = DATA.plans.find(x => x.id === planId);

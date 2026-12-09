@@ -164,21 +164,23 @@ function cleanup() {
     check(assetPrimary.onAcc.acc && !assetPrimary.onAcc.dev, '账号资产标签：页头蓝色换成「登记账号」');
     check(!assetPrimary.onDev.batchBlue && !assetPrimary.onAcc.batchBlue, '工具栏「批量录入」不再抢蓝，全屏只有一个主操作');
 
-    /* ========== 3. 问题跟进：看板 vs 外部支持单 ========== */
+    /* ========== 3. 问题跟进：外部支持单已并入问题，页头只有一个主操作 ========== */
     const opsPrimary = await ev(`(() => {
       state.view = 'ops'; state.opsTab = 'board'; render();
       const read = () => ({
         issue: !!document.querySelector('#topActions .btn-primary[data-action="new-log"]'),
-        ticket: !!document.querySelector('#topActions .btn-primary[data-action="new-ticket"]')
+        ticketPrimary: !!document.querySelector('#topActions .btn-primary[data-action="new-ticket"]'),
+        newTicket: !!document.querySelector('#topActions [data-action="new-log"][data-external="1"]')
       });
       const onBoard = read();
-      state.opsTab = 'tickets'; render();
-      const onTickets = read();
+      state.opsTab = 'list'; render();
+      const onList = read();
       state.opsTab = 'board'; render();
-      return { onBoard, onTickets };
+      return { onBoard, onList };
     })()`);
-    check(opsPrimary.onBoard.issue && !opsPrimary.onBoard.ticket, '问题看板：页头蓝色是「新建问题」');
-    check(opsPrimary.onTickets.ticket && !opsPrimary.onTickets.issue, '外部支持单：页头蓝色换成「新建支持单」');
+    check(opsPrimary.onBoard.issue && !opsPrimary.onBoard.ticketPrimary, '问题看板：页头蓝色是「新建问题」');
+    check(opsPrimary.onList.issue && !opsPrimary.onList.ticketPrimary && opsPrimary.onList.newTicket,
+      '问题列表：主操作仍是「新建问题」，新建支持单是次按钮（外部单已并入问题）');
 
     /* ========== 4. 新建时的默认值跟着当前筛选 ========== */
     const knDefault = await ev(`(() => {

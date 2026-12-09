@@ -140,6 +140,31 @@ function cleanup() {
     check(s2.status === 'done' && s2.on === '已完成', '勾选「已完成」后状态更新且按钮高亮');
     check(s2.warn === 0, '勾选状态后顶部提示消失');
 
+    // 已完成收尾要短：只留 CASE / 遗留 / 一句话，配合人折叠，备注压成一行高度
+    const s2b = await ev(`(() => {
+      const m = document.querySelector('#modal');
+      const fold = m.querySelector('.fb-fold');
+      const heads = Array.from(m.querySelectorAll('.fb-head b')).map(x => x.textContent);
+      const remark = m.querySelector('#pfRemark');
+      return {
+        heads: heads,
+        fold: !!fold,
+        foldText: fold ? fold.querySelector('summary').textContent : '',
+        peopleInline: heads.some(t => /需要谁配合/.test(t)),
+        remarkH: remark ? Math.round(remark.getBoundingClientRect().height) : -1,
+        foldClosed: fold ? !fold.open : false,
+        hint: (m.querySelector('.fb-hint') || {}).textContent || ''
+      };
+    })()`);
+    check(s2b.heads.some(t => /这次做完了什么/.test(t)),
+      '已完成时 CASE 区块换成产出视角：' + s2b.heads.join(' / '));
+    check(s2b.heads.some(t => /一句话交代/.test(t)), '备注降成「一句话交代」');
+    check(s2b.fold && s2b.foldClosed && /需要谁配合/.test(s2b.foldText) && !s2b.peopleInline,
+      '「需要谁配合」收进折叠区，不再平铺：' + s2b.foldText);
+    check(s2b.remarkH > 0 && s2b.remarkH <= 70, '备注框压到一句话的高度：' + s2b.remarkH + 'px');
+    check(/保存后立刻显示/.test(s2b.hint) && !/原先在/.test(s2b.hint),
+      '底部说明换成短版，不再挂三段长文');
+
     // 再点保存 → 这次能成功关闭
     await ev(`document.querySelector('[data-action="pf-save"]').click()`);
     const s3 = await ev(`(() => ({
@@ -147,6 +172,39 @@ function cleanup() {
       feedbackAt: DATA.plans.find(x=>x.id===window.__tp).feedback.at
     }))()`);
     check(s3.modalClosed && !!s3.feedbackAt, '勾选状态后保存成功，弹窗关闭并记下反馈');
+
+    // 部分完成：不再出现「为什么是这个结果」分类 / 卡点说明，也不再强制选原因
+    await ev(`(() => {
+      const p = DATA.plans.find(x => x.id === window.__tp);
+      p.status = 'part';
+      openPlanFeedbackModal(p.id, { forceEdit: true });
+      return true;
+    })()`);
+    const s3b = await ev(`(() => {
+      const m = document.getElementById('modal');
+      const heads = Array.from(m.querySelectorAll('.fb-head b')).map(x => x.textContent);
+      return {
+        reason: heads.some(t => /为什么是这个结果/.test(t)),
+        causes: m.querySelectorAll('.fb-cause').length,
+        causeNote: m.querySelectorAll('#pfCauseNote').length,
+        cont: m.querySelectorAll('[data-action="pf-status"][data-value="part"]').length
+      };
+    })()`);
+    check(!s3b.reason && s3b.causes === 0 && s3b.causeNote === 0,
+      '部分完成反馈不再出现原因分类 / 卡点说明区块：' + JSON.stringify(s3b));
+    await ev(`(() => {
+      const ta = document.getElementById('pfCase');
+      if (ta) ta.value = '做了一半，剩下的等客户开权限';
+      document.querySelector('[data-action="pf-save"]').click();
+      return true;
+    })()`);
+    const s3c = await ev(`(() => {
+      const p = DATA.plans.find(x => x.id === window.__tp);
+      return { closed: document.getElementById('modalLayer').hidden === true,
+        note: (p.feedback || {}).note || '', cause: (p.feedback || {}).cause || '' };
+    })()`);
+    check(s3c.closed && !s3c.cause && /做了一半/.test(s3c.note),
+      '没选原因也能保存部分完成，CASE 说明照常落库：' + JSON.stringify(s3c));
 
     // ===== 请假工作安排自动设为已完成 =====
     // 先注入一位实施人员并设为默认，否则请假会被「指定是谁请假」拦下

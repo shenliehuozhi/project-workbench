@@ -136,10 +136,25 @@ function cleanup() {
     }, '盘符目录读取完成');
     const rootEntered = await ev(`(() => ({
       path: ((document.getElementById('docBrowsePath') || {}).value || '').toUpperCase(),
-      err: (document.querySelector('.doc-browse-err') || {}).textContent || ''
+      err: (document.querySelector('.doc-browse-err') || {}).textContent || '',
+      upEnabled: !!(document.getElementById('docBrowseUp') && !document.getElementById('docBrowseUp').disabled),
+      upTitle: (document.getElementById('docBrowseUp') || {}).title || ''
     }))()`);
     check(rootEntered.path === rootDrive && !/不是绝对路径/.test(rootEntered.err),
       '点盘符进入下一层，不再被当成相对路径拒绝：' + JSON.stringify(rootEntered));
+    check(rootEntered.upEnabled && /磁盘列表/.test(rootEntered.upTitle),
+      '盘符根目录的「上一级」不再灰掉，提示可以回到磁盘列表：' + rootEntered.upTitle);
+    await ev(`document.getElementById('docBrowseUp').click(); true`);
+    await waitFor(async () => {
+      try { return await ev(`/^[a-zA-Z]:[\\\\/]$/.test((document.querySelector('.doc-browse-dir') || {}).dataset.path || '')`); }
+      catch (e) { return false; }
+    }, '点上一级回到磁盘列表');
+    const backToRoots = await ev(`(() => ({
+      path: (document.getElementById('docBrowsePath') || {}).value || '',
+      upDisabled: !!(document.getElementById('docBrowseUp') && document.getElementById('docBrowseUp').disabled)
+    }))()`);
+    check(backToRoots.path === '' && backToRoots.upDisabled,
+      '点上一级回到磁盘列表，这时才没有更上一层可以退：' + JSON.stringify(backToRoots));
     await ev(`document.getElementById('docBrowseCancel').click(); true`);
     await settle();
     await ev(`closeModal(); true`);
@@ -202,6 +217,28 @@ function cleanup() {
     await settle();
     const afterCancel = await ev(`(document.querySelector('#formProject [name="docPath"]') || {}).value || ''`);
     check(afterCancel === path.resolve(PICK_DIR), '取消浏览不改动原来的路径');
+
+    /* 只读浏览不该触发「暂存并关闭 / 继续编辑」那套表单提示（即使底层表单刚改过） */
+    await ev(`(() => {
+      const input = document.querySelector('#formProject [name="docPath"]');
+      if (input) input.value = 'D:\\改过的路径';
+      document.querySelector('[data-action="docpath-browse"]').click();
+      return true;
+    })()`);
+    await settle();
+    await ev(`(() => {
+      const btn = document.querySelector('#modal .modal-head-btns [data-action="close-modal"]');
+      if (btn) btn.click(); return !!btn;
+    })()`);
+    await settle();
+    const closeState = await ev(`(() => ({
+      confirmHidden: document.getElementById('confirmLayer').hidden,
+      frames: modalFrames.length,
+      form: !!document.querySelector('#formProject'),
+      browse: !!document.querySelector('.doc-browse')
+    }))()`);
+    check(closeState.confirmHidden && closeState.frames === 0 && closeState.form && !closeState.browse,
+      '只读目录浏览点 × 直接关掉，不弹「暂存并关闭 / 继续编辑」：' + JSON.stringify(closeState));
 
     console.log('结果：' + pass + ' 通过 / ' + fail + ' 失败');
     process.exitCode = fail ? 1 : 0;

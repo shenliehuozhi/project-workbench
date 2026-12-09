@@ -102,8 +102,10 @@ function cleanup() {
         people: [{ id: 'pe1', name: '唐绍庆' }, { id: 'pe2', name: '陈磊' }],
         plans: [
           { id: 'mon', projectId: 'p1', date: '2026-11-16', period: 'morning', title: '## 盘点接口联调\\n- 核对 WAF 策略', status: 'todo', createdAt: 100 },
+          { id: 'mon-eve', projectId: 'p2', date: '2026-11-16', period: 'evening', title: '夜间值守', status: 'todo', createdAt: 150 },
           { id: 'tue', projectId: 'p2', date: '2026-11-17', period: 'allday', title: '现场巡检', status: 'done', createdAt: 200 },
           { id: 'wed1', projectId: 'p1', date: '2026-11-18', period: 'morning', title: '策略备份', status: 'todo', createdAt: 300 },
+          { id: 'wed3', projectId: 'p1', date: '2026-11-18', period: 'morning', title: '策略回滚', status: 'todo', createdAt: 350 },
           { id: 'wed2', projectId: 'p1', date: '2026-11-18', period: 'afternoon', title: '出方案', status: 'todo', createdAt: 400 },
           { id: 'thu-leave', date: '2026-11-19', kind: 'leave', leaveType: 'annual', staff: '陈磊', period: 'allday', title: '年假回老家', status: 'todo', createdAt: 500 },
           { id: 'thu-cancel', projectId: 'p1', date: '2026-11-19', period: 'morning', title: '取消的活', status: 'cancel', createdAt: 600 },
@@ -116,33 +118,46 @@ function cleanup() {
       render();
       return DATA.plans.length;
     })()`);
-    check(seed === 7, '隔离数据注入（含请假 / 取消 / 周六安排用于验证过滤）');
+    check(seed === 9, '隔离数据注入（含全天 / 晚上 / 同段多条 / 请假 / 取消 / 周六安排用于验证拆分与过滤）');
 
     const txt = await ev(`weekPlanCopyText()`);
-    const cells = txt.split('\t');
-    check(cells.length === 20, '一共 20 格（周一到周五 × 4 列），实际 ' + cells.length);
+    const rows = txt.split('\n');
+    check(rows.length === 3, '复制本周安排拆成三行（上午 / 下午 / 晚上），实际 ' + rows.length + ' 行');
+    check(rows.every(r => r.split('\t').length === 20), '每行 20 格（周一到周五 × 4 列）');
+    const am = rows[0].split('\t'), pm = rows[1].split('\t'), eve = rows[2].split('\t');
 
-    /* 周一：项目编号 | 客户+内容 | 项目经理 | 现场 */
-    check(cells[0] === 'GF-001', '周一项目编号：' + cells[0]);
-    check(/^广发银行股份有限公司/.test(cells[1]) && /盘点接口联调/.test(cells[1]) && cells[1].indexOf('#') < 0 && cells[1].indexOf('\n') < 0,
-      '周一客户+内容含客户名与去 Markdown 记号的工作内容，且压成单行：' + cells[1]);
-    check(cells[2] === '唐绍庆', '周一项经理：' + cells[2]);
-    check(cells[3] === '现场', '周一现场列默认「现场」：' + cells[3]);
+    /* 上午行 周一：项目编号 | 客户+内容 | 项目经理 | 现场 */
+    check(am[0] === 'GF-001', '上午行周一项目编号：' + am[0]);
+    check(/^广发银行股份有限公司/.test(am[1]) && /盘点接口联调/.test(am[1]) && am[1].indexOf('#') < 0 && am[1].indexOf('\n') < 0,
+      '上午行周一客户+内容含客户名与去 Markdown 记号的工作内容，且压成单行：' + am[1]);
+    check(am[2] === '唐绍庆' && am[3] === '现场', '上午行周一项经理 / 现场：' + am.slice(2, 4).join(' | '));
 
-    /* 周二：不同项目 */
-    check(cells[4] === 'XH-002' && /星海集团/.test(cells[5]) && /现场巡检/.test(cells[5]) && cells[6] === '陈磊' && cells[7] === '现场',
-      '周二取第二个项目的编号 / 客户+内容 / 经理 / 现场');
+    /* 全天工作（周二 tue）同时出现在上午行和下午行 */
+    check(am[4] === 'XH-002' && /星海集团/.test(am[5]) && /现场巡检/.test(am[5]) && am[6] === '陈磊' && am[7] === '现场',
+      '全天工作拆进上午行（周二）：' + am.slice(4, 8).join(' | '));
+    check(pm[4] === 'XH-002' && /现场巡检/.test(pm[5]) && pm[6] === '陈磊' && pm[7] === '现场',
+      '全天工作同时拆进下午行（周二）：' + pm.slice(4, 8).join(' | '));
 
-    /* 周三：同一天两条，每个字段用 / 合并 */
-    check(cells[8] === 'GF-001/GF-001' && /策略备份/.test(cells[9]) && /出方案/.test(cells[9]) && cells[9].indexOf('/') >= 0 && cells[10] === '唐绍庆/唐绍庆',
-      '周三多条安排按字段用 / 合并：编号=' + cells[8] + ' 内容=' + cells[9]);
+    /* 周三上午有两条（策略备份 / 策略回滚），只写第一条，不再用 / 合并；下午单独一条 */
+    check(am[8] === 'GF-001' && /策略备份/.test(am[9]) && !/出方案/.test(am[9]) && am[9].indexOf('/') < 0 && !/策略回滚/.test(am[9]),
+      '周三上午有两条也只写第一条、不合并：' + am.slice(8, 12).join(' | '));
+    check(pm[8] === 'GF-001' && /出方案/.test(pm[9]) && !/策略备份/.test(pm[9]) && !/策略回滚/.test(pm[9]),
+      '周三下午行只有下午那条：' + pm.slice(8, 12).join(' | '));
 
-    /* 周四：请假照常占位（编号=请假 / 内容=假别·事由 / 人员=请假人 / 现场列=请假），取消仍过滤 */
-    check(cells[12] === '请假' && cells[13] === '年假 · 年假回老家' && cells[14] === '陈磊' && cells[15] === '请假',
-      '周四请假占位、取消过滤：' + cells.slice(12, 16).join(' | '));
+    /* 周四全天请假：上午 / 下午两行都占位；取消仍过滤 */
+    check(am[12] === '请假' && am[13] === '年假 · 年假回老家' && am[14] === '陈磊' && am[15] === '请假',
+      '上午行周四请假占位、取消过滤：' + am.slice(12, 16).join(' | '));
+    check(pm[12] === '请假' && pm[13] === '年假 · 年假回老家' && pm[15] === '请假',
+      '下午行周四也占位（全天请假拆上午+下午）：' + pm.slice(12, 16).join(' | '));
+
+    /* 晚上行：只有周一夜间值守；其余为空（全天才不占晚上） */
+    check(eve[0] === 'XH-002' && /星海集团/.test(eve[1]) && /夜间值守/.test(eve[1]) && eve[2] === '陈磊' && eve[3] === '现场',
+      '晚上行周一取晚上安排：' + eve.slice(0, 4).join(' | '));
+    check(eve.slice(4).every(c => c === ''), '晚上行其余为空（全天工作不占晚上）');
 
     /* 周五无安排 + 周六不算本周 */
-    check(cells.slice(16, 20).every(c => c === ''), '周五无安排留空，周六加班不进本周（只到周五）');
+    check(am.slice(16, 20).every(c => c === '') && pm.slice(16, 20).every(c => c === ''),
+      '周五上午 / 下午无安排留空，周六加班不进本周（只到周五）');
 
     /* 按钮存在且点击真的复制了这段文本 */
     const clickCopy = await ev(`(async () => {
@@ -157,33 +172,60 @@ function cleanup() {
       return { hasBtn: !!btn, label: btn ? btn.textContent.trim() : '', copied: window.__copied };
     })()`);
     check(clickCopy.hasBtn && /复制本周安排/.test(clickCopy.label), '工作安排页有「复制本周安排」按钮');
-    check(clickCopy.copied === txt, '点按钮复制的就是 20 格文本');
+    check(clickCopy.copied === txt, '点按钮复制的就是上午/下午/晚上三行文本');
 
-    /* 合并单元格专用：每条安排一行，Tab 分 5 列，换行分行 */
+    /* 按天复制格式：每条安排一行，Tab 分 4 列（不带日期/时间），换行分行 */
     const lines = await ev(`weekPlanCopyTextLines()`);
     const lineRows = lines.split('\n').map(x => x.split('\t'));
-    check(lineRows.length === 5 && lineRows.every(r => r.length === 5),
-      '逐条复制：4 条工作安排 + 1 条请假各占一行、每行 5 列（实际 ' + lineRows.length + ' 行）');
-    check(lineRows[0][0] === '11月16日' && lineRows[0][1] === 'GF-001' && /广发银行股份有限公司/.test(lineRows[0][2]) && lineRows[0][3] === '唐绍庆' && lineRows[0][4] === '现场',
-      '逐条第一行：日期 / 编号 / 客户+内容 / 项目经理 / 现场：' + lineRows[0].join(' | '));
-    check(lineRows[2][0] === '11月18日' && lineRows[3][1] === 'GF-001',
-      '逐条复制同一天两条工作安排各占一行');
-    check(lineRows[4][0] === '11月19日' && lineRows[4][1] === '请假' && lineRows[4][2] === '年假 · 年假回老家' &&
-      lineRows[4][3] === '陈磊' && lineRows[4][4] === '请假' && !/取消的活|周六加班/.test(lines),
-      '逐条复制请假占一行（日期/请假/假别·事由/请假人/请假），取消与周六仍过滤：' + lineRows[4].join(' | '));
+    check(lineRows.length === 7 && lineRows.every(r => r.length === 4),
+      '逐行格式：周一 2 条 + 周二 1 条 + 周三 3 条 + 周四请假 1 条，每行 4 列（实际 ' + lineRows.length + ' 行）');
+    check(lineRows[0][0] === 'GF-001' && /广发银行股份有限公司/.test(lineRows[0][1]) && lineRows[0][2] === '唐绍庆' && lineRows[0][3] === '现场',
+      '逐条第一行：编号 / 客户+内容 / 项目经理 / 现场（无日期列）：' + lineRows[0].join(' | '));
+    check(/夜间值守/.test(lineRows[1][1]), '逐行格式晚上安排单独占一行（按天复制不区分时段）');
+    check(lineRows[3][0] === 'GF-001' && lineRows[4][0] === 'GF-001' && /策略备份/.test(lineRows[3][1]) && /策略回滚/.test(lineRows[4][1]) && /出方案/.test(lineRows[5][1]),
+      '逐行格式同一天三条工作安排各占一行（按天复制仍逐条，不受按周复制只取一条影响）');
+    check(lineRows[6][0] === '请假' && lineRows[6][1] === '年假 · 年假回老家' &&
+      lineRows[6][2] === '陈磊' && lineRows[6][3] === '请假' && !/取消的活|周六加班/.test(lines),
+      '逐行格式请假占一行（请假/假别·事由/请假人/请假），取消与周六仍过滤：' + lineRows[6].join(' | '));
+    check(!/11月\d+日|\d{4}-\d{2}-\d{2}/.test(lines), '逐行格式不带日期/时间');
 
-    const clickLines = await ev(`(async () => {
-      const btn = document.querySelector('[data-action="copy-week-plan-lines"]');
-      window.__copied2 = null;
+    /* 「逐条复制」改成按天复制：每天安排右侧操作列一个按钮，只复制这一天 */
+    const clickDay = await ev(`(async () => {
+      state.view = 'calendar'; state.weekView = 'table'; state.planRange = 'week'; render();
+      const btn = document.querySelector('[data-action="copy-day-plan"][data-date="2026-11-18"]');
+      window.__copiedDay = null;
       const orig = navigator.clipboard && navigator.clipboard.writeText;
-      if (navigator.clipboard) navigator.clipboard.writeText = t => { window.__copied2 = t; return Promise.resolve(); };
+      if (navigator.clipboard) navigator.clipboard.writeText = t => { window.__copiedDay = t; return Promise.resolve(); };
       if (btn) btn.click();
       await new Promise(r => setTimeout(r, 150));
       if (navigator.clipboard && orig) navigator.clipboard.writeText = orig;
-      return { hasBtn: !!btn, label: btn ? btn.textContent.trim() : '', copied: window.__copied2 };
+      return { hasBtn: !!btn, copied: window.__copiedDay,
+        oldBtn: !!document.querySelector('[data-action="copy-week-plan-lines"]') };
     })()`);
-    check(clickLines.hasBtn && /逐条复制/.test(clickLines.label), '工作安排页有「逐条复制」按钮');
-    check(clickLines.copied === lines, '点逐条复制按钮复制的是逐行文本');
+    check(clickDay.hasBtn, '每天安排右侧有「复制当天安排」按钮');
+    check(clickDay.oldBtn === false, '旧的「逐条复制」按钮已移除');
+    check(clickDay.copied === [lineRows[3].join('\t'), lineRows[4].join('\t'), lineRows[5].join('\t')].join('\n'),
+      '点按钮只复制当天的三条安排，不是整周：' + String(clickDay.copied).slice(0, 80));
+    check(!/11月\d+日|\d{4}-\d{2}-\d{2}/.test(String(clickDay.copied)), '点按钮复制的当天安排不带日期/时间');
+
+    /* 上午 / 下午整行全空、只有晚上有安排：必须保留三行且空行照样占位，粘到表格才对得上 */
+    const blankSlots = await ev(`(() => {
+      DATA.plans = finalizeData(normalize({
+        projects: [{ id: 'p2', name: '星海巡检项目', code: 'XH-002', manager: '陈磊', status: 'active', color: COLORS[1], client: { company: '星海集团' } }],
+        plans: [{ id: 'only-eve', projectId: 'p2', date: '2026-11-18', period: 'evening', title: '夜间值守', status: 'todo' }]
+      })).plans;
+      const t = weekPlanCopyText();
+      const rows = t.split('\\n').map(r => r.split('\\t'));
+      return { lines: rows.length, widths: rows.map(r => r.length),
+        amBlank: rows[0].every(c => c === ''), pmBlank: rows[1].every(c => c === ''),
+        eveCell: rows[2].slice(8, 12) };
+    })()`);
+    check(blankSlots.lines === 3 && blankSlots.widths.every(w => w === 20),
+      '上午/下午全空时仍输出三行、每行 20 格：' + JSON.stringify(blankSlots.widths));
+    check(blankSlots.amBlank && blankSlots.pmBlank,
+      '上午行 / 下午行是 20 个空格子占位（不是跳过、不是 0 格）');
+    check(blankSlots.eveCell[0] === 'XH-002' && /夜间值守/.test(blankSlots.eveCell[1]),
+      '晚上行第 4 列位置有内容，与空行对齐不错位：' + blankSlots.eveCell.join(' | '));
 
     /* 没有安排时不复制乱码 */
     const empty = await ev(`(async () => {
@@ -197,7 +239,8 @@ function cleanup() {
       if (navigator.clipboard && orig) navigator.clipboard.writeText = orig;
       return { txt: weekPlanCopyText(), copied: window.__copied };
     })()`);
-    check(empty.txt.split('\t').length === 20 && empty.txt.replace(/\t/g, '') === '' && empty.copied === null, '本周无安排时不复制（输出 20 个制表位但不写入剪贴板）');
+    check(empty.txt.split('\n').length === 3 && empty.txt.split('\t').length === 58 && empty.txt.replace(/[\t\n]/g, '') === '' && empty.copied === null,
+      '本周无安排时不复制（输出三行×20 格空位但不写入剪贴板）');
 
     console.log('\n复制本周安排回归：通过 ' + pass + ' 项，失败 ' + fail + ' 项');
   } catch (e) {

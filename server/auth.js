@@ -7,8 +7,9 @@
  *   member —— 正常使用
  *
  * 密码用 scrypt 加盐存，校验走 timingSafeEqual，避免长度泄漏。
- * 会话放内存（进程重启失效）：这是内网工具，够用且省掉一张表；
- * 代价是服务重启后所有人要重新登录一次。
+ * 会话落盘到 data/sessions.json（12 小时有效、滑动续期）：服务重启后不用重新登录。
+ * 这条很重要——会话一丢，页面还开着但图片请求全变成 401，正文里的图会集体变碎图，
+ * 看上去像「图片被删了」，其实原文件一张没少。
  * ========================================================================== */
 'use strict';
 
@@ -34,9 +35,40 @@ function randomPw(len) {
 
 function createAuth(dir, log) {
   const file = path.join(dir, 'users.json');
+  const sessionFile = path.join(dir, 'sessions.json');
   const sessions = new Map();
   let db = { users: [] };
   let loadedMtime = 0;
+  let sessionMtime = 0;
+  let lastSessionSave = 0;
+
+  /* 会话落盘：重启（包括改完代码重启服务）后浏览器手里的 cookie 仍然有效，
+     否则页面停在旧状态、图片请求 401，看起来就是「图全没了」。 */
+  function loadSessions() {
+    sessions.clear();
+    try {
+      const j = JSON.parse(fs.readFileSync(sessionFile, 'utf8'));
+      const now = Date.now();
+      if (j && Array.isArray(j.sessions)) {
+        for (const s of j.sessions) {
+          if (!s || typeof s.t !== 'string' || !s.t || typeof s.u !== 'string' || !s.u) continue;
+          if (!Number.isFinite(s.exp) || s.exp <= now) continue;
+          sessions.set(s.t, { u: s.u, role: s.role === 'admin' ? 'admin' : 'member', exp: s.exp });
+        }
+      }
+      sessionMtime = fs.statSync(sessionFile).mtimeMs;
+    } catch (e) { sessionMtime = 0; }   // 首次启动 / 文件损坏：当作没有会话
+  }
+  function saveSessions() {
+    try {
+      const rows = Array.from(sessions, ([t, s]) => ({ t: t, u: s.u, role: s.role, exp: s.exp }));
+      const tmp = sessionFile + '.tmp';
+      fs.writeFileSync(tmp, JSON.stringify({ sessions: rows }, null, 2), 'utf8');
+      fs.renameSync(tmp, sessionFile);
+      sessionMtime = fs.statSync(sessionFile).mtimeMs;
+      lastSessionSave = Date.now();
+    } catch (e) { if (log) log('会话落盘失败：' + e.message); }
+  }
 
   function load() {
     try {
@@ -56,10 +88,15 @@ function createAuth(dir, log) {
            旧口令上，安全上说不通，一律让所有人重新登录一次。 */
         if (sessions.size) {
           sessions.clear();
+          saveSessions();
           if (log) log('账号文件有外部改动，已重新加载，现有会话全部失效');
         }
       }
     } catch (e) { /* 文件暂时不在，用内存里的 */ }
+    /* 会话也可能被外部改动（另一个实例、命令行手工清理），同样按 mtime 跟随 */
+    try {
+      if (fs.statSync(sessionFile).mtimeMs !== sessionMtime) loadSessions();
+    } catch (e) { /* 没有会话文件 */ }
   }
   function save() {
     try {
@@ -96,6 +133,7 @@ function createAuth(dir, log) {
     save();
     /* 踢掉该用户所有会话 */
     for (const [t, s] of sessions) if (s.u === u) sessions.delete(t);
+    saveSessions();
     return true;
   }
 
@@ -118,6 +156,7 @@ function createAuth(dir, log) {
     user.hash = hashPw(newPw, user.salt);
     save();
     for (const [t, s] of sessions) if (s.u === user.u) sessions.delete(t);
+    saveSessions();
     return true;
   }
 
@@ -132,6 +171,7 @@ function createAuth(dir, log) {
     if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
     const token = crypto.randomBytes(24).toString('base64url');
     sessions.set(token, { u: user.u, role: user.role, exp: Date.now() + SESSION_TTL });
+    saveSessions();
     return { token: token, u: user.u, role: user.role };
   }
 
@@ -142,13 +182,17 @@ function createAuth(dir, log) {
     loadIfChanged();
     const s = sessions.get(token);
     if (!s) return null;
-    if (s.exp < Date.now()) { sessions.delete(token); return null; }
-    s.exp = Date.now() + SESSION_TTL;      // 滑动续期
+    if (s.exp < Date.now()) { sessions.delete(token); saveSessions(); return null; }
+    const renewed = Date.now() + SESSION_TTL;
+    if (renewed - s.exp > 60 * 1000) {    // 滑动续期，最多每分钟落一次盘，别把磁盘写爆
+      s.exp = renewed;
+      saveSessions();
+    }
     return { u: s.u, role: s.role };
   }
 
   function logout(token) {
-    if (token) sessions.delete(token);
+    if (token) { sessions.delete(token); saveSessions(); }
   }
 
   function list() {
@@ -175,6 +219,8 @@ function createAuth(dir, log) {
     return { u: 'admin', pw: pw };
   }
 
+  load();          // 先记住 users.json 的 mtime，否则第一次鉴权会把刚载入的会话误判为「外部改动」清掉
+  loadSessions();
   return {
     ensureAdmin: ensureAdmin,
     login: login, logout: logout, session: session,

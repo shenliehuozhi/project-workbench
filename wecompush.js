@@ -93,30 +93,20 @@ var WecomPush = (function () {
   }
   function yes(v) { return [{ text: v ? '是' : '否' }]; }
 
-  /* 一条安排关联的外部支持单原厂工单号。两条关联路径都算：
-   * ① 直接关联：plan.ticketIds → ticket.no（在安排里直接勾选支持单）；
-   * ② 间接关联：安排 issueIds → 问题 / 待办 log.id → 支持单 ticket.logId → ticket.no。
-   * 没有任何关联工单号时返回空串，buildValues 会跳过这一列，不再把现场情况重复写进 CASE。 */
-  function ticketNosOfPlan(p, logs, tickets) {
+  /* 一条安排关联的外部支持单原厂工单号。
+   * 支持单已并入问题：工单号挂在 log.ticket.no 上，所以只按「安排 ↔ 问题」一条路径找，
+   * 不再有独立的 ticketIds → ticket.no 直接关联。
+   * 两条关联路径都认：plan.issueIds（镜像）与 log.planIds（权威），历史数据不一致也不漏。 */
+  function ticketNosOfPlan(p, logs) {
     var pid = p && p.id;
     var ids = (p && Array.isArray(p.issueIds)) ? p.issueIds : [];
-    var directIds = (p && Array.isArray(p.ticketIds)) ? p.ticketIds : [];
-    var logIds = Object.create(null);
-    (logs || []).forEach(function (l) {
-      if (!l) return;
-      /* 两条关联路径都认：plan.issueIds（镜像）与 log.planIds（权威），
-         历史数据两边不一致时也不漏掉工单号。 */
-      if (ids.indexOf(l.id) >= 0 || (pid && Array.isArray(l.planIds) && l.planIds.indexOf(pid) >= 0)) {
-        logIds[l.id] = 1;
-      }
-    });
-    if (!directIds.length && !Object.keys(logIds).length) return '';
     var out = [], seen = Object.create(null);
-    (tickets || []).forEach(function (t) {
-      if (!t) return;
-      var no = txt(t.no);
+    (logs || []).forEach(function (l) {
+      if (!l || !l.ticket) return;
+      var linked = ids.indexOf(l.id) >= 0 || (pid && Array.isArray(l.planIds) && l.planIds.indexOf(pid) >= 0);
+      if (!linked) return;
+      var no = txt(l.ticket.no);
       if (!no || seen[no]) return;
-      if (directIds.indexOf(t.id) < 0 && !(t.logId && logIds[t.logId])) return;
       seen[no] = 1;
       out.push(no);
     });
@@ -151,7 +141,7 @@ var WecomPush = (function () {
       summary: plain(f && f.note),
       /* CASE 列不再写现场情况（已在「工作总结」里），只放这条安排关联外部支持单的原厂工单号；
          没有关联工单号就留空，buildValues 后面的空值判断会跳过这一列。 */
-      case: ticketNosOfPlan(p, c.logs, c.tickets),
+      case: ticketNosOfPlan(p, c.logs),
       issues: plain(issue),
       todo: plain(c.todoTextOf ? c.todoTextOf(p) : ''),
       checkin: yes(review('checkin')),

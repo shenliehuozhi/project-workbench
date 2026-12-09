@@ -85,8 +85,8 @@ check(iKernel < firstGroup, '内核排在第一个分组文件之前（' + iKern
 
 /* ---------- 5. 抽样：常用动作确实注册了 ---------- */
 const must = ['row-more', 'open-issue', 'resolve-log', 'close-modal', 'schedule-log',
-  'edit-log-from-issue', 'delete-log', 'toggle-log-form', 'subtask-toggle', 'confirm-ok',
-  'pf-save', 'wecom-table-push', 'stage-advance', 'review-confirm', 'backup-now'];
+  'edit-log-from-issue', 'delete-log', 'log-follow-open', 'subtask-toggle', 'confirm-ok',
+  'pf-save', 'wecom-table-push', 'stage-advance', 'review-confirm', 'backup-now', 'knmd-sync'];
 const missing = must.filter(n => names.indexOf(n) < 0);
 check(missing.length === 0, '常用动作都在注册表里：缺 ' + (missing.join(', ') || '无'));
 

@@ -241,7 +241,7 @@ const MD = (function () {
     return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
   }
 
-  function tableBlock(lines, start) {
+  function parseTable(lines, start) {
     const aligns = splitCells(lines[start + 1]).map(c => {
       const l = c.startsWith(':'), r = c.endsWith(':');
       return l && r ? 'center' : r ? 'right' : l ? 'left' : '';
@@ -250,10 +250,22 @@ const MD = (function () {
     let i = start + 2;
     const rows = [];
     while (i < lines.length && RE_TABLE.test(lines[i])) { rows.push(splitCells(lines[i])); i += 1; }
+    return { head: head, aligns: aligns, rows: rows, next: i };
+  }
+
+  function tableBlock(lines, start, idx) {
+    const t = parseTable(lines, start);
+    const aligns = t.aligns, head = t.head, rows = t.rows;
     const th = head.map((c, k) => '<th' + (aligns[k] ? ' style="text-align:' + aligns[k] + '"' : '') + '>' + inline(c) + '</th>').join('');
     const tb = rows.map(r => '<tr>' + head.map((_, k) =>
       '<td' + (aligns[k] ? ' style="text-align:' + aligns[k] + '"' : '') + '>' + inline(r[k] || '') + '</td>').join('') + '</tr>').join('');
-    return { html: '<div class="md-table-wrap"><table><thead><tr>' + th + '</tr></thead><tbody>' + tb + '</tbody></table></div>', next: i };
+    /* 外面多套一层定位壳：表格本身要横向滚动，编辑按钮得钉在壳的右上角，
+       挂在滚动容器里会被一起滚走，列一多就看不见了 */
+    return {
+      html: '<div class="md-table-box" data-md-tbl="' + (idx || 0) + '">' +
+        '<div class="md-table-wrap"><table><thead><tr>' + th + '</tr></thead><tbody>' + tb + '</tbody></table></div></div>',
+      next: t.next
+    };
   }
 
   function listBlock(lines, start) {
@@ -291,10 +303,656 @@ const MD = (function () {
     return { html: html, next: i };
   }
 
-  function render(src) {
+  /* ============ 表格网格编辑 ============
+   * 正文里的 Markdown 表格，列一多就得跟一长串竖线较劲，改一格要数半天下标。
+   * 这里把整张表摊成一个网格：一格一个输入框，Tab / Enter 挪格，
+   * 从 Excel 复制一片直接粘（自动补行补列），行列随手加减，对齐点一下。
+   * 「保存」时把整块表格重新生成成 Markdown 写回正文里原来的位置。 */
+  function tableBlocks(src) {
     const lines = String(src == null ? '' : src).replace(/\r\n?/g, '\n').split('\n');
     const out = [];
     let i = 0;
+    while (i < lines.length) {
+      if (RE_TABLE.test(lines[i]) && i + 1 < lines.length && RE_TABLE.test(lines[i + 1]) && /-/.test(lines[i + 1])) {
+        const t = parseTable(lines, i);
+        out.push({ start: i, end: t.next, head: t.head, aligns: t.aligns, rows: t.rows });
+        i = t.next;
+      } else i += 1;
+    }
+    return out;
+  }
+  /* 光标落在哪张表里；不在任何表里返回 -1（工具栏那个按钮据此决定是「编辑」还是「新建」） */
+  function tableAt(ta) {
+    if (!ta) return -1;
+    const pos = ta.selectionStart == null ? String(ta.value || '').length : ta.selectionStart;
+    const line = String(ta.value || '').slice(0, pos).split('\n').length - 1;
+    const blocks = tableBlocks(ta.value);
+    for (let k = 0; k < blocks.length; k += 1) {
+      if (line >= blocks[k].start && line < blocks[k].end) return k;
+    }
+    return -1;
+  }
+  /* 单元格里不能有竖线和换行，否则整张表会被拆坏：竖线换全角，换行压成空格 */
+  function cellText(s) {
+    return String(s == null ? '' : s).replace(/\|/g, '｜').replace(/\r?\n/g, ' ').trim();
+  }
+  function tableToMd(grid, aligns) {
+    const cols = grid[0] ? grid[0].length : 0;
+    const lineOf = cells => '| ' + Array.from({ length: cols }, (_, k) => cellText(cells[k])) .join(' | ') + ' |';
+    const sep = '| ' + Array.from({ length: cols }, (_, k) => {
+      const a = aligns[k] || '';
+      return a === 'center' ? ':---:' : a === 'right' ? '---:' : a === 'left' ? ':---' : '---';
+    }).join(' | ') + ' |';
+    return [lineOf(grid[0] || []), sep].concat(grid.slice(1).map(lineOf)).join('\n');
+  }
+  /* 写回正文：改已有的就替换那几行；新建就从光标所在行前面插进去，前后各留一个空行 */
+  function writeTable(ta, info, text) {
+    const v = String(ta.value || '');
+    const lines = v.replace(/\r\n?/g, '\n').split('\n');
+    const pos = ta.selectionStart == null ? v.length : ta.selectionStart;
+    const startLine = info ? info.start : v.slice(0, pos).split('\n').length - 1;
+    const endLine = info ? info.end : startLine;
+    const pre = lines.slice(0, startLine);
+    const post = lines.slice(endLine);
+    const block = text.split('\n');
+    if (!info) {
+      if (pre.length && pre[pre.length - 1].trim()) pre.push('');
+      block.push('');
+    }
+    const next = pre.concat(block, post).join('\n');
+    const caret = pre.concat(block).join('\n').length;
+    setRange(ta, next, caret, caret);
+  }
+
+  /* ---------- 新建表格：从剪贴板 / 表头快速起一张 ----------
+   * 正文里直接粘 Excel（Tab 分列）时先认一认，是表格就转成 Markdown；
+   * 不是就放行走浏览器默认粘贴。新建面板复用同一套解析，两边结果一致。 */
+  function clipGrid(text) {
+    const raw = String(text == null ? '' : text).replace(/\r\n?/g, '\n').replace(/\n+$/, '');
+    if (!raw.trim()) return null;
+    const lines = raw.split('\n');
+    const useTab = lines.some(l => l.indexOf('\t') >= 0);
+    const rows = lines.map(l => l.split(useTab ? '\t' : ',').map(s => s.replace(/\u00a0/g, ' ').trim()));
+    const cols = rows.reduce((n, r) => Math.max(n, r.length), 1);
+    if (!cols) return null;
+    return rows.map(r => {
+      const out = r.slice();
+      while (out.length < cols) out.push('');
+      return out;
+    });
+  }
+  /* ---------- 选中内容转表格：列表 / CSV / JSON ----------
+   * 粘贴解决「从 Excel 拿一块」，这里解决「正文里已经有一段结构化文字」：
+   * 选中几行列表、CSV 或 JSON 对象数组，点工具栏一键换成表格。
+   * 纯解析不碰 DOM，既能单测，也能让确认面板预览和最终写入用同一份结果。 */
+  function splitDelim(line, sep) {
+    const out = [];
+    let cur = '', quoted = false;
+    for (let i = 0; i < line.length; i += 1) {
+      const c = line[i];
+      if (c === '"') {
+        if (quoted && line[i + 1] === '"') { cur += '"'; i += 1; }
+        else quoted = !quoted;
+      } else if (c === sep && !quoted) { out.push(cur.trim()); cur = ''; }
+      else cur += c;
+    }
+    out.push(cur.trim());
+    return out;
+  }
+  function cellValue(v) {
+    if (v == null) return '';
+    if (typeof v === 'object') { try { return JSON.stringify(v); } catch (e) { return String(v); } }
+    return String(v);
+  }
+  function selectionGrid(text) {
+    const raw = String(text == null ? '' : text).replace(/\r\n?/g, '\n').replace(/^\n+|\n+$/g, '');
+    if (!raw.trim() || tableBlocks(raw).length) return null;  // 空、已经是表格都不转
+    const lines = raw.split('\n').filter(l => l.trim());
+    /* JSON：对象数组最好用（字段名天然是表头），其次二维数组；常写在一行，先试 */
+    try {
+      const j = JSON.parse(raw);
+      if (Array.isArray(j) && j.length) {
+        if (j.every(x => x && typeof x === 'object' && !Array.isArray(x))) {
+          const keys = [];
+          j.forEach(o => Object.keys(o).forEach(k => { if (keys.indexOf(k) < 0) keys.push(k); }));
+          const grid = [keys.slice()].concat(j.map(o => keys.map(k => cellValue(o[k]))));
+          return { grid: grid, kind: 'JSON', hasHead: true };
+        }
+        if (j.every(x => Array.isArray(x))) {
+          const cols = j.reduce((n, r) => Math.max(n, r.length), 0);
+          if (cols >= 2) {
+            const grid = j.map(r => {
+              const out = r.map(cellValue);
+              while (out.length < cols) out.push('');
+              return out.slice(0, cols);
+            });
+            return { grid: grid, kind: 'JSON', hasHead: true };
+          }
+        }
+      }
+    } catch (e) { /* 不是 JSON，往下试 */ }
+    if (lines.length < 2) return null;
+    /* Markdown 列表：去掉项目符号 / 复选框，一项一行；项里带 Tab 或竖线就拆列 */
+    const items = [];
+    let allList = true;
+    lines.forEach(l => {
+      const m = l.match(RE_ITEM);
+      if (!m) { allList = false; return; }
+      items.push(m[3].replace(/^\[[ xX]\]\s*/, ''));
+    });
+    if (allList && items.length >= 2) {
+      const grid = items.map(t => {
+        if (t.indexOf('\t') >= 0) return t.split('\t').map(x => x.trim());
+        if (/\s\|\s/.test(t)) return t.split(/\s\|\s/).map(x => x.trim());
+        return [t.trim()];
+      });
+      return { grid: grid, kind: '列表', hasHead: false };
+    }
+    /* TSV / CSV：Tab 优先；逗号要每行同样列数才认，免得把普通句子切碎 */
+    const tabLines = lines.filter(l => l.indexOf('\t') >= 0).length;
+    const sep = tabLines >= 2 ? '\t' : ',';
+    const g = lines.map(l => splitDelim(l, sep));
+    const cols = g.reduce((n, r) => Math.max(n, r.length), 0);
+    const even = g.every(r => r.length === cols || r.length === cols - 1);
+    if (cols >= 2 && even) {
+      const grid = g.map(r => {
+        const out = r.slice();
+        while (out.length < cols) out.push('');
+        return out.slice(0, cols);
+      });
+      return { grid: grid, kind: sep === '\t' ? 'Excel' : 'CSV', hasHead: true };
+    }
+    return null;
+  }
+  /* 自动转表只认「至少两行 + 至少两行带 Tab + 至少两列」。
+     单行、普通多行文字、已经是 Markdown 表格的内容都不碰。 */
+  function looksLikeClipTable(text) {
+    const raw = String(text == null ? '' : text).replace(/\r\n?/g, '\n').replace(/\n+$/, '');
+    if (!raw || tableBlocks(raw).length) return false;
+    const lines = raw.split('\n');
+    if (lines.length < 2) return false;
+    let tabLines = 0, cols = 1;
+    lines.forEach(l => {
+      if (l.indexOf('\t') >= 0) tabLines += 1;
+      cols = Math.max(cols, l.split('\t').length);
+    });
+    return tabLines >= 2 && cols >= 2;
+  }
+  /* 插到光标处，前后各留空行；execCommand 能保留 Ctrl+Z 的撤销栈 */
+  function insertPlain(ta, text) {
+    if (!ta) return;
+    ta.focus();
+    let ok = false;
+    try { ok = document.execCommand('insertText', false, text); } catch (e) { ok = false; }
+    if (ok) return;
+    const v = String(ta.value || '');
+    const s = ta.selectionStart == null ? v.length : ta.selectionStart;
+    const e = ta.selectionEnd == null ? s : ta.selectionEnd;
+    setRange(ta, v.slice(0, s) + text + v.slice(e), s + text.length, s + text.length);
+  }
+  function insertTableMd(ta, md) {
+    const v = String(ta.value || '');
+    const s = ta.selectionStart == null ? v.length : ta.selectionStart;
+    const e = ta.selectionEnd == null ? s : ta.selectionEnd;
+    const before = v.slice(0, s), after = v.slice(e);
+    let lead = '';
+    if (before && !/\n$/.test(before)) lead = '\n\n';
+    else if (before && !/\n\n$/.test(before)) lead = '\n';
+    let tail = '';
+    if (after && !/^\n/.test(after)) tail = '\n\n';
+    else if (after && !/^\n\n/.test(after)) tail = '\n';
+    insertPlain(ta, lead + md + tail);
+    const wrap = ta.closest && ta.closest('.md-edit');
+    if (wrap && wrap.classList.contains('is-preview')) setMode(ta, true);   // 预览态插入后立刻能看到表
+  }
+  /* 选中转表格：把选区整段换掉，前后同样各留一个空行。
+     execCommand 保留撤销栈，Ctrl+Z 能一次退回原文。 */
+  function replaceSelectionWithTable(ta, s, e, md) {
+    const v = String(ta.value || '');
+    const before = v.slice(0, s), after = v.slice(e);
+    let lead = '';
+    if (before && !/\n$/.test(before)) lead = '\n\n';
+    else if (before && !/\n\n$/.test(before)) lead = '\n';
+    let tail = '';
+    if (after && !/^\n/.test(after)) tail = '\n\n';
+    else if (after && !/^\n\n/.test(after)) tail = '\n';
+    ta.focus();
+    try { ta.setSelectionRange(s, e); } catch (err) { /* ignore */ }
+    insertPlain(ta, lead + md + tail);
+    const wrap = ta.closest && ta.closest('.md-edit');
+    if (wrap && wrap.classList.contains('is-preview')) setMode(ta, true);
+  }
+
+  let tblLayer = null;
+  function closeTableEditor() {
+    if (!tblLayer) return;
+    document.removeEventListener('keydown', tblEsc, true);
+    tblLayer.remove();
+    tblLayer = null;
+  }
+  /* Esc 先关表格编辑器，别让它冒到弹窗那边把整个表单关掉（弹窗自己是 document 冒泡监听） */
+  function tblEsc(e) {
+    if (!tblLayer || e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopPropagation();
+    closeTableEditor();
+  }
+
+  function openTableEditor(ta, index) {
+    if (typeof document === 'undefined' || !ta) return;
+    closeTableEditor();
+    const blocks = tableBlocks(ta.value);
+    const exists = Number.isInteger(index) && index >= 0 && index < blocks.length;
+    const info = exists ? blocks[index] : null;
+    const cols0 = exists ? Math.max(1, info.head.length) : 3;
+    const pad = arr => Array.from({ length: cols0 }, (_, k) => String((arr || [])[k] == null ? '' : arr[k]));
+    const grid = exists
+      ? [pad(info.head)].concat(info.rows.map(pad))
+      : [['列 1', '列 2', '列 3'], ['', '', '']];
+    const st = { grid: grid, aligns: exists ? info.aligns.slice() : [], cur: { r: grid.length > 1 ? 1 : 0, c: 0 } };
+
+    const layer = document.createElement('div');
+    layer.className = 'md-tbl-layer';
+    layer.innerHTML =
+      '<div class="md-tbl-panel" role="dialog" aria-label="编辑表格">' +
+        '<div class="md-tbl-head"><b>编辑表格</b><span class="md-tbl-dim" data-tbl-dim></span>' +
+          '<button type="button" class="md-tbl-x" data-tbl-act="cancel" title="取消（Esc）">' + ICONS.close + '</button></div>' +
+        '<div class="md-tbl-tools">' +
+          '<span class="md-tbl-grp"><button type="button" data-tbl-act="row-down">下方插行</button>' +
+            '<button type="button" data-tbl-act="row-up">上方插行</button>' +
+            '<button type="button" data-tbl-act="row-del">删本行</button></span>' +
+          '<span class="md-tbl-grp"><button type="button" data-tbl-act="col-right">右侧插列</button>' +
+            '<button type="button" data-tbl-act="col-left">左侧插列</button>' +
+            '<button type="button" data-tbl-act="col-del">删本列</button></span>' +
+          '<span class="md-tbl-grp md-tbl-align">对齐' +
+            '<button type="button" data-tbl-act="align" data-al="" title="不特殊对齐">—</button>' +
+            '<button type="button" data-tbl-act="align" data-al="left" title="左对齐">左</button>' +
+            '<button type="button" data-tbl-act="align" data-al="center" title="居中">中</button>' +
+            '<button type="button" data-tbl-act="align" data-al="right" title="右对齐">右</button></span>' +
+        '</div>' +
+        '<div class="md-tbl-scroll"><table class="md-tbl-grid"><thead></thead><tbody></tbody></table></div>' +
+        '<div class="md-tbl-foot"><span class="md-tbl-tip">Tab / Enter 换格 · 从 Excel 复制一片直接粘进来</span>' +
+          '<button type="button" class="btn btn-ghost" data-tbl-act="cancel">取消</button>' +
+          '<button type="button" class="btn btn-primary" data-tbl-act="save">保存到正文</button></div>' +
+      '</div>';
+    document.body.appendChild(layer);
+    tblLayer = layer;
+
+    const thead = layer.querySelector('thead'), tbody = layer.querySelector('tbody');
+    const dim = layer.querySelector('[data-tbl-dim]');
+    const cellOf = (r, c) => layer.querySelector('input[data-tbl-r="' + r + '"][data-tbl-c="' + c + '"]');
+
+    function renderGrid() {
+      const cols = st.grid[0] ? st.grid[0].length : 0;
+      let h = '<tr><th class="md-tbl-rn">#</th>';
+      for (let c = 0; c < cols; c += 1) {
+        h += '<th' + (st.aligns[c] ? ' style="text-align:' + st.aligns[c] + '"' : '') + '>' +
+          '<input data-tbl-r="0" data-tbl-c="' + c + '" value="' + escapeHtml(st.grid[0][c]) +
+          '" placeholder="列 ' + (c + 1) + '"></th>';
+      }
+      thead.innerHTML = h + '</tr>';
+      let b = '';
+      for (let r = 1; r < st.grid.length; r += 1) {
+        b += '<tr><th class="md-tbl-rn">' + r + '</th>';
+        for (let c = 0; c < cols; c += 1) {
+          b += '<td><input data-tbl-r="' + r + '" data-tbl-c="' + c + '" value="' + escapeHtml(st.grid[r][c]) + '"></td>';
+        }
+        b += '</tr>';
+      }
+      tbody.innerHTML = b;
+      dim.textContent = cols + ' 列 × ' + st.grid.length + ' 行（首行当表头）';
+    }
+    function focusCell(r, c) {
+      const cols = st.grid[0].length;
+      st.cur = { r: Math.max(0, Math.min(r, st.grid.length - 1)), c: Math.max(0, Math.min(c, cols - 1)) };
+      const inp = cellOf(st.cur.r, st.cur.c);
+      if (inp) { inp.focus(); inp.select(); }
+    }
+    function setCols(n) {
+      st.grid.forEach(row => {
+        while (row.length < n) row.push('');
+        if (row.length > n) row.length = n;
+      });
+    }
+    function blankRow() { return new Array(st.grid[0].length).fill(''); }
+    /* 粘一片：按 Tab 切列、按行切行，从落点往右下铺，不够就自动补行补列 */
+    function fillBlock(r0, c0, block) {
+      const need = c0 + Math.max.apply(null, block.map(r => r.length));
+      if (need > st.grid[0].length) setCols(need);
+      while (st.grid.length < r0 + block.length) st.grid.push(blankRow());
+      block.forEach((row, i) => row.forEach((cell, j) => {
+        if (st.grid[r0 + i] && st.grid[r0 + i][c0 + j] != null) st.grid[r0 + i][c0 + j] = String(cell).trim();
+      }));
+      renderGrid();
+      focusCell(r0, c0);
+    }
+
+    renderGrid();
+    focusCell(st.cur.r, st.cur.c);
+    document.addEventListener('keydown', tblEsc, true);
+
+    layer.addEventListener('input', e => {
+      const inp = e.target.closest && e.target.closest('input[data-tbl-r]');
+      if (!inp) return;
+      st.grid[+inp.dataset.tblR][+inp.dataset.tblC] = inp.value;
+    });
+    layer.addEventListener('focusin', e => {
+      const inp = e.target.closest && e.target.closest('input[data-tbl-r]');
+      if (inp) st.cur = { r: +inp.dataset.tblR, c: +inp.dataset.tblC };
+    });
+    layer.addEventListener('keydown', e => {
+      const inp = e.target.closest && e.target.closest('input[data-tbl-r]');
+      if (!inp) return;
+      const r = +inp.dataset.tblR, c = +inp.dataset.tblC;
+      const cols = st.grid[0].length;
+      const key = e.key;
+      if (key === 'Enter') {                       // 回车往下走，最后一行就再长一行
+        e.preventDefault();
+        if (r + 1 >= st.grid.length) { st.grid.push(blankRow()); renderGrid(); }
+        focusCell(r + 1, c);
+        return;
+      }
+      if (key === 'Tab') {                         // Tab 往右走，行末折到下一行行首
+        if (e.shiftKey) {
+          e.preventDefault();
+          if (c > 0) focusCell(r, c - 1);
+          else if (r > 0) focusCell(r - 1, cols - 1);
+          return;
+        }
+        e.preventDefault();
+        if (c + 1 < cols) focusCell(r, c + 1);
+        else if (r + 1 < st.grid.length) focusCell(r + 1, 0);
+        else { st.grid.push(blankRow()); renderGrid(); focusCell(r + 1, 0); }
+        return;
+      }
+      if (key === 'ArrowDown' || key === 'ArrowUp') {
+        e.preventDefault();
+        focusCell(r + (key === 'ArrowDown' ? 1 : -1), c);
+      }
+    });
+    layer.addEventListener('paste', e => {
+      const inp = e.target.closest && e.target.closest('input[data-tbl-r]');
+      if (!inp) return;
+      const txt = (e.clipboardData && e.clipboardData.getData('text/plain')) || '';
+      if (!/[\t\n]/.test(txt)) return;             // 普通单格粘贴交给浏览器
+      e.preventDefault();
+      const block = txt.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n').map(l => l.split('\t'));
+      fillBlock(+inp.dataset.tblR, +inp.dataset.tblC, block);
+    });
+    layer.addEventListener('mousedown', e => {
+      if (e.target === layer) { e.preventDefault(); closeTableEditor(); }
+    });
+    layer.addEventListener('click', e => {
+      const btn = e.target.closest('[data-tbl-act]');
+      if (!btn) return;
+      const what = btn.dataset.tblAct;
+      const cols = st.grid[0].length;
+      if (what === 'cancel') { closeTableEditor(); return; }
+      if (what === 'save') {
+        const text = tableToMd(st.grid, st.aligns);
+        const wrap = ta.closest && ta.closest('.md-edit');
+        const wasPreview = !!(wrap && wrap.classList.contains('is-preview'));
+        closeTableEditor();
+        writeTable(ta, info, text);
+        if (wasPreview) setMode(ta, true);          // 预览态保存后立刻看到新表格
+        return;
+      }
+      if (what === 'align') { st.aligns[st.cur.c] = btn.dataset.al || ''; renderGrid(); focusCell(st.cur.r, st.cur.c); return; }
+      if (what === 'row-down') { st.grid.splice(st.cur.r + 1, 0, blankRow()); }
+      else if (what === 'row-up') { st.grid.splice(Math.max(1, st.cur.r), 0, blankRow()); }
+      else if (what === 'row-del') {
+        if (st.grid.length <= 2) { st.cur = st.cur; return; }   // 只留表头 + 至少一行
+        st.grid.splice(Math.max(1, st.cur.r), 1);
+      } else if (what === 'col-right') {
+        st.grid.forEach(row => row.splice(st.cur.c + 1, 0, ''));
+        st.aligns.splice(st.cur.c + 1, 0, '');
+      } else if (what === 'col-left') {
+        st.grid.forEach(row => row.splice(st.cur.c, 0, ''));
+        st.aligns.splice(st.cur.c, 0, '');
+      } else if (what === 'col-del') {
+        if (cols <= 1) return;
+        st.grid.forEach(row => row.splice(st.cur.c, 1));
+        st.aligns.splice(st.cur.c, 1);
+      }
+      renderGrid();
+      focusCell(st.cur.r, what === 'col-del' ? Math.min(st.cur.c, st.grid[0].length - 1) : st.cur.c);
+    });
+  }
+
+  function previewTable(grid, maxRows) {
+    if (!grid || !grid.length) return '<div class="md-tbl-new-empty">粘贴后在这里预览</div>';
+    const data = grid.slice(1);
+    const body = data.slice(0, maxRows).map(r =>
+      '<tr>' + r.map(c => '<td>' + escapeHtml(c) + '</td>').join('') + '</tr>').join('');
+    const more = data.length > maxRows
+      ? '<div class="md-tbl-new-more">还有 ' + (data.length - maxRows) + ' 行…</div>' : '';
+    return '<table><thead><tr>' + grid[0].map(c => '<th>' + escapeHtml(c) + '</th>').join('') +
+      '</tr></thead><tbody>' + body + '</tbody></table>' + more;
+  }
+
+  /* ---------- 新建面板：先定结构，再一次插入 ----------
+   * 以前点工具栏直接给一张 3×2 空表，表头固定是「列 1 / 列 2 / 列 3」；
+   * 现在先问一句：从 Excel 粘贴，还是自己定表头和行数。
+   * 确认后直接写回正文，不再强迫先进网格；插完仍可点表格右上角继续微调。 */
+  function openTableCreate(ta) {
+    if (typeof document === 'undefined' || !ta) return;
+    closeTableEditor();
+    const v = String(ta.value || '');
+    const caret = {
+      s: ta.selectionStart == null ? v.length : ta.selectionStart,
+      e: ta.selectionEnd == null ? (ta.selectionStart == null ? v.length : ta.selectionStart) : ta.selectionEnd
+    };
+
+    const layer = document.createElement('div');
+    layer.className = 'md-tbl-layer md-tbl-new-layer';
+    layer.innerHTML =
+      '<div class="md-tbl-panel md-tbl-new" role="dialog" aria-label="添加表格">' +
+        '<div class="md-tbl-head"><b>添加表格</b><span class="md-tbl-dim" data-new-dim></span>' +
+          '<button type="button" class="md-tbl-x" data-new-act="cancel" title="取消（Esc）">' + ICONS.close + '</button></div>' +
+        '<div class="md-tbl-new-tabs">' +
+          '<button type="button" class="is-on" data-new-tab="blank">空白表格</button>' +
+          '<button type="button" data-new-tab="paste">粘贴数据</button>' +
+        '</div>' +
+        '<div class="md-tbl-new-body">' +
+          '<div data-new-pane="blank">' +
+            '<div class="md-tbl-new-fields">' +
+              '<label class="md-tbl-new-field"><span>表头</span>' +
+                '<input type="text" data-new-head placeholder="项目, 负责人, 截止日期, 状态"></label>' +
+              '<label class="md-tbl-new-field md-tbl-new-num"><span>数据行数</span>' +
+                '<input type="number" min="1" max="200" step="1" value="3" data-new-rows></label>' +
+            '</div>' +
+            '<div class="md-tbl-new-hint">表头用逗号或 Tab 分隔；留空就用「列 1 / 列 2 / 列 3」</div>' +
+            '<div class="md-tbl-new-preview" data-new-preview-blank></div>' +
+          '</div>' +
+          '<div data-new-pane="paste" hidden>' +
+            '<textarea class="md-tbl-new-paste" data-new-paste ' +
+              'placeholder="从 Excel / WPS 复制一块区域，点这里后按 Ctrl+V"></textarea>' +
+            '<div class="md-tbl-new-preview" data-new-preview-paste></div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="md-tbl-foot"><span class="md-tbl-tip" data-new-tip>确认后插入到光标位置</span>' +
+          '<button type="button" class="btn btn-ghost" data-new-act="cancel">取消</button>' +
+          '<button type="button" class="btn btn-primary" data-new-act="insert">插入表格</button></div>' +
+      '</div>';
+    document.body.appendChild(layer);
+    tblLayer = layer;
+    document.addEventListener('keydown', tblEsc, true);
+
+    const el = sel => layer.querySelector(sel);
+    const headEl = el('[data-new-head]'), rowsEl = el('[data-new-rows]');
+    const pasteEl = el('[data-new-paste]'), dimEl = el('[data-new-dim]');
+    const tipEl = el('[data-new-tip]'), insertBtn = el('[data-new-act="insert"]');
+    const pvBlank = el('[data-new-preview-blank]'), pvPaste = el('[data-new-preview-paste]');
+    const panes = { blank: el('[data-new-pane="blank"]'), paste: el('[data-new-pane="paste"]') };
+    let mode = 'blank';
+
+    function blankGridNow() {
+      const parsed = clipGrid(headEl.value);
+      const head = parsed && parsed[0] && parsed[0].length ? parsed[0] : ['列 1', '列 2', '列 3'];
+      const n = Math.max(1, Math.min(200, parseInt(rowsEl.value, 10) || 3));
+      const grid = [head.slice()];
+      for (let i = 0; i < n; i += 1) grid.push(new Array(head.length).fill(''));
+      return grid;
+    }
+    function refresh() {
+      tipEl.classList.remove('is-bad');
+      if (mode === 'paste') {
+        const g = clipGrid(pasteEl.value);
+        pvPaste.innerHTML = previewTable(g, 6);
+        dimEl.textContent = g ? g[0].length + ' 列 × ' + Math.max(0, g.length - 1) + ' 数据行（首行作表头）' : '等待粘贴';
+        insertBtn.disabled = !g;
+      } else {
+        const g = blankGridNow();
+        pvBlank.innerHTML = previewTable(g, 8);
+        dimEl.textContent = g[0].length + ' 列 × ' + (g.length - 1) + ' 数据行';
+        insertBtn.disabled = false;
+      }
+    }
+    function setMode(next) {
+      mode = next === 'paste' ? 'paste' : 'blank';
+      layer.querySelectorAll('[data-new-tab]').forEach(b =>
+        b.classList.toggle('is-on', b.getAttribute('data-new-tab') === mode));
+      panes.blank.hidden = mode !== 'blank';
+      panes.paste.hidden = mode !== 'paste';
+      refresh();
+      setTimeout(() => { (mode === 'paste' ? pasteEl : headEl).focus(); }, 30);
+    }
+
+    layer.addEventListener('click', e => {
+      const tab = e.target.closest && e.target.closest('[data-new-tab]');
+      if (tab) { setMode(tab.getAttribute('data-new-tab')); return; }
+      const act = e.target.closest && e.target.closest('[data-new-act]');
+      if (!act) return;
+      const what = act.getAttribute('data-new-act');
+      if (what === 'cancel') { closeTableEditor(); return; }
+      if (what !== 'insert') return;
+      const grid = mode === 'paste' ? clipGrid(pasteEl.value) : blankGridNow();
+      if (!grid || !grid[0] || !grid[0].length) {
+        tipEl.textContent = '先粘贴一块数据，或填写表头';
+        tipEl.classList.add('is-bad');
+        return;
+      }
+      const text = tableToMd(grid, []);
+      closeTableEditor();
+      ta.focus();
+      try { ta.setSelectionRange(caret.s, caret.e); } catch (err) { /* ignore */ }
+      insertTableMd(ta, text);
+      if (typeof toast === 'function') {
+        toast('已插入表格：' + grid[0].length + ' 列 × ' + Math.max(0, grid.length - 1) + ' 数据行');
+      }
+    });
+    layer.addEventListener('input', e => {
+      if (e.target === headEl || e.target === rowsEl || e.target === pasteEl) refresh();
+    });
+    layer.addEventListener('mousedown', e => {
+      if (e.target === layer) { e.preventDefault(); closeTableEditor(); }
+    });
+
+    refresh();
+    setTimeout(() => headEl.focus(), 30);
+  }
+  /* ---------- 选中内容转表格：确认面板 ----------
+   * 选中文字 → 工具栏「转表格」→ 认出列表 / CSV / JSON 后给个预览，
+   * 表头可改、首行作表头可切；确认后整段替换，不是往光标后面追加。 */
+  function openTableConvert(ta, s, e, parsed, info) {
+    if (typeof document === 'undefined' || !ta) return;
+    closeTableEditor();
+    const layer = document.createElement('div');
+    layer.className = 'md-tbl-layer md-tbl-new-layer';
+    layer.innerHTML =
+      '<div class="md-tbl-panel md-tbl-new md-tbl-convert" role="dialog" aria-label="选中内容转成表格">' +
+        '<div class="md-tbl-head"><b>转成表格</b><span class="md-tbl-dim" data-conv-dim></span>' +
+          '<button type="button" class="md-tbl-x" data-conv-act="cancel" title="取消（Esc）">' + ICONS.close + '</button></div>' +
+        '<div class="md-tbl-new-body">' +
+          '<div class="md-tbl-new-fields">' +
+            '<label class="md-tbl-new-field"><span>表头（可改）</span>' +
+              '<input type="text" data-conv-head></label>' +
+            '<label class="md-tbl-new-check"><input type="checkbox" data-conv-usehead> 首行作表头</label>' +
+          '</div>' +
+          '<div class="md-tbl-new-hint">识别为 <b data-conv-kind></b> · 确认后替换选中的那段文字；Ctrl+Z 可撤销</div>' +
+          '<div class="md-tbl-new-preview" data-conv-preview></div>' +
+        '</div>' +
+        '<div class="md-tbl-foot"><span class="md-tbl-tip" data-conv-tip>表头用逗号或 Tab 分隔</span>' +
+          '<button type="button" class="btn btn-ghost" data-conv-act="cancel">取消</button>' +
+          '<button type="button" class="btn btn-primary" data-conv-act="insert">替换成表格</button></div>' +
+      '</div>';
+    document.body.appendChild(layer);
+    tblLayer = layer;
+    document.addEventListener('keydown', tblEsc, true);
+
+    const el = sel => layer.querySelector(sel);
+    const headEl = el('[data-conv-head]'), useEl = el('[data-conv-usehead]');
+    const dimEl = el('[data-conv-dim]'), kindEl = el('[data-conv-kind]');
+    const pv = el('[data-conv-preview]'), tipEl = el('[data-conv-tip]');
+    const src = parsed.grid, cols = src[0] ? src[0].length : 0;
+    const headFromRow = row => (row || []).map(cellText).join(', ');
+    const genHead = () => Array.from({ length: cols }, (_, k) => '列 ' + (k + 1)).join(', ');
+    kindEl.textContent = parsed.kind;
+    useEl.checked = !!parsed.hasHead;
+    headEl.value = parsed.hasHead ? headFromRow(src[0]) : genHead();
+
+    function gridNow() {
+      const head = clipGrid(headEl.value);
+      const h = head && head[0] ? head[0].slice() : [];
+      while (h.length < cols) h.push('');
+      const data = useEl.checked ? src.slice(1) : src;
+      return [h.slice(0, cols)].concat(data);
+    }
+    function refresh() {
+      const g = gridNow();
+      pv.innerHTML = previewTable(g, 8);
+      dimEl.textContent = cols + ' 列 × ' + (useEl.checked ? Math.max(0, src.length - 1) : src.length) + ' 数据行';
+    }
+    layer.addEventListener('input', e => { if (e.target === headEl) refresh(); });
+    layer.addEventListener('change', e => {
+      if (e.target === useEl) { headEl.value = useEl.checked ? headFromRow(src[0]) : genHead(); refresh(); }
+    });
+    layer.addEventListener('click', evt => {
+      const act = evt.target.closest && evt.target.closest('[data-conv-act]');
+      if (!act) return;
+      if (act.getAttribute('data-conv-act') === 'cancel') { closeTableEditor(); return; }
+      const grid = gridNow();
+      if (!grid[0] || !grid[0].some(c => String(c).trim())) {
+        tipEl.textContent = '表头不能全空';
+        tipEl.classList.add('is-bad');
+        return;
+      }
+      const text = tableToMd(grid, []);
+      closeTableEditor();
+      replaceSelectionWithTable(ta, s, e, text);
+      if (typeof toast === 'function') {
+        toast('已换成表格：' + cols + ' 列 × ' + (grid.length - 1) + ' 数据行（Ctrl+Z 可撤销）');
+      }
+    });
+    layer.addEventListener('mousedown', e => {
+      if (e.target === layer) { e.preventDefault(); closeTableEditor(); }
+    });
+    refresh();
+    setTimeout(() => headEl.focus(), 30);
+  }
+
+  /* 预览里每张表右上角挂一个「编辑表格」：不点就跟普通表格一样。
+     引用块里的表格不给按钮 —— 它的正文带着「> 」前缀，按序号回不到源码那一段。 */
+  function decorateTables(root) {
+    if (!root || !root.querySelectorAll) return;
+    root.querySelectorAll('[data-md-tbl]').forEach(box => {
+      if (box.querySelector('[data-md-tbl-edit]')) return;
+      if (box.closest && box.closest('blockquote, li')) return;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'md-tbl-edit';
+      b.setAttribute('data-md-tbl-edit', box.getAttribute('data-md-tbl') || '0');
+      b.title = '用网格编辑这张表格';
+      b.innerHTML = ICONS.table + '编辑表格';
+      box.classList.add('has-tbl-edit');       // 顶上让出 20px 窄带，按钮不压表头
+      box.appendChild(b);
+    });
+  }
+
+  function render(src) {
+    const lines = String(src == null ? '' : src).replace(/\r\n?/g, '\n').split('\n');
+    const out = [];
+    let i = 0, tblN = 0;
     while (i < lines.length) {
       const line = lines[i];
       if (/^\s*$/.test(line)) { i += 1; continue; }
@@ -329,7 +987,7 @@ const MD = (function () {
       }
 
       if (RE_TABLE.test(line) && i + 1 < lines.length && RE_TABLE.test(lines[i + 1]) && /-/.test(lines[i + 1])) {
-        const tbl = tableBlock(lines, i);
+        const tbl = tableBlock(lines, i, tblN++);
         out.push(tbl.html);
         i = tbl.next;
         continue;
@@ -473,6 +1131,7 @@ const MD = (function () {
       preview.innerHTML = ta.value.trim() ? render(ta.value) : '<p class="muted">还没有内容</p>';
       wrap.classList.add('is-preview');
       hydrate(preview);              // 预览里的截图引用补上 blob / 服务端地址
+      decorateTables(preview);       // 表格右上角给一个「编辑表格」
     } else {
       wrap.classList.remove('is-preview');
     }
@@ -488,7 +1147,10 @@ const MD = (function () {
     link: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1"/></svg>',
     image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m4 18 5-5 4 4 3-3 4 4"/></svg>',
     zoom: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></svg>',
-    shrink: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h5V4M20 9h-5V4M4 15h5v5M20 15h-5v5"/></svg>'
+    shrink: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h5V4M20 9h-5V4M4 15h5v5M20 15h-5v5"/></svg>',
+    table: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M3 9.5h18M9.5 9.5V19.5M15 9.5V19.5"/></svg>',
+    convert: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h9M4 11h9M4 16h6"/><path d="m14 15 3 3 4-6"/></svg>',
+    close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>'
   };
   const TOOLS = [
     { cmd: 'bold', title: '粗体（Ctrl+B）', before: '**', after: '**', sample: '粗体' },
@@ -497,7 +1159,9 @@ const MD = (function () {
     { cmd: 'list', title: '无序列表', line: '- ', sample: '条目' },
     { cmd: 'quote', title: '引用', line: '> ', sample: '引用' },
     { cmd: 'code', title: '行内代码', before: '`', after: '`', sample: 'code' },
-    { cmd: 'link', title: '链接', link: true }
+    { cmd: 'link', title: '链接', link: true },
+    { cmd: 'table', title: '表格：光标在表格里就编辑这张表，否则插一张新表', table: true },
+    { cmd: 'convert', title: '选中文字转表格：选中列表 / CSV / JSON 后点这里，一键换成表格', convert: true }
   ];
 
   function setRange(ta, value, start, end) {
@@ -617,9 +1281,17 @@ const MD = (function () {
     preview.hidden = true;
     wrap.appendChild(preview);
 
+    /* 预览里点表格右上角的「编辑表格」→ 按表格序号回到正文那一段去摊成网格 */
+    preview.addEventListener('click', e => {
+      const b = e.target.closest('[data-md-tbl-edit]');
+      if (!b) return;
+      openTableEditor(ta, Number(b.getAttribute('data-md-tbl-edit')));
+    });
+
     const hint = document.createElement('div');
     hint.className = 'md-hint';
-    const hintHtml = '支持 Markdown：<b>#</b> 标题 · <b>加粗</b> · <b>-</b> 列表 · <b>代码</b> · 表格 · 链接；截图可直接 <b>Ctrl+V</b> 粘贴或拖进来';
+    const hintHtml = '支持 Markdown：<b>#</b> 标题 · <b>加粗</b> · <b>-</b> 列表 · <b>代码</b> · ' +
+      '<b>表格</b>（从 Excel 复制直接 <b>Ctrl+V</b>；选中列表 / CSV / JSON 点工具栏 <b>转表格</b>） · 链接；截图可直接粘贴或拖进来';
     hint.innerHTML = hintHtml;
     wrap.appendChild(hint);
 
@@ -644,6 +1316,21 @@ const MD = (function () {
       const t = TOOLS.find(x => x.cmd === btn.dataset.mdCmd);
       if (!t) return;
       if (t.cmd === 'image') { pickImage(); return; }
+      if (t.convert) {
+        const s = ta.selectionStart == null ? 0 : ta.selectionStart;
+        const e = ta.selectionEnd == null ? s : ta.selectionEnd;
+        if (e <= s) { info('先在正文里选中几行列表 / CSV / JSON，再点「转表格」', true); return; }
+        const parsed = selectionGrid(String(ta.value || '').slice(s, e));
+        if (!parsed) { info('没认出表格数据：支持 Markdown 列表、CSV、Tab 分隔或 JSON 数组', true); return; }
+        openTableConvert(ta, s, e, parsed, info);
+        return;
+      }
+      if (t.table) {
+        const at = tableAt(ta);
+        if (at >= 0) openTableEditor(ta, at);
+        else openTableCreate(ta);         // 光标不在表里：新建面板，不再直接塞一张空表
+        return;
+      }
       if (t.line) prefixLine(ta, t.line, t.sample);
       else if (t.before) wrapSel(ta, t.before, t.after, t.sample);
       else if (t.link) {
@@ -722,9 +1409,20 @@ const MD = (function () {
           if (f) files.push(f);
         }
       }
-      if (!files.length) return;                          // 纯文本走浏览器默认粘贴
+      if (files.length) {
+        e.preventDefault();
+        await addImages(ta, files, info);
+        return;
+      }
+      /* 没有图片，再看是不是从 Excel / WPS 复制来的一片：
+         是就转成 Markdown 表格，不是就放行走浏览器默认粘贴。 */
+      const txt = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
+      if (!looksLikeClipTable(txt)) return;
       e.preventDefault();
-      await addImages(ta, files, info);
+      const grid = clipGrid(txt);
+      if (!grid) return;
+      insertTableMd(ta, tableToMd(grid, []));
+      info('已识别为表格：' + grid[0].length + ' 列 × ' + Math.max(0, grid.length - 1) + ' 数据行（首行作表头）；Ctrl+Z 可撤销');
     });
 
     ['dragenter', 'dragover'].forEach(ev => wrap.addEventListener(ev, e => {
@@ -758,6 +1456,7 @@ const MD = (function () {
   /* 弹窗被关掉或换内容时，浮层还挂在 body 上会变成一层摘不掉的灰幕 */
   function cancelZoom() {
     if (typeof document === 'undefined') return;
+    closeTableEditor();                 // 表格编辑器也挂在 body 上，一并收掉，否则会留一层灰幕
     document.querySelectorAll('.md-edit.is-zoom').forEach(w => {
       if (typeof w._mdCancelZoom === 'function') w._mdCancelZoom();
       else w.classList.remove('is-zoom');
@@ -842,6 +1541,10 @@ const MD = (function () {
     render: render, toHtml: toHtml, plain: plain, escapeHtml: escapeHtml, inline: inline,
     compressImage: compressImage, compressImageBlob: compressImageBlob,
     enhance: enhance, mount: mount, setMode: setMode, addImages: addImages, cancelZoom: cancelZoom,
+    openTableEditor: openTableEditor, openTableCreate: openTableCreate,
+    tableAt: tableAt, tableBlocks: tableBlocks, tableToMd: tableToMd, clipGrid: clipGrid,
+    selectionGrid: selectionGrid, openTableConvert: openTableConvert,
+    cancelTableEditor: closeTableEditor,
     hydrate: hydrate, hydrateImg: hydrateImg, startImageObserver: startImageObserver,
     imgPut: imgPut, imgGet: imgGet, imgDrop: imgDrop, uploadImageBlob: uploadImageBlob,
     localFiles: async () => ({ kind: 'img', db: await imgDb(), memory: Object.assign({}, imgMem) }),

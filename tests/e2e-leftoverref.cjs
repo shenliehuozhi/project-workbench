@@ -199,7 +199,7 @@ function cleanup() {
     await ev(`document.querySelector('#modal .ro-linked-title').click(); true`);
     await settle();
     const roStack = await ev(`(() => ({
-      issue: !!document.querySelector('#modal #formLogUpdate'), frames: modalFrames.length
+      issue: !!document.querySelector('#modal .log-ro'), frames: modalFrames.length
     }))()`);
     check(roStack.issue && roStack.frames > ro.frames, '从只读详情④点事项标题叠层打开跟进详情');
     await ev(`closeModal(); true`);

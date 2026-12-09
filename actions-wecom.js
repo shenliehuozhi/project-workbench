@@ -271,12 +271,16 @@
     const waitEl = document.getElementById('expiryWaitDays');
     const licEl = document.getElementById('expiryScopeLic');
     const waitScEl = document.getElementById('expiryScopeWait');
+    const ndScEl = document.getElementById('expiryScopeNextDue');
     const body = {
       time: timeEl && timeEl.value ? timeEl.value : '09:00',
       waitDays: waitEl && waitEl.value ? waitEl.value : 3,
-      scope: { license: !!(licEl && licEl.checked), waiting: !!(waitScEl && waitScEl.checked) }
+      scope: {
+        license: !!(licEl && licEl.checked), waiting: !!(waitScEl && waitScEl.checked),
+        nextDue: !!(ndScEl && ndScEl.checked)
+      }
     };
-    if (!body.scope.license && !body.scope.waiting) { toast('至少勾选一类提醒', 'warn'); return; }
+    if (!body.scope.license && !body.scope.waiting && !body.scope.nextDue) { toast('至少勾选一类提醒', 'warn'); return; }
     try {
       const r = await fetch('/api/expiry-remind/settings', { method: 'POST', credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -294,10 +298,13 @@
       if (!r.ok) { toast(j.error || '预览失败', 'warn'); return; }
       if (!j.total) { toast('当前没有到期或超时事项'); return; }
       const rows = (j.items || []).map(x => {
+        const kind = x.kind === 'license' ? 'License' : x.kind === 'nextDue' ? '下一步截止' : '待确认';
         const when = x.kind === 'license'
           ? (x.days < 0 ? '已过期 ' + (-x.days) + ' 天' : '还剩 ' + x.days + ' 天') + ' · ' + esc(x.date)
-          : '已 ' + x.days + ' 天未更新';
-        return '<tr><td>' + esc(x.kind === 'license' ? 'License' : '待确认') + '</td><td>' + esc(x.title) +
+          : x.kind === 'nextDue'
+            ? (x.days < 0 ? '已逾期 ' + (-x.days) + ' 天' : x.days === 0 ? '今天截止' : '还剩 ' + x.days + ' 天') + ' · ' + esc(x.date)
+            : '已 ' + x.days + ' 天未更新';
+        return '<tr><td>' + esc(kind) + '</td><td>' + esc(x.title) +
           '</td><td>' + esc(x.subject || '') + '</td><td>' + esc(x.projectName || '') + '</td><td>' + when +
           '</td><td>' + (x.newTier ? '<span class="tag tag-orange">将推送</span>' : '<span class="tag">已提醒过</span>') + '</td></tr>';
       }).join('');

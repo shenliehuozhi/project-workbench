@@ -1,7 +1,7 @@
-/* 「以后再说」= 无截止日期 回归（取消 someday 开关后的新语义）
- * 覆盖：normalize 不再写 someday / 待办允许空日期 / 无日期排最后 / 不催办不算逾期 /
- *       日期列显示「以后再说」不 NaN / 表单与详情无开关 / 补日期即唤醒 / 三态看板 /
- *       列表完成按钮低调 / 关联项目列宽 / 截止日期表头。
+/* 「以后再说」= 待办没填截止日期 回归
+ * 覆盖：normalize 把老数据的 date 迁到 dueDate / 登记日期由 createdAt 还原 / 无截止日期排最后 /
+ *       不催办不算逾期 / 截止列显示「以后再说」不 NaN / 表单只有待办有截止日期 /
+ *       补截止日期即唤醒 / 三态看板 / 列表完成按钮低调 / 关联项目列宽 / 截止日期表头。
  * 临时数据目录 + 独立端口 + 无头 Chrome，不碰真实数据。 */
 'use strict';
 const fs = require('fs');
@@ -94,32 +94,45 @@ function cleanup() {
       throw new Error(error.message + '。页面状态：' + JSON.stringify(snap));
     }
 
-    /* ---------------- 1. normalize：不再写 someday，待办可空日期 ---------------- */
+    /* ---------------- 1. normalize：date 归位成登记日期，截止日期搬到 dueDate ---------------- */
     const norm = await ev(`(() => {
       const x = normalize({ logs: [
         { id: 'a', kind: 'todo', title: '空日期待办', status: 'open' },
         { id: 'b', kind: 'todo', title: '有日期待办', status: 'open', date: '2026-11-20' },
-        { id: 'c', kind: 'issue', title: '问题', status: 'open' }
+        { id: 'c', kind: 'issue', title: '问题', status: 'open', date: '2026-11-18' }
       ], projects: [], plans: [], assets: [] });
       return {
-        hasSomeday: 'someday' in x.logs[0],
-        todoEmpty: x.logs[0].date,
-        todoDate: x.logs[1].date,
-        issueDate: !!x.logs[2].date
+        todoEmpty: { date: x.logs[0].date, due: x.logs[0].dueDate },
+        todoDate: { date: x.logs[1].date, due: x.logs[1].dueDate },
+        issueDate: { date: x.logs[2].date, due: x.logs[2].dueDate }
       };
     })()`);
-    check(!norm.hasSomeday, 'normalize 不再写入 someday 字段');
-    check(norm.todoEmpty === '', '待办空日期保留为空（=以后再说），不回填今天');
-    check(norm.todoDate === '2026-11-20' && norm.issueDate, '有日期待办与问题日期正常');
+    check(norm.todoEmpty.due === '' && /^\d{4}-\d{2}-\d{2}$/.test(norm.todoEmpty.date),
+      '老待办的空日期：截止日期仍为空（以后再说），登记日期由 createdAt 还原：' + JSON.stringify(norm.todoEmpty));
+    check(norm.todoDate.due === '2026-11-20' && norm.todoDate.date !== '2026-11-20',
+      '老待办原有的日期迁到 dueDate，登记日期不再被当成截止日期：' + JSON.stringify(norm.todoDate));
+    check(norm.issueDate.date === '2026-11-18' && norm.issueDate.due === '',
+      '问题的 date 就是登记日期，且没有截止日期：' + JSON.stringify(norm.issueDate));
+
+    /* 已迁移过的记录再 normalize 一次，字段不会被搬乱 */
+    const again = await ev(`(() => {
+      const once = normalize({ logs: [{ id: 'r', kind: 'todo', title: 'r', status: 'open',
+        date: '2026-11-10', dueDate: '2026-12-01' }], projects: [], plans: [], assets: [] }).logs[0];
+      const twice = normalize({ logs: [once], projects: [], plans: [], assets: [] }).logs[0];
+      return { date: twice.date, due: twice.dueDate };
+    })()`);
+    check(again.date === '2026-11-10' && again.due === '2026-12-01',
+      'normalize 幂等：登记日期与截止日期各就各位：' + JSON.stringify(again));
 
     /* ---------------- 2. isSomeday 新语义 ---------------- */
     const sem = await ev(`({
-      empty: isSomeday({ date: '' }),
-      filled: isSomeday({ date: todayKey() }),
-      undef: isSomeday({})
+      empty: isSomeday({ kind: 'todo', dueDate: '' }),
+      filled: isSomeday({ kind: 'todo', dueDate: todayKey() }),
+      legacy: isSomeday({ kind: 'todo', date: todayKey() }),
+      memo: isSomeday({ kind: 'note', date: todayKey() })
     })`);
-    check(sem.empty === true && sem.filled === false && sem.undef === true,
-      'isSomeday = 无截止日期：' + JSON.stringify(sem));
+    check(sem.empty === true && sem.filled === false && sem.memo === false && sem.legacy === false,
+      'isSomeday = 待办没截止日期（备忘没有截止概念）：' + JSON.stringify(sem));
 
     /* ---------------- 3. 造数据 ---------------- */
     const setup = await ev(`(() => {
@@ -170,48 +183,65 @@ function cleanup() {
     check(/截止日期/.test(todoView.head) && !/>日期</.test(todoView.head), '表头是「截止日期」：' + todoView.head.trim());
     check(/今天 1 条 · 逾期 1 条/.test(todoView.stats), '统计不含无日期待办：' + todoView.stats.slice(-30));
 
-    /* ---------------- 5. 表单无 someday 开关 ---------------- */
+    /* ---------------- 5. 表单：截止日期只对待办出现 ---------------- */
     const form = await ev(`(() => {
       openLogModal('sd_later_todo');
       const f = document.querySelector('#formLogEdit');
+      const due = f.querySelector('[data-log-due]');
       const r = {
         hasCheckbox: !!f.querySelector('input[name="someday"]'),
+        dueShown: !!due && !due.hidden,
+        dueVal: due ? f.querySelector('input[name="dueDate"]').value : '(无)',
         dateVal: f.querySelector('input[name="date"]').value,
+        dateLabel: (f.querySelector('[data-log-date-label]') || {}).textContent || '',
+        today: todayKey(),
         hint: /留空/.test(f.textContent)
       };
+      /* 换成「备忘」：截止日期整块收起，日期标签跟着变成记录日期 */
+      const k = f.querySelector('select[name="kind"]');
+      k.value = 'note'; k.dispatchEvent(new Event('change'));
+      r.memoDueHidden = due.hidden;
+      r.memoLabel = (f.querySelector('[data-log-date-label]') || {}).textContent || '';
       closeModal();
       return r;
     })()`);
     check(!form.hasCheckbox && form.hint, '编辑表单没有 someday 勾选框，改为「留空」提示');
-    check(form.dateVal === '', '空日期待办在表单里日期为空');
+    check(form.dueShown && form.dueVal === '', '待办有独立的「截止日期」，空日期就留空：' + JSON.stringify(form));
+    check(form.dateVal === form.today && form.dateLabel === '登记日期',
+      '登记日期单独一栏、默认今天，不再被当成截止日期：' + form.dateVal + ' / ' + form.dateLabel);
+    check(form.memoDueHidden && form.memoLabel === '记录日期',
+      '换成备忘后截止日期收起、标签变「记录日期」：' + form.memoLabel);
 
-    /* 新建待办：默认落在今天（登记即可进当天议程），想缓一缓再手动清空；关联项目独占一整行 */
+    /* 新建待办：登记日期落在今天（当天议程里能看到），截止日期留空 = 以后再说。
+       这是 GTD 的「日历只放硬承诺」—— 连着记五条，不该第二天全部变逾期。 */
     const blank = await ev(`(() => {
       closeModal();
       openLogModal(null, null, 'todo', '');
       const f = document.querySelector('#formLogEdit');
       const r = {
         dateVal: f.querySelector('input[name="date"]').value,
+        dueVal: f.querySelector('input[name="dueDate"]').value,
         today: todayKey(),
-        hint: /默认今天/.test(f.textContent),
+        hint: /留空/.test(f.textContent) && !/默认今天/.test(f.textContent),
         projFull: f.querySelector('select[name="projectId"]').closest('.field').classList.contains('full'),
         projLabel: (f.querySelector('label') || {}).textContent || ''
       };
       closeModal();
       return r;
     })()`);
-    check(blank.dateVal === blank.today, '新增待办的截止日期默认是今天：' + JSON.stringify(blank.dateVal));
-    check(blank.hint, '新增待办表单说明写了「默认今天」，清空才是以后再说');
+    check(blank.dateVal === blank.today && blank.dueVal === '',
+      '新增待办：登记日期默认今天、截止日期留空（以后再说）：' + JSON.stringify(blank));
+    check(blank.hint, '表单说明写清「留空 = 以后再说」，不再默认今天');
     check(blank.projFull, '关联项目独占整行，项目名不再挤在半栏');
 
-    /* 待办页顶部的「加待办」快捷输入框同样默认今天，不能登记完就掉进「以后再说」 */
+    /* 待办页顶部的「加待办」快捷输入框同样留空，否则连续录入会批量逾期 */
     const quick = await ev(`(() => {
       const f = document.querySelector('#formItemInline');
       return f ? { date: f.querySelector('input[name="date"]').value, today: todayKey(),
         kind: f.querySelector('input[name="kind"]').value } : null;
     })()`);
-    check(!!quick && quick.kind === 'todo' && quick.date === quick.today,
-      '待办页「加待办」快捷输入框的日期默认是今天：' + JSON.stringify(quick));
+    check(!!quick && quick.kind === 'todo' && quick.date === '',
+      '待办页「加待办」默认不填截止日期：' + JSON.stringify(quick));
 
     /* ---------------- 6. 详情无提示条与开关 ---------------- */
     const detail = await ev(`(() => {
@@ -225,19 +255,19 @@ function cleanup() {
     })()`);
     check(!detail.tip && !detail.wake, '详情弹窗不再有暂缓提示条与唤醒按钮');
 
-    /* ---------------- 7. 补日期 = 唤醒 ---------------- */
+    /* ---------------- 7. 补截止日期 = 唤醒 ---------------- */
     const woke = await ev(`(() => {
       const l = DATA.logs.find(x => x.id === 'sd_later_todo');
-      l.date = todayKey();
-      const r = { date: l.date, someday: isSomeday(l) };
+      l.dueDate = todayKey();
+      const r = { due: l.dueDate, someday: isSomeday(l) };
       render();
       const row = Array.from(document.querySelectorAll('.issue-table tbody tr'))
         .find(r => /以后再做的待办/.test(r.textContent));
       r.dateText = row ? row.children[0].textContent : '';
       return r;
     })()`);
-    check(!!woke.date && woke.someday === false && !/以后再说/.test(woke.dateText),
-      '补上日期即唤醒、恢复排序：' + JSON.stringify(woke));
+    check(!!woke.due && woke.someday === false && !/以后再说/.test(woke.dateText),
+      '补上截止日期即唤醒、恢复排序：' + JSON.stringify(woke));
 
     /* ---------------- 8. 列表完成按钮低调 + 关联项目列宽 ---------------- */
     const ui = await ev(`(() => {

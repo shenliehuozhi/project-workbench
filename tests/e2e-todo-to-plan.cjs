@@ -146,21 +146,45 @@ function cleanup() {
     await ev(`state.todoFilter = 'open'; render(); true`);
     const made = await ev(`(() => {
       const p = scheduleLogToPlan('t_open1', { date: todayKey(), projectId: '${setup.proj}', title: '未排期甲转成的工作', period: 'morning' });
-      commit('已生成工作安排，已从待办移出');
-      return { id: p && p.id, open: openTodos().map(l => l.id).sort().join(',') };
+      const l = DATA.logs.find(x => x.id === 't_open1');
+      return { id: p && p.id, open: openTodos().map(l => l.id).sort().join(','),
+        status: l.status, schedResolved: l.schedResolved, solution: l.solution,
+        lastText: (l.updates || []).slice(-1)[0].text };
     })()`);
     check(!!made.id && made.open === 't_open2', '排到工作安排后该待办从待办列表移除：' + made.open);
+    check(made.status === 'resolved' && made.schedResolved === made.id,
+      '转排即结案：状态 resolved 且标记来源安排：' + JSON.stringify([made.status, made.schedResolved]));
+    check(/已转为工作安排/.test(made.solution || '') && made.lastText === made.solution,
+      '结案结论与流水一致，来源可追溯：' + made.solution);
     const linked = await ev(`(DATA.logs.find(l => l.id === 't_open1').planIds || []).indexOf('${made.id}') >= 0`);
     check(linked, '移除的是视图，关联仍双向保留');
 
-    /* 删掉安排后待办自动回来（可逆） */
+    /* 删掉安排后待办自动重新打开回到待办列表（可逆） */
     const back = await ev(`(() => {
-      DATA.plans = DATA.plans.filter(p => p.id !== '${made.id}');
-      DATA.logs.forEach(l => { l.planIds = (l.planIds || []).filter(x => x !== '${made.id}'); l.planId = l.planIds[0] || null; });
+      removePlanCleanup('${made.id}');
       render();
-      return openTodos().map(l => l.id).sort().join(',');
+      const l = DATA.logs.find(x => x.id === 't_open1');
+      return { open: openTodos().map(l => l.id).sort().join(','),
+        status: l.status, schedResolved: l.schedResolved || '',
+        lastText: (l.updates || []).slice(-1)[0].text };
     })()`);
-    check(back === 't_open1,t_open2', '删掉安排后待办自动回到待办列表：' + back);
+    check(back.open === 't_open1,t_open2', '删掉安排后待办自动回到待办列表：' + back.open);
+    check(back.status === 'open' && !back.schedResolved && /重新打开/.test(back.lastText),
+      '回退时重新打开、清标记并留流水：' + JSON.stringify([back.status, back.schedResolved, back.lastText]));
+
+    /* 问题排期不等于解决：多轮跟进的载体不能被自动结案 */
+    const issuePlan = await ev(`(() => {
+      DATA.logs.push({ id: 'ti_issue', projectId: '${setup.proj}', date: todayKey(), kind: 'issue',
+        status: 'open', title: '待跟进的问题', detail: '', solution: '', updates: [],
+        owner: '', ownerId: '', planIds: [], reopenCount: 0, createdAt: Date.now() });
+      const p = scheduleLogToPlan('ti_issue', { date: todayKey(), projectId: '${setup.proj}',
+        title: '问题排期', period: 'morning' });
+      const l = DATA.logs.find(x => x.id === 'ti_issue');
+      return { id: p && p.id, status: l.status, schedResolved: l.schedResolved || '',
+        openIssue: openIssueOnly().some(x => x.id === 'ti_issue') };
+    })()`);
+    check(issuePlan.status === 'open' && !issuePlan.schedResolved && issuePlan.openIssue,
+      '问题排期后仍是未解决问题，不自动结案：' + JSON.stringify(issuePlan));
 
     /* ---------------- 第二点：部分完成 → 持续跟进问题 ---------------- */
     const partPlan = await ev(`(() => {

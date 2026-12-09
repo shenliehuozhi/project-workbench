@@ -231,6 +231,25 @@ t('leaveStats：一条请假挂两个人，两个人各算一次（按人汇总�
   assert.strictEqual(per('pe2').byType.personal, 1);
 });
 
+t('请假条确认：默认待确认，leaveStats 分四档并数出待补', () => {
+  assert.strictEqual(SettleCore.LEAVE_SLIP.none, '无需提交');
+  assert.strictEqual(SettleCore.leaveSlipStateOf({ kind: 'leave' }), 'pending', '不预设已提交，也不预设未提交');
+  assert.strictEqual(SettleCore.leaveSlipStateOf({ kind: 'leave', leaveRv: 'yes' }), 'yes');
+  assert.strictEqual(SettleCore.leaveSlipStateOf({ kind: 'leave', leaveRv: 'no' }), 'no');
+  assert.strictEqual(SettleCore.leaveSlipStateOf({ kind: 'leave', leaveRv: 'none' }), 'none');
+  assert.strictEqual(SettleCore.leaveSlipStateOf({ kind: 'leave', leaveRv: '乱填' }), 'pending');
+  const d = fixture();
+  d.plans.push(
+    { id: 'lv1', kind: 'leave', leaveType: 'annual', date: '2026-11-12', period: 'allday', staffIds: ['pe1'], leaveRv: 'yes' },
+    { id: 'lv2', kind: 'leave', leaveType: 'sick', date: '2026-11-13', period: 'morning', staffIds: ['pe1'], leaveRv: 'no' },
+    { id: 'lv3', kind: 'leave', leaveType: 'personal', date: '2026-11-14', period: 'morning', staffIds: ['pe1'] }
+  );
+  const s = SettleCore.leaveStats(d, d.plans);
+  assert.deepStrictEqual(s.bySlip, { yes: 1, no: 1, none: 0, pending: 1 });
+  assert.strictEqual(s.slipTodo, 2, '未提交 + 待确认都算待补');
+  assert.strictEqual(s.slipDone, 1, '已提交 / 无需提交算已确认');
+});
+
 group('SettleCore · 加班');
 t('isOt / otKindOf / otLabel / OT_APPLY：没标的算普通安排，档位非法回退工作日', () => {
   assert.strictEqual(SettleCore.isOt({}), false);
@@ -251,9 +270,9 @@ t('otApplyStateOf：默认「待确认」，读 otRv 的 yes / no / none', () =>
   assert.strictEqual(SettleCore.otApplyStateOf({ ot: true, otRv: '乱填' }), 'pending');
 });
 
-t('reviewKeysOf：普通三项、加班四项；rvOk 认「无需申请」但双参调用不串项', () => {
+t('reviewKeysOf：复核恒三项，加班不在复核里；rvOk 认「无需申请」但双参调用不串项', () => {
   assert.deepStrictEqual(SettleCore.reviewKeysOf({}), ['dispatch', 'checkin', 'hours']);
-  assert.deepStrictEqual(SettleCore.reviewKeysOf({ ot: true }), ['dispatch', 'checkin', 'hours', 'ot']);
+  assert.deepStrictEqual(SettleCore.reviewKeysOf({ ot: true }), ['dispatch', 'checkin', 'hours'], '加班申请在考勤记录确认');
   assert.strictEqual(SettleCore.rvOk('ot', 'yes'), true);
   assert.strictEqual(SettleCore.rvOk('ot', 'none'), true, '「无需申请」也算过了这一项');
   assert.strictEqual(SettleCore.rvOk('ot', 'pending'), false);
@@ -269,6 +288,7 @@ t('reviewStateOf / confirmMissing：加班项只是提醒，不参与签字判�
     checkin: 'yes', dispatch: 'yes', ot: true, otKind: 'restday' };
   d.plans.push(ot);
   SettleCore.setSlotHours(d, ot, 4);
+  ot.hoursRv = 'yes';   // 工时已由复核人核对过（填预计耗时本身不算）
   assert.strictEqual(SettleCore.reviewStateOf(d, ot, 'ot'), 'pending', '不替人填「已申请」，留着提醒');
   assert.deepStrictEqual(SettleCore.confirmMissing(d, ot), [], '待确认不算缺口');
   assert.strictEqual(SettleCore.reviewComplete(d, ot), true, '三项齐就能签');
@@ -355,7 +375,7 @@ t('派单结论与批次流程解耦：一键确认后无批次也算已派单',
   assert.strictEqual(SettleCore.dispatchOk(d, { id: 'py', dispatchRv: 'unapplied' }), false, '未申请仍是未满足');
 });
 
-t('reviewInitial：只有三项全初始、没填工时、没进批次才可一键设为已', () => {
+t('reviewInitial：三项结论全初始、没进批次就可一键设为已（预计耗时不影响）', () => {
   const d = fixture();
   const p = { id: 'pi', date: '2026-11-12', period: 'morning', projectId: 'p1', title: '新安排',
     hours: 0, checkin: 'pending', dispatchRv: 'unapplied', hoursRv: 'no', confirmedAt: null, batchId: '' };
@@ -370,13 +390,14 @@ t('reviewInitial：只有三项全初始、没填工时、没进批次才可一�
   assert.strictEqual(SettleCore.reviewInitial(d, p), false, '切到「未派单」也算动过');
   p.dispatchRv = 'unapplied';
   SettleCore.setSlotHours(d, p, 4);
-  assert.strictEqual(SettleCore.reviewInitial(d, p), false, '填过工时数值就不算初始行');
+  assert.strictEqual(SettleCore.reviewInitial(d, p), true, '填了预计耗时但三项结论没动过，仍可一键设为已');
   assert.strictEqual(SettleCore.reviewInitial(d, null), false);
 });
 
 t('reviewStateOf：互斥状态，没表态时落回初始态（未申请 / 待确认）', () => {
   const d = fixture();
   SettleCore.setSlotHours(d, d.plans[0], 4);
+  d.plans[0].hoursRv = 'yes';   // 复核人核对过工时
   assert.strictEqual(SettleCore.reviewStateOf(d, d.plans[0], 'checkin'), 'yes');
   assert.strictEqual(SettleCore.reviewStateOf(d, d.plans[0], 'hours'), 'yes');
   assert.strictEqual(SettleCore.reviewStateOf(d, d.plans[0], 'dispatch'), 'yes');
@@ -418,6 +439,7 @@ t('额外状态不串项：派单只认未申请、打卡只认待确认', () =>
 t('reviewComplete / confirmMissing / canConfirm：缺项按 派单 → 打卡 → 工时 列出', () => {
   const d = fixture();
   SettleCore.setSlotHours(d, d.plans[0], 4);
+  d.plans[0].hoursRv = 'yes';
   assert.strictEqual(SettleCore.reviewComplete(d, d.plans[0]), true);
   assert.deepStrictEqual(SettleCore.confirmMissing(d, d.plans[0]), []);
   assert.strictEqual(SettleCore.canConfirm(d, d.plans[0]), true);
@@ -429,6 +451,7 @@ t('reviewStats：口径统计', () => {
   const d = fixture();
   SettleCore.setSlotHours(d, d.plans[0], 4);
   SettleCore.setSlotHours(d, d.plans[2], 8);
+  d.plans[0].hoursRv = 'yes'; d.plans[1].hoursRv = 'yes';   // morning 段核对过；allday 段只填了预计耗时，没核对
   // 写工时作废同段已确认的复核（见 setSlotHours 用例），此时没有人签过
   assert.strictEqual(SettleCore.reviewStats(d, d.plans).confirmed, 0);
   d.plans[1].confirmedAt = 123;   // 重新确认 pl2
@@ -436,7 +459,7 @@ t('reviewStats：口径统计', () => {
   assert.strictEqual(st.total, 4);
   assert.strictEqual(st.checkin.yes, 2);   // pl1 pl2
   assert.strictEqual(st.checkin.no, 2);    // pl3 pl4
-  assert.strictEqual(st.hours.yes, 4);     // 两个时段槽都填了
+  assert.strictEqual(st.hours.yes, 2);     // 两条都经复核人核对过
   assert.strictEqual(st.dispatch.yes, 2);  // pl1 pl2 有批次
   assert.strictEqual(st.dispatch.no, 2);
   assert.strictEqual(st.complete, 2);      // pl1 pl2
@@ -447,16 +470,18 @@ t('reviewStats：口径统计', () => {
   assert.strictEqual(st.bad, 2, '有「未」的行算未满足');   // pl3 pl4
 });
 
-t('工时 / 派单的人工结论优先于自动推断', () => {
+t('工时是人工结论：填预计耗时不会自动算已填写', () => {
   const d = fixture();
-  SettleCore.setSlotHours(d, d.plans[0], 4);                 // 填了工时 → 推断已填写
-  assert.strictEqual(SettleCore.reviewStateOf(d, d.plans[0], 'hours'), 'yes');
+  SettleCore.setSlotHours(d, d.plans[0], 4);                 // 填的是「预计耗时」
+  assert.strictEqual(SettleCore.reviewStateOf(d, d.plans[0], 'hours'), 'no', '填了数字仍是未填写');
   d.plans[0].hoursRv = 'no';                                  // 人工标「未填写」
   assert.strictEqual(SettleCore.reviewStateOf(d, d.plans[0], 'hours'), 'no');
-  d.plans[0].hoursRv = '';                                    // 老数据空值 = 没表态，按事实推断（已填 → 已填写）
+  d.plans[0].hoursRv = '';                                    // 老数据空值 = 没表态
+  assert.strictEqual(SettleCore.reviewStateOf(d, d.plans[0], 'hours'), 'no', '空值也不按数字推断');
+  d.plans[0].hoursRv = 'yes';                                 // 复核人核对后标已填写
   assert.strictEqual(SettleCore.reviewStateOf(d, d.plans[0], 'hours'), 'yes');
-  d.plans[0].hoursRv = 'auto';                                // 交回自动推断
-  assert.strictEqual(SettleCore.reviewStateOf(d, d.plans[0], 'hours'), 'yes');
+  d.plans[0].hoursRv = 'auto';                                // 交回初始态
+  assert.strictEqual(SettleCore.reviewStateOf(d, d.plans[0], 'hours'), 'no');
   // 派单：批次已申请 → 推断已派单；人工标未派单则以人工为准
   assert.strictEqual(SettleCore.reviewStateOf(d, d.plans[1], 'dispatch'), 'yes');
   d.plans[1].dispatchRv = 'no';
@@ -469,6 +494,7 @@ t('工时 / 派单的人工结论优先于自动推断', () => {
 t('三项里只要有一项「未」就不算自动齐', () => {
   const d = fixture();
   SettleCore.setSlotHours(d, d.plans[0], 4);
+  d.plans[0].hoursRv = 'yes';
   assert.strictEqual(SettleCore.canConfirm(d, d.plans[0]), true);
   d.plans[0].checkin = 'no';
   assert.strictEqual(SettleCore.canConfirm(d, d.plans[0]), false);
@@ -511,17 +537,20 @@ group('SettleCore · 结算状态');
 t('settleOf：五态与缺项', () => {
   const d = fixture();
   SettleCore.setSlotHours(d, d.plans[0], 4);
+  d.plans[0].hoursRv = 'yes';
   assert.deepStrictEqual(SettleCore.settleOf(d, d.plans[0]),
     { key: 'applied', miss: [], stage: 'applied' });
   const d2 = fixture();
   d2.plans[0].batchId = 'b2';
   SettleCore.setSlotHours(d2, d2.plans[0], 4);
+  d2.plans[0].hoursRv = 'yes';
   assert.strictEqual(SettleCore.settleOf(d2, d2.plans[0]).key, 'settled');
   // 没有批次、但人工标了已派单 + 三项齐 → 可申请
   const d3 = fixture();
   d3.plans[3].checkin = 'yes';
   d3.plans[3].dispatchRv = 'yes';
   SettleCore.setSlotHours(d3, d3.plans[3], 8);
+  d3.plans[3].hoursRv = 'yes';
   assert.deepStrictEqual(SettleCore.settleOf(d3, d3.plans[3]),
     { key: 'ready', miss: [], stage: 'none' });
   // 什么都缺 → 多项待补
@@ -536,11 +565,13 @@ t('settleOf：五态与缺项', () => {
   // 只缺打卡
   const d5 = fixture();
   SettleCore.setSlotHours(d5, d5.plans[0], 4);
+  d5.plans[0].hoursRv = 'yes';
   d5.plans[0].checkin = 'no';
   assert.strictEqual(SettleCore.settleOf(d5, d5.plans[0]).key, 'noCheckin');
   // 只缺派单
   const d6 = fixture();
   SettleCore.setSlotHours(d6, d6.plans[0], 4);
+  d6.plans[0].hoursRv = 'yes';
   d6.plans[0].batchId = '';
   d6.plans[0].dispatchRv = 'no';
   assert.strictEqual(SettleCore.settleOf(d6, d6.plans[0]).key, 'noDispatch');
@@ -550,6 +581,7 @@ t('settleStats：工时按时段去重、状态计数', () => {
   const d = fixture();
   SettleCore.setSlotHours(d, d.plans[0], 4);   // morning 槽 4h（pl1 pl2 共用）
   SettleCore.setSlotHours(d, d.plans[2], 8);   // allday 槽 8h（pl3 pl4 共用）
+  d.plans[0].hoursRv = 'yes'; d.plans[1].hoursRv = 'yes';   // morning 段核对过；allday 段没核对
   const st = SettleCore.settleStats(d, d.plans);
   assert.strictEqual(st.total, 4);
   assert.strictEqual(st.applied, 2);   // pl1 pl2（sent 批次 + 三项齐）
@@ -564,7 +596,7 @@ t('settleStats：工时按时段去重、状态计数', () => {
   assert.strictEqual(st.dispatchApplied, 2);
   assert.strictEqual(st.miss.dispatch, 2);
   assert.strictEqual(st.miss.checkin, 2);
-  assert.strictEqual(st.miss.hours, 0);
+  assert.strictEqual(st.miss.hours, 2, 'allday 段虽填了预计耗时，但没核对，两条都算缺工时结论');
   assert.strictEqual(st.rate, 50, '(ready+applied+settled)/total = 2/4');
 });
 
@@ -1610,6 +1642,70 @@ t('表格与有序列表', () => {
   assert.ok(html.indexOf('<th>项</th><th>值</th>') > 0);
   assert.ok(html.indexOf('<td>丢包</td><td>12%</td>') > 0);
   assert.ok(html.indexOf('<ol><li>一</li><li>二</li></ol>') > 0);
+});
+
+/* 表格编辑器要「拆开 → 改 → 拼回去」，这两步必须严格互逆，否则一保存就把表弄坏 */
+t('表格网格：解析出网格，再重建回 Markdown', () => {
+  const src = '| 区域 | 设备 |\n| :-- | --: |\n| JD1 | K49 |\n| 收费 | K52 |';
+  const blocks = MD.tableBlocks(src);
+  assert.strictEqual(blocks.length, 1);
+  assert.deepStrictEqual(blocks[0].head, ['区域', '设备']);
+  assert.deepStrictEqual(blocks[0].rows, [['JD1', 'K49'], ['收费', 'K52']]);
+  assert.deepStrictEqual(blocks[0].aligns, ['left', 'right']);
+  const out = MD.tableToMd([blocks[0].head].concat(blocks[0].rows), blocks[0].aligns);
+  assert.strictEqual(out, '| 区域 | 设备 |\n| :--- | ---: |\n| JD1 | K49 |\n| 收费 | K52 |');
+  /* 一格里的竖线 / 换行不能把表拆坏 */
+  const safe = MD.tableToMd([['a|b', 'c'], ['1\n2', '']], []);
+  assert.ok(safe.indexOf('a｜b') > 0 && safe.indexOf('1 2') > 0);
+  assert.strictEqual(safe.split('\n')[0].split('|').length, 4);
+  /* 一张正文里多张表：各归各的位置，互不串行 */
+  const two = MD.tableBlocks(src + '\n\n中间一段\n\n| x |\n| --- |\n| 1 |');
+  assert.strictEqual(two.length, 2);
+  assert.ok(two[1].start > blocks[0].end);
+  /* 渲染出来的表格带序号，预览里才能按序号点回正文那一段 */
+  assert.ok(MD.render(src).indexOf('data-md-tbl="0"') > 0);
+  assert.ok(MD.render(src + '\n\n| x |\n|---|\n| 1 |').indexOf('data-md-tbl="1"') > 0);
+});
+
+t('选中内容转表格：列表 / CSV / JSON 识别与拒绝项', () => {
+  /* Markdown 列表：去符号，一项一行，带竖线时拆列 */
+  const list = MD.selectionGrid('- 防火墙：10.0.0.1\n- 交换机：10.0.0.2\n- [x] VPN：已完成');
+  assert.strictEqual(list.kind, '列表');
+  assert.strictEqual(list.hasHead, false);
+  assert.deepStrictEqual(list.grid[0], ['防火墙：10.0.0.1']);
+  assert.deepStrictEqual(list.grid[2], ['VPN：已完成']);
+  const listCols = MD.selectionGrid('- 甲 | 1\n- 乙 | 2');
+  assert.deepStrictEqual(listCols.grid, [['甲', '1'], ['乙', '2']]);
+  /* CSV：首行作表头，引号里的逗号不拆 */
+  const csv = MD.selectionGrid('设备,位置,备注\n防火墙,"机房A,左",主用\n交换机,机房B,备用');
+  assert.strictEqual(csv.kind, 'CSV');
+  assert.strictEqual(csv.hasHead, true);
+  assert.deepStrictEqual(csv.grid[0], ['设备', '位置', '备注']);
+  assert.deepStrictEqual(csv.grid[1], ['防火墙', '机房A,左', '主用']);
+  /* TSV：Tab 优先 */
+  const tsv = MD.selectionGrid('平台\t账号\n防火墙\tadmin\nVPN\tops');
+  assert.strictEqual(tsv.kind, 'Excel');
+  assert.deepStrictEqual(tsv.grid[1], ['防火墙', 'admin']);
+  assert.deepStrictEqual(tsv.grid[2], ['VPN', 'ops']);
+  /* JSON 对象数组：字段并集作表头，缺字段补空 */
+  const json = MD.selectionGrid('[{"name":"防火墙","ip":"10.0.0.1"},{"name":"VPN","user":"ops"}]');
+  assert.strictEqual(json.kind, 'JSON');
+  assert.strictEqual(json.hasHead, true);
+  assert.deepStrictEqual(json.grid[0], ['name', 'ip', 'user']);
+  assert.deepStrictEqual(json.grid[2], ['VPN', '', 'ops']);
+  /* 二维数组 */
+  const arr = MD.selectionGrid('[["a","b"],["1","2"]]');
+  assert.strictEqual(arr.kind, 'JSON');
+  assert.deepStrictEqual(arr.grid, [['a', 'b'], ['1', '2']]);
+  /* 拒绝项：空、单行、普通文字、已经是表格 */
+  assert.strictEqual(MD.selectionGrid(''), null);
+  assert.strictEqual(MD.selectionGrid('只有一行'), null);
+  assert.strictEqual(MD.selectionGrid('一段普通文字\n另一段普通文字'), null);
+  assert.strictEqual(MD.selectionGrid('| a | b |\n| --- | --- |\n| 1 | 2 |'), null);
+  /* 认出来的网格都能写成合法 Markdown，且不丢列 */
+  const out = MD.tableToMd(json.grid, []);
+  assert.strictEqual(out.split('\n')[0], '| name | ip | user |');
+  assert.strictEqual(MD.tableBlocks(out).length, 1);
 });
 
 t('嵌套列表与任务清单', () => {
@@ -2974,7 +3070,11 @@ function searchData() {
       { id: 'l1', projectId: 'p1', kind: 'issue', status: 'open', date: '2026-11-09', title: '策略未生效', detail: 'NAT 不通', solution: '', owner: '孙浩' },
       { id: 'l2', projectId: 'p1', kind: 'todo', status: 'open', date: '2026-11-09', title: '补齐验收单', detail: '', owner: '' },
       { id: 'l3', projectId: 'p1', kind: 'note', status: 'open', date: '2026-11-09', title: '机房准入备忘', detail: '', owner: '' },
-      { id: 'l4', projectId: 'p1', kind: 'work', status: 'resolved', date: '2026-11-09', title: '补发 IPS 升级包', detail: '客户已确认收到', owner: '' }
+      { id: 'l4', projectId: 'p1', kind: 'work', status: 'resolved', date: '2026-11-09', title: '补发 IPS 升级包', detail: '客户已确认收到', owner: '' },
+      /* 外部支持单已并入问题：带 ticket 的 log 同时进 issue / ticket 两个桶 */
+      { id: 'l5', projectId: 'p1', assetId: 'a1', kind: 'issue', status: 'open', date: '2026-11-09', title: '板卡告警', detail: '槽位2 异常',
+        solution: '', owner: '', updates: [{ text: '已远程收集诊断' }],
+        ticket: { no: 'CASE-H3C-001', vendor: 'H3C', contact: '李工', chatName: '', type: 'fault', openedAt: 0, closedAt: 0 } }
     ],
     resources: [
       { id: 'r1', title: '堡垒机跳板地址', kind: 'link', url: 'https://jumphost', note: '运维入口', group: '运维', body: '' }
@@ -2985,7 +3085,7 @@ function searchData() {
     batches: [{ id: 'b1', month: '2026-11', managerName: '王经理', status: 'sent', planIds: ['pl1'] }],
     knowledge: [{ id: 'k1', projectId: 'p1', category: 'case', title: '防火墙 NAT 排障', summary: '摘要', body: '正文', tags: ['NAT', '排障'], updatedAt: 1700000000000 }],
     attachments: [{ id: 'at1', name: '拓扑图.pdf', size: 1024, kind: 'pdf', note: '最终版', links: [{ type: 'project', id: 'p1' }] }],
-    tickets: [{ id: 't1', projectId: 'p1', assetId: 'a1', no: 'CASE-H3C-001', vendor: 'H3C', contact: '李工', type: 'fault', status: 'open', title: '板卡告警', detail: '槽位2 异常', resolution: '', updates: [{ text: '已远程收集诊断', status: 'open' }] }]
+    tickets: []  // 旧表已停用：外部单只在 logs[].ticket 里
   };
 }
 function searchEnv(d) {
@@ -3060,12 +3160,17 @@ t('人员按工号 / 部门 / 电话命中', () => {
   assert.equal(SearchLogic.hits(d, '13800001111', e).person.length, 1);
 });
 
-t('设备按 SN / IP / 授权文本命中', () => {
+t('设备按 SN / IP / 授权文本命中，detail 带 SN 与 HASH', () => {
   const d = searchData();
   const e = searchEnv(d);
   assert.equal(SearchLogic.hits(d, 'xh-hw-001', e).asset.length, 1);
   assert.equal(SearchLogic.hits(d, '10.0.0.1', e).asset.length, 1);
   assert.equal(SearchLogic.hits(d, 'CERT-42', e).asset.length, 1, '注入的 License 搜索文本参与命中');
+  const hit = SearchLogic.hits(d, 'H1', e).asset[0];
+  const kv = Object.fromEntries((hit.detail || []).map(x => [x.k, x.v]));
+  assert.equal(kv['序列号 SN'], 'XH-HW-001');
+  assert.equal(kv['硬件 HASH'], 'H1');
+  assert.equal(kv['关联项目'], '防火墙割接');
 });
 
 t('账号 / 批次 / 知识（含标签）/ 交付物（含关联名）命中', () => {
@@ -3076,9 +3181,15 @@ t('账号 / 批次 / 知识（含标签）/ 交付物（含关联名）命中', 
   assert.equal(SearchLogic.hits(d, '排障', e).knowledge.length, 1);
   assert.equal(SearchLogic.hits(d, '最终版', e).attach.length, 1);
   assert.equal(SearchLogic.hits(d, '防火墙割接', e).attach.length, 1, '交付物按关联实体名命中');
+  const acc = SearchLogic.hits(d, 'waf', e).account[0];
+  const kv = Object.fromEntries((acc.detail || []).map(x => [x.k, x.v]));
+  assert.equal(kv['平台 / 系统'], 'WAF 控制台');
+  assert.equal(kv['账号'], 'admin');
+  assert.equal(kv['权限'], '系统管理员');
+  assert.ok(!JSON.stringify(acc.detail).match(/credential|密码|password/i), '纯逻辑层不带凭据字段');
 });
 
-t('支持单按工单号 / 厂商 / 对接人 / 跟进文本 / 关联项目与设备命中', () => {
+t('支持单按工单号 / 厂商 / 对接人 / 跟进文本 / 关联项目与设备命中（新：logs[].ticket）', () => {
   const d = searchData();
   const e = searchEnv(d);
   assert.equal(SearchLogic.hits(d, 'case-h3c-001', e).ticket.length, 1);
@@ -3087,6 +3198,13 @@ t('支持单按工单号 / 厂商 / 对接人 / 跟进文本 / 关联项目与�
   assert.equal(SearchLogic.hits(d, '收集诊断', e).ticket.length, 1);
   assert.equal(SearchLogic.hits(d, '防火墙割接', e).ticket.length, 1);
   assert.equal(SearchLogic.hits(d, 'XH-HW-001', e).ticket.length, 1, '按关联设备 SN 命中支持单');
+  const hit = SearchLogic.hits(d, 'case-h3c-001', e).ticket[0];
+  assert.equal(hit.id, 'l5', 'ticket 桶的 id 就是问题 id，点开走同一个详情');
+  const kv = Object.fromEntries((hit.detail || []).map(x => [x.k, x.v]));
+  assert.equal(kv['工单号'], 'CASE-H3C-001');
+  assert.equal(kv['状态'], '待处理', '状态走问题的 LOG_STATUS，不再是旧 TICKET_STATUS');
+  assert.equal(SearchLogic.hits(d, '板卡告警', e).issue.length, 1, '按标题搜同时进 issue 桶（同一条问题）');
+  assert.equal(SearchLogic.hits(d, '板卡告警', e).ticket.length, 1, '按标题搜也进 ticket 桶');
 });
 
 t('无命中返回全空分组', () => {
@@ -3111,11 +3229,17 @@ function tlData() {
   return {
     projects: [{ id: 'p1', name: '割接' }],
     plans: [{ id: 'pl1', projectId: 'p1', date: '2026-11-10', period: 'morning', status: 'done', title: '割接前检查', createdAt: 100, completedAt: 200 }],
-    logs: [{ id: 'l1', projectId: 'p1', date: '2026-11-09', kind: 'issue', status: 'resolved', title: '策略未生效', updates: [{ at: 300, text: '已修复'.repeat(20), status: 'resolved' }] }],
+    logs: [
+      { id: 'l1', projectId: 'p1', date: '2026-11-09', kind: 'issue', status: 'resolved', title: '策略未生效', updates: [{ at: 300, text: '已修复'.repeat(20), status: 'resolved' }] },
+      /* 外部支持单并入问题：带 ticket 的 log，一条记录 + 一条跟进 */
+      { id: 'l2', projectId: 'p1', date: '2026-11-09', kind: 'issue', status: 'open', title: '板卡告警',
+        openedAt: 700, updates: [{ at: 800, text: '跟进', status: 'open' }],
+        ticket: { no: '', vendor: 'H3C', type: 'fault', openedAt: 700, closedAt: 0, contacts: [], fromTicket: '' } }
+    ],
     assets: [{ id: 'a1', projectId: 'p1', sn: 'XH-1', model: 'F5000', stageLog: [{ date: '2026-11-05', from: 'toMount', to: 'installing' }], licenses: [{ name: 'lic-1.lic', uploadedAt: 400, expireAt: '2027-01-01' }] }],
     attachments: [{ id: 'at1', name: '拓扑.pdf', kind: 'pdf', size: 999, uploadedAt: 500, links: [{ type: 'project', id: 'p1' }] }],
     knowledge: [{ id: 'k1', projectId: 'p1', category: 'case', title: '排障笔记', updatedAt: 600 }],
-    tickets: [{ id: 't1', projectId: 'p1', type: 'fault', status: 'open', title: '板卡告警', no: '', vendor: 'H3C', openedAt: 700, updates: [{ at: 800, text: '跟进', status: 'open' }] }],
+    tickets: [],  // 旧表已停用：外部单只在 logs[].ticket 里
     events: [{ at: 900, subjectType: 'project', subjectId: 'p1', text: '项目已创建', links: [] }]
   };
 }
@@ -3168,7 +3292,7 @@ t('完成安排带上完成时间，未知时段回退全天', () => {
 
 t('支持单无工单号显示未编号', () => {
   const items = TimelineLogic.build(tlData(), 'p1', tlEnv());
-  const t = items.find(x => x.refId === 't1' && x.title.indexOf('登记') === 0);
+  const t = items.find(x => x.refId === 'l2' && x.title.indexOf('登记') === 0 && x.kind === 'ticket');
   assert.ok(t.sub.indexOf('#未编号') === 0);
 });
 
@@ -3526,6 +3650,62 @@ t('小事流水只用 wf- 前缀，不占用工作安排表格的 wk- 类名', (
   ['wk-row', 'wk-day', 'wk-title', 'wk-acts'].forEach(c => {
     assert.ok(!new RegExp('\\.' + c + '\\s*\\{').test(css), '样式里残留了已弃用的 .' + c);
   });
+});
+
+/* ================= Pinyin ================= */
+group('Pinyin · 拼音检索（首字母 / 全拼 / 多音字姓氏）');
+const PY = require(path.join(ROOT, 'pinyin.js'));
+
+t('单个汉字转无声调拼音，生僻字不报错', () => {
+  assert.equal(PY.ofChar('徐'), 'xu');
+  assert.equal(PY.ofChar('子'), 'zi');
+  assert.equal(PY.ofChar('A'), '', '英文不该被当成汉字');
+  assert.equal(PY.ofChar('\uE000'), '', '私用区字符也该安静返回空串');
+});
+
+t('姓名 → 首字母缩写 + 全拼', () => {
+  const p = PY.of('徐子君');
+  assert.equal(p.ini, 'xzj');
+  assert.equal(p.full, 'xuzijun');
+});
+
+t('检索索引同时含中文、缩写、全拼，三种打法都能 indexOf 到', () => {
+  const idx = PY.index('徐子君');
+  assert.ok(idx.includes('徐子君'), '原文要在');
+  assert.ok(idx.includes(' xzj'), '首字母要在');
+  assert.ok(idx.includes('xuzijun'), '全拼要在');
+  assert.ok(PY.index('运维部').includes('ywb'));
+});
+
+t('工号 / 英文原样保留，标点丢掉（MAN-01 → man01）', () => {
+  const p = PY.of('MAN-01');
+  assert.equal(p.full, 'man01');
+  assert.equal(p.ini, 'man01');
+  assert.equal(PY.of('徐子君(Mangmang)').ini, 'xzjmangmang');
+});
+
+t('多音字姓氏按姓氏读音：单田芳 → stf / shantianfang', () => {
+  const p = PY.ofName('单田芳');
+  assert.equal(p.ini, 'stf');
+  assert.equal(p.full, 'shantianfang');
+  /* 覆盖只走「姓名」这条通道，普通文字仍按常规读音（单元 → danyuan） */
+  assert.equal(PY.of('单元').ini, 'dy');
+  assert.equal(PY.of('单元').full, 'danyuan');
+});
+
+t('空串 / null 不炸，返回空索引', () => {
+  assert.equal(PY.index(''), '');
+  assert.equal(PY.index(null), '');
+  assert.deepEqual(PY.of(null), { full: '', ini: '' });
+});
+
+t('缓存命中不改变结果（同一段文字两次一致）', () => {
+  const a = PY.index('广州农商行');
+  const b = PY.index('广州农商行');
+  assert.equal(a, b);
+  /* 多音词按词读：商行 = shang hang，所以首字母是 gznsh 而不是 gznsx */
+  assert.ok(a.includes('gznsh'), '广州农商行 → gznsh：' + a);
+  assert.ok(PY.index('重庆分公司').includes('cqfgs'), '重庆 = chong qing，不是 zhong');
 });
 
 /* ================= 汇总 ================= */

@@ -124,9 +124,13 @@ function cleanup() {
     })()`);
     check(projTbl.n >= 3 && projTbl.titles.some(t => /客户名称/.test(t)),
       '项目表格的客户 / 经理单元格也有复制按钮');
+    /* 表格按「最近活动」倒序，第一行不一定就是 DATA.projects[0]：
+       这里按项目 id 定位到那一行再复制，断言才对得上「这一行的客户名称」。 */
     await clickCopy(`(() => {
-      const b = Array.from(document.querySelectorAll('#content .project-table .cp-btn'))
-        .find(x => /客户名称/.test(x.title));
+      const id = DATA.projects[0].id;
+      const row = Array.from(document.querySelectorAll('#content .project-table tbody tr'))
+        .find(tr => { const b = tr.querySelector('.proj-open'); return b && b.dataset.id === id; });
+      const b = row && Array.from(row.querySelectorAll('.cp-btn')).find(x => /客户名称/.test(x.title));
       if (b) b.click();
     })()`);
     check((await copied()).indexOf((await ev(`DATA.projects[0].client.company`))) >= 0,
@@ -153,8 +157,8 @@ function cleanup() {
       const btns = Array.from(document.querySelectorAll('#content .asset-table .cp-btn'));
       return { n: btns.length, titles: btns.map(b => b.title) };
     })()`);
-    check(assetTbl.n >= 4 && assetTbl.titles.some(t => /序列号/.test(t)),
-      '资产表格的 SN / 型号 / 资产编号 / 位置 IP 都有复制按钮');
+    check(assetTbl.n >= 4 && assetTbl.titles.some(t => /序列号/.test(t)) && assetTbl.titles.some(t => /HASH/.test(t)),
+      '资产表格的 SN / 硬件 HASH / 型号 / 位置 IP 都有复制按钮');
     await clickCopy(`(() => {
       const b = Array.from(document.querySelectorAll('#content .asset-table .cp-btn'))
         .find(x => /序列号/.test(x.title));

@@ -396,7 +396,7 @@ async function stopServer(child) {
       await stopServer(server.child);
       server = await startServer(dir);
       assert.equal((await server.request('/api/health')).json.dataVersion, 4);
-      assert.equal((await server.request('/api/migration/batches/batch', 'GET', undefined, A)).status, 401, 'old session does not survive restart');
+      assert.equal((await server.request('/api/migration/batches/batch', 'GET', undefined, A)).status, 200, 'old session survives restart (otherwise in-page images turn into broken placeholders)');
       const newAdmin = await server.login('admin', 'test-admin-password');
       const resumed = await server.request('/api/migration/batches/batch', 'GET', undefined, { Cookie: newAdmin });
       assert.equal(resumed.json.state, 'committed'); assert.equal(resumed.json.version, 3);

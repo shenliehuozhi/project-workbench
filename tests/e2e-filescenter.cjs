@@ -157,7 +157,8 @@ function cleanup() {
         stat: (row.querySelector('.fc-stat-row') || {}).textContent || '',
         text: row.textContent,
         openPath: open ? open.dataset.path : '',
-        back: !!row.querySelector('[data-action="files-browse-root"]')
+        back: !!row.querySelector('[data-action="files-browse-root"]'),
+        up: !!row.querySelector('.fc-acts [data-action="files-browse"]')
       };
     })()`);
     check(subClicked && subClicked.path === SUB, '点子文件夹后当前路径进到下一级：' + (subClicked && subClicked.path));
@@ -166,6 +167,31 @@ function cleanup() {
     check(subClicked && /平面图\.dwg/.test(subClicked.text), '子目录里的文件名列出来了');
     check(subClicked && subClicked.openPath === SUB, '「打开这一级」指向当前子目录，不是项目根目录');
     check(subClicked && subClicked.back, '深入后能一键返回根目录');
+    check(subClicked && subClicked.up, '深入后底部出现「上一级」按钮');
+
+    /* 2b2. 上一级：回到父目录，不是一路退回根目录 */
+    const upOne = await ev(`(async () => {
+      const pid = DATA.projects[0].id, sel = '[data-fc-project="' + pid + '"]';
+      const btn = document.querySelector(sel + ' .fc-acts [data-action="files-browse"]');
+      const target = btn ? btn.dataset.path : '';
+      const text = btn ? btn.textContent.trim() : '';
+      btn.click();
+      await new Promise(r => setTimeout(r, 150));
+      const row = document.querySelector(sel);
+      return { target, text, path: (row.querySelector('.fc-path') || {}).textContent || '' };
+    })()`);
+    check(upOne.target === PROBE && /上一级/.test(upOne.text) && upOne.path === PROBE,
+      '「上一级」回到父目录：' + JSON.stringify(upOne));
+    /* 再深入一次，留给下面的「返回根目录」用例 */
+    await ev(`(async () => {
+      const pid = DATA.projects[0].id, sel = '[data-fc-project="' + pid + '"]';
+      const btn = document.querySelector(sel + ' [data-action="files-browse"]');
+      if (btn) btn.click();
+      await new Promise(r => setTimeout(r, 150));
+      return true;
+    })()`);
+    await waitFor(async () => await ev(`!!fcScan.byPath[${JSON.stringify(SUB.toLowerCase())}] && !fcScan.pending`),
+      '再次深入后子目录扫描完成', 20000);
 
     const backHome = await ev(`(async () => {
       const pid = DATA.projects[0].id, sel = '[data-fc-project="' + pid + '"]';
@@ -176,6 +202,11 @@ function cleanup() {
     })()`);
     check(backHome.path === PROBE, '「返回根目录」回到项目登记的文件夹');
     check(backHome.crumbs === 0, '回到根目录后面包屑消失');
+    const upAtRoot = await ev(`(() => {
+      const pid = DATA.projects[0].id, sel = '[data-fc-project="' + pid + '"]';
+      return !!document.querySelector(sel + ' .fc-acts [data-action="files-browse"]');
+    })()`);
+    check(upAtRoot === false, '在根目录时没有「上一级」按钮');
 
     /* 2c. 本地文件也能打开：以前文件行是纯文字，点了没反应 */
     const fileRow = await ev(`(() => {
