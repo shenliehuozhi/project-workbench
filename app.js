@@ -14797,6 +14797,20 @@ function fcSummaryHtml(rows) {
 /* 搜索结果平铺：命中的文件逐条列出，不再把整个项目卡摊开。
    之前搜 .lic 只筛出「含 .lic 的项目」，每个卡里仍列出该项目全部 License，
    人眼分不清哪个才命中——现在每条命中单独一行，并标出所属项目。 */
+/* 命中不一定在文件名上：备注、出处、有效期、证书号、设备 SN 都可能带关键词。
+   找出「命中的是哪一段」，好在平铺行里直接摆出来，别让人以为搜错了。
+   文件名命中时返回 null —— 文件名本身有黄标，不必重复说明。 */
+function fcViaOf(cands, k) {
+  for (let i = 0; i < cands.length; i++) {
+    const c = cands[i], s = String(c.text == null ? '' : c.text);
+    const at = s.toLowerCase().indexOf(k);
+    if (at < 0) continue;
+    if (c.label === '文件名') return null;
+    const from = Math.max(0, at - 16), to = Math.min(s.length, at + k.length + 22);
+    return { label: c.label, text: (from ? '…' : '') + s.slice(from, to) + (to < s.length ? '…' : '') };
+  }
+  return null;
+}
 function fcSearchHits(rows) {
   const k = String(state.filesKeyword || '').trim().toLowerCase();
   if (!k) return null;
@@ -14808,33 +14822,55 @@ function fcSearchHits(rows) {
     let any = false;
     row.atts.forEach(a => {
       const src = row.srcOf && row.srcOf[a.id];
-      const hay = [a.name, a.note || '', src ? fcSrcLabel(src.type, src.id) : ''].join(' ').toLowerCase();
-      if (hay.indexOf(k) >= 0) { files.push({ kind: 'att', row, a, src }); any = true; }
+      const srcText = src ? fcSrcLabel(src.type, src.id) : '';
+      const hay = [a.name, a.note || '', srcText].join(' ').toLowerCase();
+      if (hay.indexOf(k) >= 0) {
+        files.push({ kind: 'att', row, a, src,
+          via: fcViaOf([{ label: '文件名', text: a.name }, { label: '备注', text: a.note }, { label: '出处', text: srcText }], k) });
+        any = true;
+      }
     });
     row.lics.forEach(x => {
-      const l = x.lic;
-      const hay = [l.name, l.note || '', l.expireAt || '', (l.parsed && l.parsed.certId) || '',
-        x.asset ? (x.asset.sn + ' ' + x.asset.model) : ''].join(' ').toLowerCase();
-      if (hay.indexOf(k) >= 0) { files.push({ kind: 'lic', row, x }); any = true; }
+      const l = x.lic, cert = (l.parsed && l.parsed.certId) || '';
+      const dev = x.asset ? (x.asset.sn + ' ' + x.asset.model) : '';
+      const hay = [l.name, l.note || '', l.expireAt || '', cert, dev].join(' ').toLowerCase();
+      if (hay.indexOf(k) >= 0) {
+        files.push({ kind: 'lic', row, x,
+          via: fcViaOf([{ label: '文件名', text: l.name }, { label: '备注', text: l.note },
+            { label: '有效期', text: l.expireAt }, { label: '证书号', text: cert }, { label: '设备', text: dev }], k) });
+        any = true;
+      }
     });
     /* 只有项目本身命中（项目名 / 客户 / 编号 / 路径），没有具体文件命中时，列一条项目结果 */
     if (projectMatched && !any) projects.push({ row });
   });
   return { files, projects };
 }
-function fcHitItemProj(row) {
+function fcHitItemProj(row, ghost) {
+  const inner = '<span class="fc-hit-proj-name">' + fcHi(row.p.name) + '</span>';
+  if (ghost) return '<span class="fc-hit-proj fc-hit-proj-ghost" aria-hidden="true">' + icon('folder') + inner + '</span>';
   return '<button type="button" class="fc-hit-proj" data-action="open-entity" data-type="project" data-id="' +
-    esc(row.p.id) + '" title="所属项目：' + esc(row.p.name) + '">' + icon('folder') +
-    '<span class="fc-hit-proj-name">' + fcHi(row.p.name) + '</span></button>';
+    esc(row.p.id) + '" title="所属项目：' + esc(row.p.name) + '">' + icon('folder') + inner + '</button>';
+}
+function fcHitViaHtml(via) {
+  if (!via) return '';
+  return '<span class="fc-hit-via" title="这条因为' + esc(via.label) + '命中">' +
+    esc(via.label) + '：' + fcHi(via.text) + '</span>';
 }
 function fcHitListHtml(rows) {
   const hits = fcSearchHits(rows);
   const total = hits.files.length + hits.projects.length;
   if (!total) return '<div class="empty" style="padding:22px"><b>没有命中的文件</b>换个关键词，或把筛选切回「全部」</div>';
   const MAX = 300;
+  let lastPid = '';
   const fileRows = hits.files.slice(0, MAX).map(h => {
     const line = h.kind === 'att' ? fcAttLine(h.a, h.src) : fcLicLine(h.x);
-    return '<div class="fc-hit-item" data-fc-project="' + esc(h.row.p.id) + '">' + fcHitItemProj(h.row) + line + '</div>';
+    /* 同项目连续的命中只标一次项目名：重复贴同一个名字纯占地方。
+       用不可见的等宽占位撑住列宽，后面的文件行就不会左右错位。 */
+    const ghost = h.row.p.id === lastPid;
+    lastPid = h.row.p.id;
+    return '<div class="fc-hit-item" data-fc-project="' + esc(h.row.p.id) + '">' +
+      fcHitItemProj(h.row, ghost) + line + fcHitViaHtml(h.via) + '</div>';
   }).join('');
   const projRows = hits.projects.slice(0, MAX).map(h =>
     '<div class="fc-hit-item" data-fc-project="' + esc(h.row.p.id) + '">' + fcHitItemProj(h.row) +

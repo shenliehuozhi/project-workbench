@@ -162,6 +162,32 @@ function cleanup() {
       '命中的 .lic 片段被高亮标出（' + localHit.hit.marks + ' 处）');
     check(/命中\s*\d+\s*条/.test(localHit.hit.summary), '统计行改成命中条数：' + localHit.hit.summary.slice(0, 40));
 
+    /* 命中来自备注时要看得见「为什么命中」；同一项目连续命中只标一次项目名 */
+    const viaCase = await ev(`(async () => {
+      const p = DATA.projects[0], kw = 'ZZ命中测试', ids = ['fc-via-1','fc-via-2'];
+      ids.forEach((id, i) => DATA.attachments.push({ id, name: '无关文件' + i + '.docx', size: 900,
+        type: '', kind: 'doc', note: '这里写了 ' + kw + ' 的说明', uploadedAt: Date.now(), demo: true,
+        links: [{ type: 'project', id: p.id }] }));
+      await save(); state.view = 'files'; state.filesKeyword = kw; fcRefreshList();
+      const items = Array.from(document.querySelectorAll('.fc-hit-item'));
+      const out = {
+        n: items.length,
+        viaTexts: items.map(x => (x.querySelector('.fc-hit-via') || {}).textContent || ''),
+        marks: items.map(x => Array.from(x.querySelectorAll('.fc-hit-via mark.fc-hit')).map(m => m.textContent)),
+        realProj: document.querySelectorAll('.fc-hit-item .fc-hit-proj:not(.fc-hit-proj-ghost)').length,
+        ghost: document.querySelectorAll('.fc-hit-item .fc-hit-proj-ghost').length
+      };
+      state.filesKeyword = '';
+      DATA.attachments = DATA.attachments.filter(a => ids.indexOf(a.id) < 0);
+      await save(); fcRefreshList();
+      return out;
+    })()`);
+    check(viaCase.n === 2 && viaCase.viaTexts.every(t => /备注：/.test(t)),
+      '命中备注时行尾直接摆出「备注：…」：' + JSON.stringify(viaCase.viaTexts));
+    check(viaCase.marks.every(m => m.indexOf('ZZ命中测试') >= 0), '摆出的命中片段同样高亮关键词');
+    check(viaCase.realProj === 1 && viaCase.ghost === 1,
+      '同项目连续命中只标一次项目名，第二条留等宽占位（' + viaCase.realProj + ' 实 / ' + viaCase.ghost + ' 占）');
+
     /* 点路径弹窗看文件：文件名 / 子文件夹都在弹窗里 */
     const modalNames = await ev(`(async () => {
       document.querySelector('[data-fc-project="' + DATA.projects[0].id + '"] .fc-path').click();

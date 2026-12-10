@@ -6495,6 +6495,15 @@ html[data-theme="dark"] .fc-hit, body.dark .fc-hit { background: #a97b16; color:
 .fc-hit-proj:hover { text-decoration: underline; }
 .fc-hit-proj > svg { flex: 0 0 13px; width: 13px; height: 13px; }
 .fc-hit-proj-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 同项目连续命中：留同宽占位撑住列宽，只把项目名显示在第一行 */
+.fc-hit-proj-ghost { visibility: hidden; pointer-events: none; cursor: default; }
+/* 命中不在文件名上（备注 / 出处 / 证书号 / 设备）时，把命中的那段摆到行尾并高亮 */
+.fc-hit-via {
+  flex: 0 1 auto; min-width: 0; max-width: 34%; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted);
+  border-left: 1px solid var(--border); padding-left: 9px; margin-left: 2px;
+}
+.fc-hit-via mark.fc-hit { font-size: 12px; }
 .fc-summary-hit { color: var(--primary); }
 @media (max-width: 760px) { .fc-hit-proj { min-width: 100px; max-width: 60%; } }
 .fc-fmeta { flex: 0 0 auto; font-size: 12px; color: var(--muted); }
