@@ -192,7 +192,7 @@ function cleanup() {
       el.value = ${JSON.stringify(fixture.assetName || 'SN')};
       el.dispatchEvent(new Event('input', { bubbles: true }));
       await new Promise(r => setTimeout(r, 120));
-      return Array.from(document.querySelectorAll('.fc-row')).map(r => r.getAttribute('data-fc-project'));
+      return Array.from(document.querySelectorAll('.fc-hit-item')).map(r => r.getAttribute('data-fc-project'));
     })()`);
     check(searched.indexOf(fixture.pid) >= 0, '按出处（设备 SN）能搜到这个项目：' + JSON.stringify(searched));
 

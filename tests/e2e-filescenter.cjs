@@ -131,30 +131,36 @@ function cleanup() {
     check(/6\.0 KB|6144 B/.test(scanned.stat), '读出了体积（2 KB + 4 KB）');
     check(!/拓扑\.vsdx/.test(scanned.text), '卡片里不再摊开文件名（省空间）');
 
-    /* 搜 License 文件名后缀 .lic：命中项目、命中片段高亮、分组自动摊开；
-       前后空格别让结果归零，乱词不给假结果。 */
+    /* 搜 License 文件名后缀 .lic：命中结果平铺成一条条，每条带所属项目；
+       不再把整个项目卡摊开（那样分不清哪些是命中的）。前后空格别让结果归零，乱词不给假结果。 */
     const localHit = await ev(`(() => {
-      const a = DATA.assets.find(x => (x.licenses || []).some(l => /[.]lic$/i.test(l.name || '')) && x.projectId);
-      const lic = a && a.licenses.find(l => /[.]lic$/i.test(l.name || ''));
-      const out = { lic: lic ? lic.name : '' };
+      const withLic = DATA.assets.filter(x => x.projectId && (x.licenses || []).some(l => /[.]lic$/i.test(l.name || '')));
+      const lic = withLic.length && withLic[0].licenses.find(l => /[.]lic$/i.test(l.name || ''));
+      const out = { lic: lic ? lic.name : '', projCount: withLic.length };
       ['   .lic  ', '根本不存在ZZZ'].forEach((kw, i) => {
         state.filesKeyword = kw; fcRefreshList();
-        out['k' + i] = { rows: document.querySelectorAll('.fc-row').length };
+        out['k' + i] = { items: document.querySelectorAll('.fc-hit-item').length,
+          cards: document.querySelectorAll('.fc-list .fc-row').length };
       });
       state.filesKeyword = '.lic'; fcRefreshList();
       const marks = document.querySelectorAll('.fc-list mark.fc-hit');
-      out.hit = { rows: document.querySelectorAll('.fc-row').length,
-        marks: marks.length, markText: marks.length ? marks[0].textContent : '',
-        licRowOpen: !!document.querySelector('.fc-list .fc-files') };
+      out.hit = { items: document.querySelectorAll('.fc-hit-item').length,
+        cards: document.querySelectorAll('.fc-list .fc-row').length,
+        projLabels: document.querySelectorAll('.fc-hit-item .fc-hit-proj').length,
+        summary: document.getElementById('fcSummary').textContent,
+        marks: marks.length, markText: marks.length ? marks[0].textContent : '' };
       state.filesKeyword = ''; fcRefreshList();
       return out;
     })()`);
     check(!!localHit.lic, '有 .lic 结尾的 License 可用于验证');
-    check(localHit.k0.rows > 0 && localHit.k1.rows === 0,
-      '搜 .lic 命中License项目，乱词不给假结果：' + localHit.k0.rows + ' / ' + localHit.k1.rows + ' 条');
-    check(localHit.hit.rows > 0 && localHit.hit.marks > 0 && localHit.hit.markText === '.lic',
+    check(localHit.k0.items > 0 && localHit.k1.items === 0,
+      '搜 .lic 平铺出命中条目，乱词不给假结果：' + localHit.k0.items + ' / ' + localHit.k1.items + ' 条');
+    check(localHit.k0.cards === 0, '搜索时不再摊开整个项目卡');
+    check(localHit.hit.items >= localHit.projCount && localHit.hit.projLabels === localHit.hit.items,
+      '每条命中单独一行，且都标出所属项目：' + localHit.hit.items + ' 条');
+    check(localHit.hit.marks > 0 && localHit.hit.markText === '.lic',
       '命中的 .lic 片段被高亮标出（' + localHit.hit.marks + ' 处）');
-    check(localHit.hit.licRowOpen, '搜索时 License 分组自动摊开，命中项直接可见');
+    check(/命中\s*\d+\s*条/.test(localHit.hit.summary), '统计行改成命中条数：' + localHit.hit.summary.slice(0, 40));
 
     /* 点路径弹窗看文件：文件名 / 子文件夹都在弹窗里 */
     const modalNames = await ev(`(async () => {
@@ -314,13 +320,13 @@ function cleanup() {
       el.value = ${JSON.stringify(firstName)};
       el.dispatchEvent(new Event('input', { bubbles: true }));
       await new Promise(r => setTimeout(r, 150));
-      return document.querySelectorAll('.fc-row').length;
+      return document.querySelectorAll('.fc-hit-item').length;
     })()`);
-    check(hit >= 1 && hit < await ev(`DATA.projects.length`), '搜索把列表收窄到命中项（' + hit + ' 行）');
+    check(hit >= 1 && hit < await ev(`DATA.projects.length`), '搜索把列表收窄到命中项（' + hit + ' 条）');
     check(await ev(`document.getElementById('fcSearch').value`) === firstName, '搜索框内容没有被重绘冲掉');
     const fcSummaryText = await ev(`document.getElementById('fcSummary').textContent`);
-    check(fcSummaryText.indexOf(hit + ' 个项目') >= 0,
-      '顶部统计跟着搜索走，不再固定报全量（显示 ' + fcSummaryText.slice(0, 30) + '…）');
+    check(/命中\s*\d+\s*条/.test(fcSummaryText),
+      '顶部统计跟着搜索走，报命中条数（显示 ' + fcSummaryText.slice(0, 30) + '…）');
 
     /* 6. 没归到项目的附件：单独一块，不混进项目行 */
     await ev(`(async () => {
@@ -412,9 +418,9 @@ function cleanup() {
       el.value = ${JSON.stringify(licSample.name)};
       el.dispatchEvent(new Event('input', { bubbles: true }));
       await new Promise(r => setTimeout(r, 150));
-      return document.querySelectorAll('.fc-row').length;
+      return document.querySelectorAll('.fc-hit-item').length;
     })()`);
-    check(licSearch >= 1 && licSearch < await ev(`DATA.projects.length`), '按 License 文件名能搜到项目');
+    check(licSearch >= 1 && licSearch < await ev(`DATA.projects.length`), '按 License 文件名能平铺出命中条目');
 
     /* 10. 真实（非示例）License 要有预览 / 下载；设备没归项目时进孤儿区 */
     await ev(`(async () => {

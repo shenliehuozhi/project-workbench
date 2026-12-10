@@ -14738,6 +14738,17 @@ function fcSummaryHtml(rows) {
   /* 统计必须跟着当前搜索 / 筛选走：以前固定读 fcRows()，筛到 1 个项目时
      顶上还写着「80 个项目、xx 份附件」，和底下的列表完全对不上。 */
   const all = Array.isArray(rows) ? rows : fcRows();
+  /* 搜索时列表已经平铺成命中条目，统计也跟着换成「命中几份文件」，
+     别再说「10 个项目 / 100 份 License」——那说的是筛出的项目总账，不是命中数。 */
+  if (String(state.filesKeyword || '').trim()) {
+    const hits = fcSearchHits(all);
+    const n = hits.files.length + hits.projects.length;
+    const bits = ['命中 <b>' + n + '</b> 条'];
+    if (hits.files.length) bits.push(hits.files.length + ' 份文件');
+    if (hits.projects.length) bits.push(hits.projects.length + ' 个项目');
+    bits.push('平铺显示，点项目名可看详情');
+    return '<div class="fc-summary fc-summary-hit">' + bits.join('<span class="fc-dot">·</span>') + '</div>';
+  }
   const withLocal = all.filter(r => r.hasLocal).length;
   const ids = new Set();
   let attBytes = 0;
@@ -14783,7 +14794,58 @@ function fcSummaryHtml(rows) {
   return '<div class="fc-summary">' + bits.join('<span class="fc-dot">·</span>') + '</div>' +
     (rows.length ? '' : '<div class="empty" style="padding:22px"><b>没有匹配的项目</b>换个关键词，或把筛选切回「全部」</div>');
 }
+/* 搜索结果平铺：命中的文件逐条列出，不再把整个项目卡摊开。
+   之前搜 .lic 只筛出「含 .lic 的项目」，每个卡里仍列出该项目全部 License，
+   人眼分不清哪个才命中——现在每条命中单独一行，并标出所属项目。 */
+function fcSearchHits(rows) {
+  const k = String(state.filesKeyword || '').trim().toLowerCase();
+  if (!k) return null;
+  const files = [], projects = [];
+  rows.forEach(row => {
+    /* 匹配口径必须和 fcHit 一致，否则会出现「项目通过了筛选、平铺却一条都没有」 */
+    const projectMatched = [row.p.name, row.p.code, (row.p.client || {}).company, row.path]
+      .join(' ').toLowerCase().indexOf(k) >= 0;
+    let any = false;
+    row.atts.forEach(a => {
+      const src = row.srcOf && row.srcOf[a.id];
+      const hay = [a.name, a.note || '', src ? fcSrcLabel(src.type, src.id) : ''].join(' ').toLowerCase();
+      if (hay.indexOf(k) >= 0) { files.push({ kind: 'att', row, a, src }); any = true; }
+    });
+    row.lics.forEach(x => {
+      const l = x.lic;
+      const hay = [l.name, l.note || '', l.expireAt || '', (l.parsed && l.parsed.certId) || '',
+        x.asset ? (x.asset.sn + ' ' + x.asset.model) : ''].join(' ').toLowerCase();
+      if (hay.indexOf(k) >= 0) { files.push({ kind: 'lic', row, x }); any = true; }
+    });
+    /* 只有项目本身命中（项目名 / 客户 / 编号 / 路径），没有具体文件命中时，列一条项目结果 */
+    if (projectMatched && !any) projects.push({ row });
+  });
+  return { files, projects };
+}
+function fcHitItemProj(row) {
+  return '<button type="button" class="fc-hit-proj" data-action="open-entity" data-type="project" data-id="' +
+    esc(row.p.id) + '" title="所属项目：' + esc(row.p.name) + '">' + icon('folder') + fcHi(row.p.name) + '</button>';
+}
+function fcHitListHtml(rows) {
+  const hits = fcSearchHits(rows);
+  const total = hits.files.length + hits.projects.length;
+  if (!total) return '<div class="empty" style="padding:22px"><b>没有命中的文件</b>换个关键词，或把筛选切回「全部」</div>';
+  const MAX = 300;
+  const fileRows = hits.files.slice(0, MAX).map(h => {
+    const line = h.kind === 'att' ? fcAttLine(h.a, h.src) : fcLicLine(h.x);
+    return '<div class="fc-hit-item" data-fc-project="' + esc(h.row.p.id) + '">' + fcHitItemProj(h.row) + line + '</div>';
+  }).join('');
+  const projRows = hits.projects.slice(0, MAX).map(h =>
+    '<div class="fc-hit-item" data-fc-project="' + esc(h.row.p.id) + '">' + fcHitItemProj(h.row) +
+      '<div class="fc-file"><span class="fc-fname">' + fcHi(h.row.p.name || '未命名项目') + '</span>' +
+      ((h.row.p.client || {}).company ? '<span class="fc-src">' + esc(h.row.p.client.company) + '</span>' : '') +
+      '<span class="fc-fmeta">项目</span></div></div>').join('');
+  const more = total > MAX
+    ? '<div class="fc-more">命中 ' + total + ' 条，这里只列出前 ' + MAX + ' 条；换个更具体的关键词缩小范围</div>' : '';
+  return '<div class="fc-hit-list">' + fileRows + projRows + more + '</div>';
+}
 function fcListHtml(rows) {
+  if (String(state.filesKeyword || '').trim()) return fcHitListHtml(rows);
   return rows.length ? rows.map(fcRowHtml).join('') : '';
 }
 function fcOrphanHtml() {
