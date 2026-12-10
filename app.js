@@ -14824,7 +14824,8 @@ function fcSearchHits(rows) {
 }
 function fcHitItemProj(row) {
   return '<button type="button" class="fc-hit-proj" data-action="open-entity" data-type="project" data-id="' +
-    esc(row.p.id) + '" title="所属项目：' + esc(row.p.name) + '">' + icon('folder') + fcHi(row.p.name) + '</button>';
+    esc(row.p.id) + '" title="所属项目：' + esc(row.p.name) + '">' + icon('folder') +
+    '<span class="fc-hit-proj-name">' + fcHi(row.p.name) + '</span></button>';
 }
 function fcHitListHtml(rows) {
   const hits = fcSearchHits(rows);
