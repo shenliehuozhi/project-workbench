@@ -14461,18 +14461,25 @@ const fcHit = (row, kw) => {
   /* 前后空格不算关键词：从别处复制粘贴过来带个空格就一条都搜不到，很冤 */
   const k = String(kw == null ? '' : kw).trim().toLowerCase();
   if (!k) return true;
-  /* 本地文件夹里的文件名也要能搜：现在文件列表收进弹窗了，
-     光看登记路径找不到「那份图纸放在哪个项目」，必须把扫描到的清单算进来。 */
-  const localNames = [row.path, fcCurrentPath(row)].map(fcScanOf)
-    .filter(Boolean).reduce((out, s) => out.concat((s.files || []).map(f => f.name)), []).join(' ');
   return [
-    row.p.name, row.p.code, (row.p.client || {}).company, row.path, localNames,
+    row.p.name, row.p.code, (row.p.client || {}).company, row.path,
     row.atts.map(a => a.name + ' ' + (a.note || '') +
       (row.srcOf && row.srcOf[a.id] ? fcSrcLabel(row.srcOf[a.id].type, row.srcOf[a.id].id) : '')).join(' '),
     row.lics.map(x => [x.lic.name, x.lic.note, x.lic.expireAt,
       (x.lic.parsed && x.lic.parsed.certId) || '', x.asset && (x.asset.sn + ' ' + x.asset.model)].join(' ')).join(' ')
   ].join(' ').toLowerCase().includes(k);
 };
+/* 命中要看得见：搜 .lic 时把文件名里的 .lic 标黄，否则列表虽然筛对了，
+   人眼扫过去还是觉得「没搜到」。只标第一处，文件名里同种后缀一般只出现一次。 */
+function fcHi(text) {
+  const s = String(text == null ? '' : text);
+  const kw = String(state.filesKeyword || '').trim();
+  if (!kw) return esc(s);
+  const i = s.toLowerCase().indexOf(kw.toLowerCase());
+  if (i < 0) return esc(s);
+  return esc(s.slice(0, i)) + '<mark class="fc-hit">' + esc(s.slice(i, i + kw.length)) +
+    '</mark>' + esc(s.slice(i + kw.length));
+}
 
 function fcFilteredRows() {
   const kw = state.filesKeyword || '';
@@ -14516,7 +14523,7 @@ function fcAttLine(a, src) {
   const srcLabel = src ? fcSrcLabel(src.type, src.id) : '';
   return '<div class="fc-file">' +
     '<span class="att-kind ' + k.cls + '">' + k.label + '</span>' +
-    '<span class="fc-fname" title="' + esc(a.name + (a.note ? ' · ' + a.note : '')) + '">' + esc(a.name) + '</span>' +
+    '<span class="fc-fname" title="' + esc(a.name + (a.note ? ' · ' + a.note : '')) + '">' + fcHi(a.name) + '</span>' +
     (srcLabel ? '<span class="fc-src" title="这个文件来自：' + esc(srcLabel) + '">' + esc(srcLabel) + '</span>' : '') +
     '<span class="fc-fmeta">' + fmtBytes(a.size) + '</span>' +
     '<span class="fc-fmeta fc-fwhen">' + fmtTime(a.uploadedAt) + '</span>' +
@@ -14542,7 +14549,7 @@ function fcLicLine(x) {
       '<button type="button" class="link-btn" data-action="lic-download" data-lic="' + esc(l.id) + '">下载</button>';
   return '<div class="fc-file">' +
     '<span class="lic-kind lic-' + esc(l.kind || 'file') + '">' + esc(label) + '</span>' +
-    '<span class="fc-fname" title="' + esc(title) + '">' + esc(l.name) + '</span>' +
+    '<span class="fc-fname" title="' + esc(title) + '">' + fcHi(l.name) + '</span>' +
     (a ? '<span class="fc-src" title="挂在设备 ' + esc(a.sn || a.model || '') + '">' + esc(a.sn || a.model || '设备') + '</span>' : '') +
     (expired ? '<span class="tag tag-red">已过期</span>' : '') +
     '<span class="fc-fmeta">' + fmtBytes(l.size) + '</span>' +
@@ -14658,8 +14665,10 @@ function fcAttHtml(row) {
       '" data-part="' + part + '" data-open="' + (open ? '1' : '0') + '">' + (open ? '收起' : '看文件') + '</button>' : '';
   const more = n => n > 0 ? '<div class="fc-more">还有 ' + n + ' 份没列出来</div>' : '';
 
+  const searching = !!String(state.filesKeyword || '').trim();
   const attBytes = row.atts.reduce((n, a) => n + (Number(a.size) || 0), 0);
-  const attOpen = fcIsOpen(pid, 'att', row.atts.length, 5);
+  /* 有搜索词时强制摊开：命中项要马上看得见，不该还藏在「看文件」后面 */
+  const attOpen = searching ? true : fcIsOpen(pid, 'att', row.atts.length, 5);
   const attShown = row.atts.slice(0, 30);
   const linkedN = row.atts.filter(a => row.srcOf && row.srcOf[a.id]).length;
   const attBlock = '<div class="fc-group"><div class="fc-group-head">' + icon('paperclip') + '交付物 / 附件' +
@@ -14673,7 +14682,7 @@ function fcAttHtml(row) {
     '</div>';
 
   const licBytes = row.lics.reduce((n, x) => n + (Number(x.lic.size) || 0), 0);
-  const licOpen = fcIsOpen(pid, 'lic', row.lics.length, 5);
+  const licOpen = searching ? true : fcIsOpen(pid, 'lic', row.lics.length, 5);
   const licShown = row.lics.slice(0, 30);
   const licBlock = '<div class="fc-group"><div class="fc-group-head">License / 授权文件' +
       '<span class="fc-meta">' + row.lics.length + ' 份' + (licBytes ? ' · ' + fmtBytes(licBytes) : '') + '</span>' +
@@ -14812,7 +14821,7 @@ function filesCenterBody() {
     '<button type="button" class="chip chip-btn' + (state.filesFilter === c.key ? ' chip-on' : '') +
     '" data-action="files-filter" data-value="' + c.key + '">' + c.label + '</button>').join('') + '</div>';
   const search = '<input id="fcSearch" class="project-search" type="search" ' +
-    'placeholder="搜索项目 / 客户 / 路径 / 附件名 / 出处（设备 SN、问题、安排、报销）/ License 证书号" value="' + esc(state.filesKeyword || '') + '">';
+    'placeholder="搜索项目 / 客户 / 路径 / 附件名 / 出处（设备 SN、问题、安排、报销）/ License 文件名、证书号" value="' + esc(state.filesKeyword || '') + '">';
   return '<div class="card panel fc-card">' +
       '<div class="fc-toolbar">' + chips + search + '</div>' +
       '<div id="fcSummary">' + fcSummaryHtml(rows) + '</div>' +

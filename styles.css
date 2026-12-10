@@ -6475,6 +6475,9 @@ html[data-tone="dark"] .hours-merged.is-nohours {
 .fc-fico { flex: 0 0 auto; display: inline-flex; width: 14px; height: 14px; color: var(--muted); }
 .fc-fico svg { width: 14px; height: 14px; }
 .fc-fname { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 搜索命中的片段：标黄加粗，扫一眼就知道这个词匹配上了哪段文件名 */
+.fc-hit { background: #ffe08a; color: #5a3a00; border-radius: 3px; padding: 0 2px; font-weight: 700; }
+html[data-theme="dark"] .fc-hit, body.dark .fc-hit { background: #a97b16; color: #fff6dd; }
 .fc-fmeta { flex: 0 0 auto; font-size: 12px; color: var(--muted); }
 .fc-fwhen { width: 76px; text-align: right; }
 .fc-inline-acts { flex: 0 0 auto; display: inline-flex; gap: 8px; }

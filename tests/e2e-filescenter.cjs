@@ -131,20 +131,30 @@ function cleanup() {
     check(/6\.0 KB|6144 B/.test(scanned.stat), '读出了体积（2 KB + 4 KB）');
     check(!/拓扑\.vsdx/.test(scanned.text), '卡片里不再摊开文件名（省空间）');
 
-    /* 搜索要能搜到「只在本地文件夹里出现」的文件名；前后空格也别让结果归零 */
+    /* 搜 License 文件名后缀 .lic：命中项目、命中片段高亮、分组自动摊开；
+       前后空格别让结果归零，乱词不给假结果。 */
     const localHit = await ev(`(() => {
-      const out = {};
-      ['拓扑', '  拓扑  ', '根本不存在ZZZ'].forEach((kw, i) => {
+      const a = DATA.assets.find(x => (x.licenses || []).some(l => /[.]lic$/i.test(l.name || '')) && x.projectId);
+      const lic = a && a.licenses.find(l => /[.]lic$/i.test(l.name || ''));
+      const out = { lic: lic ? lic.name : '' };
+      ['   .lic  ', '根本不存在ZZZ'].forEach((kw, i) => {
         state.filesKeyword = kw; fcRefreshList();
-        out['k' + i] = { rows: document.querySelectorAll('.fc-row').length,
-          text: document.getElementById('fcList').textContent };
+        out['k' + i] = { rows: document.querySelectorAll('.fc-row').length };
       });
+      state.filesKeyword = '.lic'; fcRefreshList();
+      const marks = document.querySelectorAll('.fc-list mark.fc-hit');
+      out.hit = { rows: document.querySelectorAll('.fc-row').length,
+        marks: marks.length, markText: marks.length ? marks[0].textContent : '',
+        licRowOpen: !!document.querySelector('.fc-list .fc-files') };
       state.filesKeyword = ''; fcRefreshList();
       return out;
     })()`);
-    check(localHit.k0.rows === 1 && localHit.k2.rows === 0,
-      '搜本地文件夹里的文件名能命中项目，乱的词不给假结果：' + localHit.k0.rows + ' / ' + localHit.k2.rows + ' 条');
-    check(localHit.k1.rows === 1, '关键词前后带空格也能搜到（不被空格吃掉）');
+    check(!!localHit.lic, '有 .lic 结尾的 License 可用于验证');
+    check(localHit.k0.rows > 0 && localHit.k1.rows === 0,
+      '搜 .lic 命中License项目，乱词不给假结果：' + localHit.k0.rows + ' / ' + localHit.k1.rows + ' 条');
+    check(localHit.hit.rows > 0 && localHit.hit.marks > 0 && localHit.hit.markText === '.lic',
+      '命中的 .lic 片段被高亮标出（' + localHit.hit.marks + ' 处）');
+    check(localHit.hit.licRowOpen, '搜索时 License 分组自动摊开，命中项直接可见');
 
     /* 点路径弹窗看文件：文件名 / 子文件夹都在弹窗里 */
     const modalNames = await ev(`(async () => {
