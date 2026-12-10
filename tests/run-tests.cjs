@@ -3247,15 +3247,24 @@ function tlEnv() {
   return { labels: TL_LABELS, fmt: { cn: k => 'CN(' + k + ')', time: ts => 'T(' + ts + ')', bytes: n => n + 'B' } };
 }
 
-t('各实体聚合为时间线条目，种类齐全（关联变更除外）', () => {
+t('各实体聚合为时间线条目，种类齐全（含关联变更）', () => {
   const items = TimelineLogic.build(tlData(), 'p1', tlEnv());
   const kinds = items.map(x => x.kind);
-  ['plan', 'log', 'asset', 'license', 'attach', 'knowledge', 'ticket'].forEach(k =>
+  ['plan', 'log', 'asset', 'license', 'attach', 'knowledge', 'ticket', 'event'].forEach(k =>
     assert.ok(kinds.indexOf(k) >= 0, '缺少条目种类 ' + k));
   assert.equal(items.filter(x => x.kind === 'log').length, 2, '登记 + 跟进各一条');
   assert.equal(items.filter(x => x.kind === 'ticket').length, 2, '登记 + 支持单跟进各一条');
-  /* tlData 里刻意放了 events：关联变更仍留在「变更记录」，但不并进时间线淹没重要事项 */
-  assert.equal(kinds.indexOf('event'), -1, '关联变更不进时间线');
+});
+
+t('时间线筛选：默认全部不含变更，allFull 含全量', () => {
+  const items = TimelineLogic.build(tlData(), 'p1', tlEnv());
+  const all = HubLogic.filterTimeline(items, 'all');
+  const full = HubLogic.filterTimeline(items, 'allFull');
+  const events = HubLogic.filterTimeline(items, 'event');
+  assert.ok(all.length > 0 && all.every(x => x.kind !== 'event'), '「全部」不含关联变更');
+  assert.equal(full.length, items.length, '「全部（含关联变更）」等于全量');
+  assert.equal(full.length, all.length + events.length, '全量 = 默认全部 + 关联变更');
+  assert.ok(events.length > 0 && events.every(x => x.kind === 'event'), '「关联变更」筛选只剩变更');
 });
 
 t('小事独立成一类时间线，不混进问题 / 待办', () => {

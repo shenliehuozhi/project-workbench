@@ -315,7 +315,8 @@ function cleanup() {
         asset: /设备阶段：待上架 → 实施中/.test(fullText),
         attach: /上传交付物：拓扑图\.pdf/.test(text),
         knowledge: /沉淀知识：防火墙 NAT 排障/.test(text),
-        event: projectTimeline('p1').some(x => x.kind === 'event') || /关联变更/.test(text)
+        eventInPreview: /关联变更/.test(text),
+        eventInAggregate: projectTimeline('p1').some(x => x.kind === 'event')
       };
     })()`);
     check(tl.plan, '时间线渲染工作安排');
@@ -324,25 +325,46 @@ function cleanup() {
     check(tl.asset, '时间线渲染设备阶段');
     check(tl.attach, '时间线渲染交付物上传');
     check(tl.knowledge, '时间线渲染知识沉淀');
-    check(!tl.event, '时间线不混入关联变更（不淹没重要事项）');
+    check(tl.eventInAggregate, '关联变更仍保留在聚合里（标签 / 筛选可用）');
+    check(!tl.eventInPreview, '项目页默认「全部」不显示关联变更内容');
 
-    /* 5. 时间线弹窗：全部条目 + 筛选 */
+    /* 5. 时间线弹窗：默认「全部」不含变更，另有「全部（含关联变更）」与单独的「关联变更」 */
     const tm = await ev(`(() => {
       openProjectTimeline('p1');
       const modal = document.getElementById('modal');
       if (!modal) return { opened: false };
-      const text = modal.textContent;
-      const full = !!modal.querySelector('.tl-list-full');
-      const out = { opened: true, full, rows: modal.querySelectorAll('.tl-row').length,
-        event: /关联变更/.test(text),
-        eventChip: !!Array.from(modal.querySelectorAll('[data-action="timeline-filter"]')).find(b => b.dataset.value === 'event') };
-      modal.querySelectorAll('[data-action="timeline-filter"]').forEach(b => { if (b.dataset.value === 'ticket') b.click(); });
-      out.afterFilter = modal.querySelectorAll('.tl-row').length;
+      const rowsOf = () => Array.from(modal.querySelectorAll('.tl-row'));
+      const isEvent = r => !!r.querySelector('.tl-event');
+      const clickChip = v => Array.from(modal.querySelectorAll('[data-action="timeline-filter"]'))
+        .filter(b => b.dataset.value === v).forEach(b => b.click());
+      const eventCount = projectTimeline('p1').filter(x => x.kind === 'event').length;
+      const out = {
+        opened: true,
+        full: !!modal.querySelector('.tl-list-full'),
+        rows: rowsOf().length,
+        eventRows: rowsOf().filter(isEvent).length,
+        eventCount,
+        eventChip: !!Array.from(modal.querySelectorAll('[data-action="timeline-filter"]')).find(b => b.dataset.value === 'event'),
+        fullChip: !!Array.from(modal.querySelectorAll('[data-action="timeline-filter"]')).find(b => b.dataset.value === 'allFull')
+      };
+      clickChip('allFull');
+      out.fullRows = rowsOf().length;
+      out.fullEventRows = rowsOf().filter(isEvent).length;
+      clickChip('event');
+      out.onlyEventRows = rowsOf().length;
+      out.onlyEventAll = rowsOf().every(isEvent);
+      clickChip('all');
+      clickChip('ticket');
+      out.afterFilter = rowsOf().length;
       return out;
     })()`);
     check(tm.opened && tm.full, '时间线弹窗打开且显示全部条目');
     check(tm.rows >= 7, '弹窗内条目不截断（' + tm.rows + ' 条）');
-    check(!tm.event && !tm.eventChip, '完整时间线也不展示关联变更，也没有对应筛选按钮');
+    check(tm.eventCount > 0 && tm.eventRows === 0, '默认「全部」不显示关联变更内容（聚合里仍有 ' + tm.eventCount + ' 条）');
+    check(tm.eventChip && tm.fullChip, '「关联变更」和「全部（含关联变更）」筛选都在');
+    check(tm.fullEventRows === tm.eventCount && tm.fullRows === tm.rows + tm.eventCount,
+      '「全部（含关联变更）」能看到全部 ' + tm.fullRows + ' 条');
+    check(tm.onlyEventRows === tm.eventCount && tm.onlyEventAll, '「关联变更」筛选只剩变更条目');
     check(tm.afterFilter === 1, '按「外部支持单」筛选只剩 1 条');
     await ev('closeModal();true');
   } catch (e) {

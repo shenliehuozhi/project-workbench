@@ -33,8 +33,12 @@
     /* 外部支持单已并入问题：带 ticket 的 log 仍占独立的时间线类型（可按「外部支持单」筛选），
        但载体只有一条问题，refType 指回 log，点开是同一条记录。 */
     const ticketsOf = p => (data.logs || []).filter(l => l && l.ticket && l.projectId === p);
-    /* 关联变更只留在「变更记录」里，不并进时间线：一条变更会带出一整段工作安排内容，
-       把真正要盯的安排、问题、交付物全淹掉（见截图那条 21:37 的刷屏条目）。 */
+    /* 关联变更仍作为一类条目保留（标签与筛选都在），但默认「全部」不含它：
+       一条变更会带出一整段工作安排文本，容易把真正要盯的安排/问题淹掉。
+       想看全量走「全部（含关联变更）」或单独的「关联变更」筛选。 */
+    const eventsOf = (type, id) => !id ? [] : (data.events || []).filter(e =>
+      (e.subjectType === type && e.subjectId === id) ||
+      (e.links || []).some(x => x.type === type && x.id === id)).sort((a, b) => b.at - a.at);
     const periodOf = p => L.planPeriod[p && p.period] ? p.period : 'allday';
 
     plansOf(pid).forEach(p => {
@@ -127,11 +131,14 @@
         });
       });
     });
+    eventsOf('project', pid).forEach(e => {
+      items.push({ at: e.at, kind: 'event', title: e.text, sub: '关联变更', refType: '', refId: '' });
+    });
     return Hub.mergeTimeline(items);
   }
 
   /* 项目页预览：按「自然日」取最近 days 天，而不是硬截前 N 条。
-   * 安排的锚点时间固定是当天 09:00，同一天的状态变更却发生在 21:00 之后；
+   * 安排的锚点时间固定是当天 09:00，同一天的状态变更/关联变更却发生在 21:00 之后；
    * 直接 slice(0,N) 会整天看不到安排（11/20 的两条就排在第 23/24 位）。
    * 这里保留最近 days 个有记录的日期的全部条目，同一天不再被拆散。 */
   function previewByDays(items, days) {

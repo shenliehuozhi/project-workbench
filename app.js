@@ -12720,7 +12720,8 @@ function eventTimelineHtml(type, id, limit) {
    原来每类记录各在各的页面，翻项目时看不到「这个项目到底经历了什么」。
    这里只做聚合与筛选，数据仍留在各自实体上，不复制。 */
 const TL_KIND = {
-  all: { label: '全部' },
+  all: { label: '全部' },                       // 默认不含关联变更，免得整段变更文本淹没安排/问题
+  allFull: { label: '全部（含关联变更）' },      // 要看全量走这里
   plan: { label: '安排' },
   work: { label: '小事' },
   log: { label: '问题 / 待办' },
@@ -12728,7 +12729,8 @@ const TL_KIND = {
   license: { label: 'License' },
   attach: { label: '交付物' },
   knowledge: { label: '知识' },
-  ticket: { label: '外部支持单' }
+  ticket: { label: '外部支持单' },
+  event: { label: '关联变更' }
 };
 const tlClip = (s, n) => {
   const t = String(s || '').replace(/\s+/g, ' ').trim();
@@ -12758,8 +12760,8 @@ function tlRowHtml(it) {
 }
 function timelineListHtml(pid, limit) {
   const allItems = projectTimeline(pid);
-  /* 项目页的「最近条目」始终看全部；弹窗里才应用筛选 */
-  const all = limit ? allItems : HubLogic.filterTimeline(allItems, state.timelineFilter);
+  /* 项目页的「最近条目」始终看默认「全部」（不含关联变更）；弹窗里才应用筛选 */
+  const all = HubLogic.filterTimeline(allItems, limit ? 'all' : state.timelineFilter);
   if (!all.length) {
     return '<div class="tl-empty">' + (state.timelineFilter === 'all' || limit
       ? '这个项目还没有可展示的记录。记一件小事、排一次工作安排或上传一份交付物，时间线就会长出来。'
@@ -12785,9 +12787,12 @@ function openProjectTimeline(pid) {
   const p = projectById(pid);
   if (!p) { toast('项目不存在'); return; }
   state.timelineFilter = 'all';
-  const total = projectTimeline(pid).length;
+  const full = projectTimeline(pid);
+  const shown = HubLogic.filterTimeline(full, 'all').length;
+  const hiddenEvents = full.length - shown;
   const html = modalHead('项目时间线 · ' + esc(p.name),
-    '安排、小事、问题跟进、设备履历、授权、交付物与知识按时间倒序，共 ' + total + ' 条') +
+    '安排、小事、问题跟进、设备履历、授权、交付物与知识按时间倒序，共 ' + shown + ' 条' +
+    (hiddenEvents ? '（另有 ' + hiddenEvents + ' 条关联变更未展开，可在筛选里看）' : '')) +
     '<div class="modal-body" data-tl-project="' + esc(pid) + '">' +
       '<div class="tl-filter" id="tlFilter">' + tlFilterHtml() + '</div>' +
       '<div id="tlFull">' + timelineListHtml(pid, 0) + '</div>' +

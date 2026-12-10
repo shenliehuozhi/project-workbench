@@ -39,7 +39,10 @@
       (b.at - a.at) || ((TIMELINE_ORDER[a.kind] || 9) - (TIMELINE_ORDER[b.kind] || 9)));
   }
   function filterTimeline(items, kind) {
-    if (!kind || kind === 'all') return (items || []).slice();
+    /* 「全部」默认不含关联变更：变更文本常是一整段工作安排，会把安排/问题淹掉。
+       全量走 allFull（「全部（含关联变更）」），单独看变更走 event。 */
+    if (!kind || kind === 'all') return (items || []).filter(x => x && x.kind !== 'event');
+    if (kind === 'allFull') return (items || []).slice();
     return (items || []).filter(x => x && x.kind === kind);
   }
   /* 按自然日分组：时间线一长就要有日期锚点，不能只靠一串时间戳 */
