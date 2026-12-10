@@ -15146,6 +15146,20 @@ function renderNavBadge() {
     if (n) { opsDot.hidden = false; opsDot.textContent = n > 99 ? '99+' : n; }
     else { opsDot.hidden = true; opsDot.textContent = ''; }
   }
+  /* 待办备忘的红数字：只催还没做完、也没交给工作安排的那些，和「待办」页签同一口径 */
+  const issuesDot = document.getElementById('navIssuesDot');
+  if (issuesDot) {
+    const n = openTodos().length;
+    if (n) {
+      issuesDot.hidden = false;
+      issuesDot.textContent = n > 99 ? '99+' : n;
+      issuesDot.title = n + ' 条待办未处理';
+    } else {
+      issuesDot.hidden = true;
+      issuesDot.textContent = '';
+      issuesDot.title = '';
+    }
+  }
 }
 function render() {
   /* 重绘会把行换掉，浮在上面的⋯菜单要跟着收，否则会指着一条已经不存在的记录 */

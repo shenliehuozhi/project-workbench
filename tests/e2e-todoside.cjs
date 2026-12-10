@@ -116,6 +116,14 @@ function cleanup() {
     })()`);
     check(setup.logs === 6, '构造 6 条待办（5 条未完成 + 1 条已完成）');
 
+    /* 侧栏「待办备忘」红数字：和待办页签同口径，只数未完成且未排期的 */
+    const badge0 = await ev(`(() => {
+      const dot = document.getElementById('navIssuesDot');
+      return { hidden: dot.hidden, text: dot.textContent.trim(), expect: openTodos().length, title: dot.title };
+    })()`);
+    check(!badge0.hidden && badge0.text === String(badge0.expect) && badge0.expect === 3,
+      '侧栏待办徽章显示未完成数：' + badge0.text + '（' + badge0.title + '）');
+
     /* ---------------- 结构：侧栏在、分组对、信息齐 ---------------- */
     const s0 = await ev(`(() => {
       const side = document.querySelector('.todo-side');
@@ -281,6 +289,7 @@ function cleanup() {
     })()`);
     check(empty.rows === 0 && /没有未完成的待办/.test(empty.text), '没有待办时给空态文案，不显示空分组');
     check(/待办 0/.test(empty.head), '空态时标题计数是 0：' + empty.head);
+    check(await ev(`document.getElementById('navIssuesDot').hidden`), '待办清零后侧栏红数字消失');
 
     /* ---------------- 长列表：勾一条不把滚动弹回顶部 ---------------- */
     const scroll = await ev(`(() => {
@@ -289,6 +298,8 @@ function cleanup() {
       for (let i = 0; i < 24; i++) DATA.logs.push({ id: 'n' + i, kind: 'todo', title: '批量待办 ' + i,
         status: 'open', projectId: proj, date: todayKey(), createdAt: 1, updatedAt: Date.now(), updates: [] });
       state.view = 'calendar'; state.planRange = 'week'; state.weekView = 'calendar'; render();
+      const dot = document.getElementById('navIssuesDot');
+      const badge = { hidden: dot.hidden, text: dot.textContent.trim() };
       const body = document.querySelector('.ts-body');
       body.scrollTop = 120;
       const before = body.scrollTop;
@@ -298,10 +309,11 @@ function cleanup() {
       const target = document.querySelectorAll('.todo-side .ts-row')[5];
       target.querySelector('.ts-check').click();
       const after = document.querySelector('.ts-body').scrollTop;
-      return { before: before, after: after, rows: document.querySelectorAll('.todo-side .ts-row').length };
+      return { before: before, after: after, rows: document.querySelectorAll('.todo-side .ts-row').length, badge: badge };
     })()`);
     check(scroll.before > 0 && Math.abs(scroll.after - scroll.before) <= 2,
       '长列表里勾掉一条，滚动位置留在原处：' + scroll.before + ' → ' + scroll.after);
+    check(!scroll.badge.hidden && scroll.badge.text === '24', '待办增加后侧栏红数字同步刷新为 24');
 
     /* ---------------- 底部「查看全部」跳待办页 ---------------- */
     const foot = await ev(`(() => {
