@@ -2445,7 +2445,11 @@ html[data-tone="dark"] .combo-opt-none .grow small { color: color-mix(in srgb, v
   border: 1px solid var(--border); border-radius: 5px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+/* 资料文件夹路径可点（同文件中心）：看着还是那段等宽路径，hover 才亮 */
+.docpath-text-btn { cursor: pointer; text-align: left; line-height: 1.5; }
+.docpath-text-btn:hover { color: var(--primary); border-color: var(--primary); background: var(--primary-soft); }
 .docpath-acts { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 8px; }
+.docpath-acts svg { width: 13px; height: 13px; vertical-align: -2px; margin-right: 2px; }
 .docpath-hint { display: block; margin-top: 3px; font-size: 11px; color: var(--muted); line-height: 1.55; }
 .docpath-warn { flex: 0 0 auto; font-size: 10.5px; color: #b45309; background: #fdf3e3; border-radius: 4px; padding: 1px 5px; }
 /* 局域网访问时提示「这个路径在服务那台电脑上」，不能让人以为点一下就能打开 */

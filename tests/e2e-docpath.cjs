@@ -23,6 +23,8 @@ const A_FILE = path.join(TMP, 'notes.txt');
 fs.mkdirSync(DATA, { recursive: true });
 fs.mkdirSync(DOCS, { recursive: true });
 fs.writeFileSync(A_FILE, 'not a folder');
+/* 资料目录里放一份文件：项目档案点路径弹窗时要能真的列出内容 */
+fs.writeFileSync(path.join(DOCS, '合同扫描件.pdf'), Buffer.alloc(1024, 1));
 fs.writeFileSync(path.join(DATA, 'settings.json'), JSON.stringify({ requireLogin: false }));
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -195,6 +197,36 @@ function cleanup() {
     await waitFor(async () => /已打开文件夹|路径已复制|复制失败/.test(await ev(toastText)), '打开文件夹反馈');
     const opened = await ev(toastText);
     check(/已打开文件夹/.test(opened), '点「打开文件夹」经服务端校验后打开成功：' + opened);
+
+    /* ---------- 3b. 项目档案里的路径也能弹窗看文件（同文件中心） ---------- */
+    const entry = await ev(`(() => {
+      const row = Array.from(document.querySelectorAll('.info-item'))
+        .find(x => /资料文件夹/.test((x.querySelector('.info-label') || {}).textContent || ''));
+      const pathBtn = row.querySelector('.docpath-text');
+      const see = Array.from(row.querySelectorAll('[data-action="files-local-modal"]'))
+        .find(b => /看文件/.test(b.textContent));
+      return { tag: pathBtn ? pathBtn.tagName : '', action: pathBtn ? pathBtn.dataset.action : '', see: !!see };
+    })()`);
+    check(entry.tag === 'BUTTON' && entry.action === 'files-local-modal', '资料路径本身可点，接到文件中心同一弹窗');
+    check(entry.see, '资料路径旁有「看文件」按钮');
+
+    await ev(`(() => {
+      const row = Array.from(document.querySelectorAll('.info-item'))
+        .find(x => /资料文件夹/.test((x.querySelector('.info-label') || {}).textContent || ''));
+      row.querySelector('.docpath-text').click();
+      return true;
+    })()`);
+    await waitFor(async () => /合同扫描件[.]pdf/.test(await ev(`(document.getElementById('modal') || {}).textContent || ''`)),
+      '项目档案弹窗列出资料文件');
+    const fm = await ev(`(() => {
+      const m = document.getElementById('modal');
+      return { open: !!m, file: /合同扫描件[.]pdf/.test(m.textContent),
+        openFolder: !!m.querySelector('[data-action="files-open-here"]'),
+        copy: !!m.querySelector('[data-action="files-copy-here"]') };
+    })()`);
+    check(fm.open && fm.file, '点项目档案路径弹出文件列表，能看到目录里的文件');
+    check(fm.openFolder && fm.copy, '弹窗里可打开文件夹、复制路径');
+    await ev(`closeModal(); true`);
 
     /* ---------- 4. 服务端接口的路径收口 ----------
      * 现在必须带项目 id：服务端拿它查登记的 docPath，防止直接打接口弹任意目录。

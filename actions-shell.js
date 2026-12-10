@@ -310,9 +310,12 @@
     return;
   });
 
-  /* 文件中心：路径 / 看文件 改成弹窗查看，卡片不再摊一长串文件名 */
+  /* 路径 / 看文件共用同一个弹窗：文件中心点路径，或项目档案里点资料文件夹，都进这里。
+     从项目档案进来时还没进过文件中心，先确保扫过一次，弹窗会随扫描结果自动刷新。 */
   def(['files-local-modal'], async (__ctx) => {
-    openLocalFilesModal(__ctx.el.dataset.id); return;
+    fcEnsureScan();
+    openLocalFilesModal(__ctx.el.dataset.id);
+    return;
   });
 
   /* 文件中心里点子文件夹：就地深入，不打开新的资源管理器窗口 */

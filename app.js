@@ -15637,9 +15637,12 @@ function docPathHtml(p) {
      对他来说只会是一脸问号 —— 只留「复制路径」，并说明路径在哪台机器上。 */
   const lan = DB.mode() === 'server' && DB.lanMode();
   return '<div class="docpath">' +
-    '<code class="docpath-text" title="' + esc(raw) + '">' + esc(raw) + '</code>' + warn +
+    /* 路径本身就是入口：和文件中心一样，点开弹窗看全量文件，不再只给一串死文本 */
+    '<button type="button" class="docpath-text docpath-text-btn" title="点开看文件夹里的文件：' + esc(raw) +
+      '" data-action="files-local-modal" data-id="' + esc(p.id) + '">' + esc(raw) + '</button>' + warn +
     (lan ? '<span class="docpath-lan" title="这个路径在运行工作台服务的那台电脑上">服务端路径</span>' : '') +
     '<span class="docpath-acts">' +
+      '<button type="button" class="link-btn" data-action="files-local-modal" data-id="' + esc(p.id) + '">' + icon('folder') + '看文件</button>' +
       '<button type="button" class="link-btn" data-action="copy-docpath" data-id="' + esc(p.id) + '">复制路径</button>' +
       (lan ? '' : '<button type="button" class="link-btn" data-action="open-docpath" data-id="' + esc(p.id) + '">打开文件夹</button>') +
     '</span></div>';
