@@ -51,8 +51,12 @@ function readChecked(target) {
   if (typeof doc.payload !== 'string' || sha256(doc.payload) !== doc.sha256) throw fail(409, '持久记录校验失败');
   return JSON.parse(doc.payload);
 }
-function unlinkDurable(file) {
-  if (fs.existsSync(file)) { fs.unlinkSync(file); syncDir(path.dirname(file)); }
+/* 提交日志收尾不能依赖 unlink：沙箱 / 安全软件可能拦截删除（会连带把 /api/db 打成 500）。
+   改成把日志改名成 .done 留在原地，既不丢审计痕迹，也不会触发删除保护。 */
+function retireDurable(file) {
+  if (!fs.existsSync(file)) return;
+  fs.renameSync(file, file + '.done');
+  syncDir(path.dirname(file));
 }
 
 function createStore(dir) {
@@ -122,8 +126,8 @@ function createStore(dir) {
         saveReceipt(next);
         meta = next;
       }
-      unlinkDurable(intentFile);
-      unlinkDurable(candidateFile);
+      retireDurable(intentFile);
+      retireDurable(candidateFile);
       cache = null;
     }
     const hash = diskHash();

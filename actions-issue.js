@@ -72,6 +72,25 @@
     state.knowledgeCat = el.dataset.value || 'all'; render(); return;
   });
 
+  /* 已有标签候选：点一下并入输入框，再点一下移除；输入框手输也同步高亮 */
+  def(['kn-tag-pick'], async (__ctx) => {
+    const { el } = __ctx;
+    const tag = el.dataset.tag || '';
+    const form = el.closest('#formKnowledge');
+    const input = form && form.elements ? form.elements.tags : null;
+    if (!tag || !input) return;
+    const cur = splitKnTags(input.value);
+    const i = cur.indexOf(tag);
+    if (i >= 0) cur.splice(i, 1);
+    else {
+      if (cur.length >= 8) { toast('最多只能填 8 个标签'); return; }
+      cur.push(tag);
+    }
+    input.value = cur.join('、');
+    syncKnTagPicks(input);
+    return;
+  });
+
   /* 知识库 → .md 文件：手动补一次同步（保存 / 删除时已自动做，这里给迁移与排障用） */
   def(['knmd-sync'], async (__ctx) => {
     await syncKnowledgeMd(false); return;

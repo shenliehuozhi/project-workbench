@@ -350,16 +350,56 @@
     return;
   });
 
-  /* 早期版本把「岭南新世界」查到过外省：坐标一旦存下就不会再查，给一个显式的重定位出口 */
+  /* 自动定位不准时手动改：地图点选 / 搜地址 / 直接粘坐标，改完立刻重画并落盘 */
+  def(['tripmap-fix'], async (__ctx) => {
+    const key = __ctx.el.dataset.key || '';
+    const end = __ctx.el.dataset.end || 'from';
+    if (typeof openTripFixModal === 'function') openTripFixModal(key, end);
+    return;
+  });
+
+  def(['tripmap-fix-apply'], async (__ctx) => {
+    const st = (typeof geoPickState === 'function') ? geoPickState() : null;
+    if (!st || !st.geo) { toast('坐标没看懂：需要「经度, 纬度」，例如 113.264385, 23.129112', 'warn'); return; }
+    const leg = (typeof tripMapLegByKey === 'function') ? tripMapLegByKey(tripFixKey) : null;
+    if (!leg) { toast('这段行程已经不在了，刷新后再试'); return; }
+    const old = (typeof expTripGeoOf === 'function') ? expTripGeoOf(leg.t) : null;
+    const geo = { from: old && old.from ? old.from : null, to: old && old.to ? old.to : null, distance: 0 };
+    geo[tripFixEnd] = st.geo;
+    if (geo.from && geo.to) geo.distance = Math.round(tripDistanceKm(geo.from, geo.to) * 10) / 10;
+    /* 手动改过的位置视为人工确认，自动锁定，免得下次「重新定位」又冲掉 */
+    tripMapStoreGeo(leg, geo, true);
+    if (leg.e) leg.e.updatedAt = Date.now();
+    if (geoMapCtx && geoMapCtx.map) { try { geoMapCtx.map.destroy(); } catch (e) { /* 忽略 */ } }
+    geoMapCtx = null;
+    closeModal();                                  // 关修正弹窗，回到行程地图
+    if (typeof tripMapCtx !== 'undefined' && tripMapCtx) {
+      tripMapCtx.dirty = true;
+      tripMapAddLeg(leg, geo);
+      tripMapCtx.km = Object.keys(tripMapCtx.legs).reduce((n, k) =>
+        n + (Number(tripMapCtx.legs[k].geo && tripMapCtx.legs[k].geo.distance) || 0), 0);
+      tripMapSetTip(tripMapStateText());
+    }
+    try { await save(); } catch (e) { /* 画上了就行，存不下下次再改 */ }
+    toast('位置已修正并保存');
+    return;
+  });
+
+  /* 早期版本把「岭南新世界」查到过外省：坐标一旦存下就不会再查，给一个显式的重定位出口。
+     已经确认并锁定的段跳过，别把人工校准过的位置又冲掉。 */
   def(['tripmap-refresh'], async (__ctx) => {
     const legs = E().expenseAllTrips();
-    let n = 0;
-    legs.forEach(l => { if (l.t && l.t.geo) { l.t.geo = null; n++; } });
+    let n = 0, kept = 0;
+    legs.forEach(l => {
+      if (!l.t || !l.t.geo) return;
+      if (l.t.geo.lock) { kept++; return; }
+      l.t.geo = null; n++;
+    });
     try { localStorage.removeItem('pwb_trip_geo_v1'); } catch (e) { /* 清不掉也能重新查 */ }
     if (n) { legs.forEach(l => { if (l.e) l.e.updatedAt = Date.now(); }); await save(); }
     closeModal();
     if (typeof openTripMapModal === 'function') openTripMapModal();
-    toast('已清掉 ' + n + ' 段旧坐标，按现在的地名重新定位');
+    toast('已清掉 ' + n + ' 段旧坐标' + (kept ? '，保留 ' + kept + ' 段锁定位置' : '') + '，按现在的地名重新定位');
     return;
   });
 

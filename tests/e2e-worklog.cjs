@@ -108,12 +108,23 @@ function cleanup() {
     /* 2. 提交一条：闭环、不进待办 / 备忘 */
     const before = await ev(`({ memo: openMemos().length, todo: openTodos().length, tl: projectTimeline(${JSON.stringify(pid)}).length })`);
     await ev(`(async () => {
+      /* 保存走的是 async 提交处理器：它抛的错不会冒到 requestSubmit 的调用点，
+         这里挂两个监听把异常留下来，失败时能直接看到是哪一句炸的 */
+      window.__wlErrs = [];
+      window.addEventListener('error', e => window.__wlErrs.push('err: ' + (e.message || '')));
+      window.addEventListener('unhandledrejection', e => window.__wlErrs.push('rej: ' +
+        String((e.reason && (e.reason.stack || e.reason.message)) || e.reason)));
       const f = document.getElementById('formWorkLog');
       f.elements.projectId.value = ${JSON.stringify(pid)};
       f.elements.title.value = '给客户补发 IPS 升级包';
       f.elements.detail.value = '发给星海供应链，已确认收件';
       f.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-      await new Promise(r => setTimeout(r, 250));
+      /* 保存要先落盘再刷新界面，250ms 在慢盘 / 大库上不够；等条件而不是等固定时间 */
+      for (let i = 0; i < 60; i++) {
+        await new Promise(r => setTimeout(r, 100));
+        const c = document.getElementById('wlCount');
+        if (c && c.textContent.indexOf('条') >= 0 && c.textContent.indexOf('本次已记') >= 0) break;
+      }
     })()`);
     const saved = await ev(`(() => {
       const l = DATA.logs.find(x => x.title === '给客户补发 IPS 升级包');
@@ -126,8 +137,14 @@ function cleanup() {
     check(after.memo === before.memo, '备忘红点没有增加');
     check(after.todo === before.todo, '没有混进待办队列');
     check(after.tl === before.tl + 1, '项目时间线多了一条');
-    check(await ev(`document.getElementById('wlCount').textContent.includes('1 条')`), '连续录入计数显示已记 1 条');
-    check(await ev(`document.getElementById('formWorkLog').elements.title.value === ''`), '记完清空输入框，方便接着写');
+    const afterSave = await ev(`(() => {
+      const c = document.getElementById('wlCount');
+      const f = document.getElementById('formWorkLog');
+      return { count: c ? c.textContent.trim() : '(无 wlCount)', title: f ? f.elements.title.value : '(无表单)',
+        modal: !!f, errs: window.__wlErrs || [] };
+    })()`);
+    check(/1 条/.test(afterSave.count), '连续录入计数显示已记 1 条：' + JSON.stringify(afterSave));
+    check(afterSave.title === '', '记完清空输入框，方便接着写：' + JSON.stringify(afterSave));
     check(await ev(`document.getElementById('formWorkLog').elements.projectId.value === ${JSON.stringify(pid)}`), '项目和日期保留，不用重选');
 
     /* 3. 连着记第二条 */
@@ -135,7 +152,12 @@ function cleanup() {
       const f = document.getElementById('formWorkLog');
       f.elements.title.value = '帮客户重置堡垒机临时账号';
       f.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-      await new Promise(r => setTimeout(r, 250));
+      /* 保存要先落盘再刷新界面，250ms 在慢盘 / 大库上不够；等条件而不是等固定时间 */
+      for (let i = 0; i < 60; i++) {
+        await new Promise(r => setTimeout(r, 100));
+        const c = document.getElementById('wlCount');
+        if (c && c.textContent.indexOf('条') >= 0 && c.textContent.indexOf('本次已记') >= 0) break;
+      }
     })()`);
     check(await ev(`DATA.logs.filter(l => l.kind === 'work').length === 2`), '连着记下第二条');
     await ev(`document.querySelector('#modal [data-action="close-modal"]').click()`);
@@ -197,7 +219,12 @@ function cleanup() {
       f.elements.projectId.value = '';
       f.elements.title.value = '整理会议室设备台账';
       f.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-      await new Promise(r => setTimeout(r, 250));
+      /* 保存要先落盘再刷新界面，250ms 在慢盘 / 大库上不够；等条件而不是等固定时间 */
+      for (let i = 0; i < 60; i++) {
+        await new Promise(r => setTimeout(r, 100));
+        const c = document.getElementById('wlCount');
+        if (c && c.textContent.indexOf('条') >= 0 && c.textContent.indexOf('本次已记') >= 0) break;
+      }
     })()`);
     const noProj = await ev(`(() => {
       const l = DATA.logs.find(x => x.title === '整理会议室设备台账');

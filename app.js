@@ -89,6 +89,20 @@ const PLAN_PERIOD = {
    但它不挂项目、不进派单 / 复核 / 项目工时结算 —— 见 settlelogic.js 的 isLeave。 */
 const LEAVE_TYPE = { personal: '事假', sick: '病假', annual: '年假', comp: '调休', other: '其他' };
 const isLeave = p => !!(p && p.kind === 'leave');
+/* 内部事务：转正答辩、部门培训、内部会议这类活不挂在客户项目下，
+   所以没有 projectId；但它是「这个人这天要干的事」，照样占时段、进周视图和日报。
+   和请假一样不进派单 / 复核 / 项目工时结算 —— 那几套都是按项目结算的。 */
+const isInternal = p => !!(p && p.kind === 'internal');
+const INTERNAL_COLOR = '#0f8fa0';
+/* 内部事务没有项目，界面上写「内部事务」；项目工作暂时没挂项目（项目信息还没拿到）
+   写「未分类项目」——都是没有 projectId，但一个是用户选的类型，一个是还没补的缺口。 */
+function planProjLabel(p) {
+  const proj = projectById(p && p.projectId);
+  if (proj) return proj.name || '';
+  if (isInternal(p)) return '内部事务';
+  if (isLeave(p)) return '请假 · ' + leaveLabel(p);
+  return '未分类项目';
+}
 const leaveTypeOf = p => (p && LEAVE_TYPE[p.leaveType]) ? p.leaveType : 'personal';
 const leaveLabel = p => LEAVE_TYPE[leaveTypeOf(p)];
 /* 请假在日历 / 表格里的统一颜色（和项目色区分开，一眼看出不是项目活）
@@ -1588,7 +1602,8 @@ function normalize(o) {
        carryTo 记顺延到哪天，carryFrom 记这条是从哪天顺延来的（连续顺延次数顺着它往上数） */
     /* kind='leave' = 请假（不挂项目、不进复核结算）；leaveType 是事假 / 病假 / 年假 / 调休 / 其他。
        leaveRv 是「请假条交没交」的结论，在考勤记录里确认，老数据缺字段 → 待确认。 */
-    kind: p.kind === 'leave' ? 'leave' : '',
+    /* kind: ''（项目工作）/ 'leave'（请假）/ 'internal'（内部事务，不挂项目） */
+    kind: p.kind === 'leave' ? 'leave' : (p.kind === 'internal' ? 'internal' : ''),
     leaveType: p.kind === 'leave' && LEAVE_TYPE[p.leaveType] ? p.leaveType : '',
     leaveRv: p.kind === 'leave' ? rvNorm(p.leaveRv) : '',
     /* 加班标记：和请假同构，也是 plan 上的一个布尔 + 档位。
@@ -1787,8 +1802,10 @@ function normalize(o) {
       if (p.period === 'evening' && Math.abs(Number(p.hours) - 3) < 0.01) p.hours = 4;
     });
   }
-  /* 小事是「做完即闭环」的流水，不参与问题/待办的双向关联，也不进周报。
-     老数据里如果已经挂上，借这次 normalize 一次清掉；不在这里删记录本身。
+  /* 小事是「做完即闭环」的流水，不参与问题/待办的双向关联。
+     它不进工作安排、不占工时、不参与复核，但周报「本周进展」会把当周的小事
+     和已处理的备忘一起列出来（workreport.js 的 wrSmallEntries），否则这周
+     干的零碎活就等于没发生。老数据里如果挂过安排，借这次 normalize 清掉。
      状态也一并归位：曾经被「重新打开」的小事会变成未完成，但它没有待办队列可回，
      留着只会让「已完成 N 件」的统计和实际对不上。 */
   o.logs.forEach(l => {
@@ -1925,7 +1942,8 @@ function normalize(o) {
             if (!g || !ok(g.from) || !ok(g.to)) return null;
             return { from: { lng: Number(g.from.lng), lat: Number(g.from.lat) },
               to: { lng: Number(g.to.lng), lat: Number(g.to.lat) },
-              distance: Number(g.distance) > 0 ? Number(g.distance) : 0 };
+              distance: Number(g.distance) > 0 ? Number(g.distance) : 0,
+              lock: !!g.lock };
           })(v.trip.geo)
         } : null,
         createdAt: Number(v.createdAt) || Number(e.createdAt) || Date.now()
@@ -1950,13 +1968,33 @@ function normalize(o) {
           return {
             from: { lng: Number(g.from.lng), lat: Number(g.from.lat) },
             to: { lng: Number(g.to.lng), lat: Number(g.to.lat) },
-            distance: Number(g.distance) > 0 ? Number(g.distance) : 0
+            distance: Number(g.distance) > 0 ? Number(g.distance) : 0,
+            lock: !!g.lock
           };
         })(t.geo)
       })) : [],
       createdAt: Number(e.createdAt) || Date.now(), updatedAt: Number(e.updatedAt) || Number(e.createdAt) || Date.now()
     };
   });
+  /* 工作总结（周报）：一周一份；weekStart 必须是合法日期，缺 weekEnd 就按周一 + 6 天补齐。
+     正文四段允许为空（模板里带红星的两段在保存时校验），老数据没有该数组时补空。 */
+  o.workreports = (o.workreports || []).filter(r => r && (r.id || r.weekStart)).map(r => {
+    const weekStart = /^\d{4}-\d{2}-\d{2}$/.test(String(r.weekStart || '')) ? String(r.weekStart) : '';
+    let weekEnd = String(r.weekEnd || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(weekEnd) && weekStart) {
+      try { weekEnd = toKey(addDays(fromKey(weekStart), 6)); } catch (e) { weekEnd = ''; }
+    }
+    return {
+      id: r.id || uid(), weekStart: weekStart, weekEnd: weekEnd,
+      title: String(r.title || ''), reportAt: String(r.reportAt || ''),
+      toIds: Array.isArray(r.toIds) ? r.toIds.filter(Boolean).map(String) : [],
+      toNames: String(r.toNames || ''),
+      progress: String(r.progress || ''), unfinished: String(r.unfinished || ''),
+      nextPlan: String(r.nextPlan || ''), other: String(r.other || ''),
+      createdAt: Number(r.createdAt) || Date.now(),
+      updatedAt: Number(r.updatedAt) || Number(r.createdAt) || Date.now()
+    };
+  }).filter(r => r.weekStart);
   /* 外部支持单：类型 / 状态回落到合法值，跟进流水按时间排序 */
   o.tickets = (o.tickets || []).filter(t => t && (t.id || t.title)).map(t => {
     const openedAt = Number(t.openedAt) || Date.now();
@@ -2115,6 +2153,7 @@ const state = {
   selectedProjectId: (DATA.projects[0] || {}).id || null,
   issueFilter: 'all',            // 问题列表：all | open | doing | waiting | stale | resolved
   issueTab: 'todo',              // 待办备忘：todo 待办 | memo 备忘 | archive 待办归档
+  followTab: 'all',              // 概览「待跟进问题」面板内切换：all 未解决问题 | stale 久未跟进 | todo 待办 | memo 备忘
   todoFilter: 'open',            // 待办：open | done | all
   todoArchiveYear: 'all',        // 待办归档筛选，独立于问题归档（archiveYear）
   todoArchiveProject: 'all',
@@ -3153,7 +3192,8 @@ function projectOptionText(p) {
 function projectOptionAttrs(p) {
   const cust = (p.client && p.client.company) || '';
   const search = [cust, p.name, p.code, managerLabel(p), p.managerPhone,
-    (p.client && p.client.contact) || '', participantNames(p.id)].join(' ').toLowerCase();
+    (p.client && p.client.contact) || '', projectClientPeople(p).map(g => g.name).join(' '),
+    participantNames(p.id)].join(' ').toLowerCase();
   return ' data-cust="' + esc(cust) + '" data-name="' + esc(p.name || '') +
     '" data-code="' + esc(p.code || '') + '" data-search="' + esc(search) + '"';
 }
@@ -3402,6 +3442,18 @@ function peopleOfClient(name) {
   return DATA.people.filter(p => personCompanyOf(p) === n)
     .sort((a, b) => (a.status === b.status ? 0 : a.status === 'active' ? -1 : 1) ||
       a.name.localeCompare(b.name, 'zh'));
+}
+/* 项目档案不再单独填「客户联系人 / 电话 / 邮箱」：直接读该客户的人员台账。
+   台账为空时才回落到档案上的旧字段（老数据还留着，不丢）。 */
+function projectClientPeople(p) {
+  const co = String(((p && p.client && p.client.company) || '')).replace(/\s+/g, ' ').trim();
+  return co ? peopleOfClient(co) : [];
+}
+/* 一条项目对外展示的「客户联系人」：台账里的人优先，老字段兜底 */
+function clientContactLabelOf(p) {
+  const list = projectClientPeople(p);
+  if (list.length) return list.map(x => x.name).join('、');
+  return String(((p && p.client && p.client.contact) || '')).trim();
 }
 /* 旧版数据里人员都是自由文本：扫描所有人员字段，自动生成一份人员档案 */
 function buildPeopleFromLegacy(d) {
@@ -3665,11 +3717,13 @@ function staffRowHtml(p, checked, isDefault) {
       (isDefault ? '★' : '☆') + '</button></div>';
 }
 /* 多选：已选的做成小标签，下面一个搜索框，点开下拉里勾选；不再铺一整片卡片网格 */
-function staffPickerHtml(selIds) {
+function staffPickerHtml(selIds, opt) {
   const sel = (Array.isArray(selIds) ? selIds : []).filter(personById);
-  const def = defaultStaffId();
+  /* 汇报对象这类「只认手动选的人」不许在没选时偷偷带出默认人员 */
+  const noDefault = !!(opt && opt.noDefault);
+  const def = noDefault ? '' : defaultStaffId();
   const list = DATA.people.filter(p => p.status === 'active' || sel.indexOf(p.id) >= 0);
-  return '<div class="combo-pick" data-person-picker>' +
+  return '<div class="combo-pick" data-person-picker' + (noDefault ? ' data-no-default="1"' : '') + '>' +
     sel.map(id => '<input type="checkbox" name="staffIds" value="' + esc(id) + '" checked hidden>').join('') +
     '<div class="mpick-picked" data-person-picked>' + (sel.length
       ? sel.map(id => staffChipHtml(personById(id))).join('')
@@ -3699,8 +3753,9 @@ function mpickSync(picker) {
   const picked = picker.querySelector('[data-person-picked]');
   const ids = Array.from(picker.querySelectorAll('input[name="staffIds"]'))
     .map(x => x.value).filter(personById);
+  const def = picker.hasAttribute('data-no-default') ? '' : defaultStaffId();
   if (picked) picked.innerHTML = ids.length ? ids.map(id => staffChipHtml(personById(id))).join('')
-    : '<span class="mpick-empty">未选择' + (defaultStaffId() ? '，保存时默认带出 <b>' + esc(personName(defaultStaffId())) + '</b>' : '（可多选）') + '</span>';
+    : '<span class="mpick-empty">未选择' + (def ? '，保存时默认带出 <b>' + esc(personName(def)) + '</b>' : '（可多选）') + '</span>';
   picker.querySelectorAll('[data-person-row]').forEach(row => {
     const on = mpickHas(picker, row.dataset.personRow);
     row.classList.toggle('is-on', on);
@@ -5396,6 +5451,12 @@ function openModal(html, wide) {
      必须放在挂载 / 草稿恢复之后 —— 那些步骤会撑高内容，顺手把滚动位置带回旧值。 */
   m.scrollTop = 0;
 }
+/* 当前是否已经有一个弹窗开着：从弹窗里再点「新增 / 编辑」时要叠一层（openModalAbove），
+   直接用 openModal 会把原表单整窗顶掉，填了一半的内容全丢。 */
+function modalStacked() {
+  const layer = document.getElementById('modalLayer');
+  return !!(layer && !layer.hidden && document.querySelector('#modal .modal-body'));
+}
 /* 在现有弹窗之上再叠一层（授权详情就是这样盖在设备表单/抽屉上的） */
 function openModalAbove(html, wide) {
   modalPush();
@@ -5968,7 +6029,7 @@ function weeklyReviewHtml() {
   const today = todayKey();
   const cutoff = toKey(addDays(fromKey(today), -7));
   const unstated = DATA.plans.filter(p =>
-    !isLeave(p) && !isRetired(p) && (p.status || 'todo') === 'todo' && p.date <= cutoff)
+    !isLeave(p) && !isInternal(p) && !isRetired(p) && (p.status || 'todo') === 'todo' && p.date <= cutoff)
     .sort((a, b) => a.date.localeCompare(b.date));
   const carried = DATA.plans
     .filter(p => !isLeave(p) && !isRetired(p) && SettleCore.carryDepthOf(DATA, p) >= 2)
@@ -6001,7 +6062,7 @@ function weeklyReviewHtml() {
     return '<div class="list-row fu-row"><div class="list-row-main">' +
       '<div class="list-row-title">' + esc(mdText(p.title)) + '</div>' +
       '<div class="list-row-meta"><span>' + fmtCN(p.date) + '</span><span>·</span><span>' +
-        esc(proj ? proj.name : '未关联项目') + '</span><span>·</span><span>' +
+        esc(planProjLabel(p)) + '</span><span>·</span><span>' +
         esc(PLAN_PERIOD[periodOf(p)].label) + '</span>' +
         (meta ? '<span>·</span><span>' + meta + '</span>' : '') +
       '</div></div>' +
@@ -6072,12 +6133,14 @@ function todayAgendaHtml() {
   const pendingAssets = attentionTotal();
 
   const planRow = (p, tag, tagText) => {
-    const proj = projectById(p.projectId);
+    /* 标题只出现一次：右侧可点击 chip 带标题全文、点开即详情；左侧不再重复纯文本标题，
+       改放 tag + 项目名，日期与时段在副行。chip 用 short 去掉日期/时段前缀，避免二次重复。
+       请假 / 内部事务 / 未分类项目都走 planProjLabel，别一律写成「未关联项目」。 */
     return '<div class="list-row"><div class="list-row-main"><div class="list-row-title">' +
-      '<span class="tag ' + tag + '">' + tagText + '</span> ' + esc(mdText(p.title)) + '</div>' +
-      '<div class="list-row-meta"><span>' + fmtCN(p.date) + '</span><span>·</span><span>' + esc(proj ? proj.name : '未关联项目') +
-      '</span><span>·</span><span>' + esc((PLAN_PERIOD[periodOf(p)] || {}).label || '') + '</span></div></div>' +
-      '<div class="list-row-side">' + entityChip('plan', p.id, { plain: true }) + '</div></div>';
+      '<span class="tag ' + tag + '">' + tagText + '</span> ' + esc(planProjLabel(p)) + '</div>' +
+      '<div class="list-row-meta"><span>' + fmtCN(p.date) + '</span><span>·</span><span>' +
+      esc((PLAN_PERIOD[periodOf(p)] || {}).label || '') + '</span></div></div>' +
+      '<div class="list-row-side">' + entityChip('plan', p.id, { plain: true, short: true }) + '</div></div>';
   };
   const todoRow = l => {
     const proj = projectById(l.projectId);
@@ -6125,7 +6188,7 @@ function todayAgendaHtml() {
     (ahead.length ? ' · 接下来 ' + AGENDA_AHEAD_DAYS + ' 天 ' + ahead.length + ' 项' : '') +
     ' · 未排期待办 ' + todoUnplanned.length + ' · 久未跟进 ' + staleIssues.length +
     (pendingAssets ? ' · 设备待办 ' + pendingAssets : '');
-  return '<div class="card panel" style="grid-column:1/-1;margin-bottom:16px"><div class="panel-head">' +
+  return '<div class="card panel"><div class="panel-head">' +
     '<div class="panel-title">今日议程</div><span class="section-desc">' + esc(summary) + '</span>' +
     '<div class="panel-acts">' +
     '<button class="btn btn-sm btn-ghost" data-action="goto" data-view="calendar">工作安排</button>' +
@@ -6205,7 +6268,18 @@ function dashboardBody() {
       '</div><div class="day-label ' + (c.k === todayKey() ? 'today' : '') + '">' + WEEK_NAMES[i] + '</div></div>';
   }).join('') + '</div>';
 
-  const recentLogs = allIssues().filter(logOpen).sort((a, b) => lastFollowAt(a) - lastFollowAt(b)).slice(0, 6);
+  /* 待跟进问题面板：四个视图在当前页切换，不再跳走。
+     all 未解决问题 / stale 久未跟进 / todo 待办 / memo 备忘；统一按最近跟进排序取前 6。 */
+  const followSource = {
+    all:   () => allIssues().filter(logOpen),
+    stale: () => allIssues().filter(l => logOpen(l) && isStale(l)),
+    todo:  () => openTodos(),
+    memo:  () => openMemos()
+  };
+  const followCounts = { all: followSource.all().length, stale: followSource.stale().length,
+    todo: followSource.todo().length, memo: followSource.memo().length };
+  const recentLogs = (followSource[state.followTab] || followSource.all)()
+    .sort((a, b) => lastFollowAt(a) - lastFollowAt(b)).slice(0, 6);
   const logRows = recentLogs.length ? recentLogs.map(l => {
     const p = projectById(l.projectId);
     const last = updatesOf(l).slice(-1)[0];
@@ -6215,7 +6289,9 @@ function dashboardBody() {
       (last && last.next ? '<div class="issue-detail">下一步：' + nl(last.next) + '</div>' : '') + '</div>' +
       '<div class="list-row-side">' + (isStale(l) ? '<span class="tag tag-red">待催办</span>' : '') +
       '<button class="btn btn-sm" data-action="open-issue" data-id="' + esc(l.id) + '" data-follow="1">跟进</button></div></div>';
-  }).join('') : emptyBox('没有待跟进的问题', '当天安排或「问题跟进」里登记问题后，会自动汇总到这里');
+  }).join('') : emptyBox(
+    ({ all: '没有待跟进的问题', stale: '没有久未跟进的问题', todo: '没有待办', memo: '没有备忘' })[state.followTab] || '暂无内容',
+    '换个上面的视图看看，或到对应页面登记');
 
   const projRows = homeProjects.length ? homeProjects.map(p => {
     const st = projLifecycleOf(p);
@@ -6250,26 +6326,32 @@ function dashboardBody() {
       '<div class="bar-num">' + an + ' / ' + cn + '</div></div>';
   }).join('') : emptyBox(me ? '我还没有当项目经理的项目' : '暂无项目', '');
 
+  /* 今日议程与待跟进问题并排各占一半：一天从这里开始，「今天做什么」紧挨「哪些还没闭环」。
+     两块都自带卡片外壳，用 .two-col.half 等宽两栏；窄屏自动退回单栏。 */
+  const ft = state.followTab;
+  const ftBtn = (v, label) => '<button class="btn btn-sm btn-ghost' + (ft === v ? ' is-on' : '') +
+    '" data-action="follow-tab" data-value="' + v + '">' + label + '</button>';
+  const followPanel = '<div class="card panel"><div class="panel-head"><div class="panel-title">待跟进问题</div>' +
+    ftBtn('all', '问题看板 ' + followCounts.all) +
+    ftBtn('stale', '久未跟进 ' + followCounts.stale) +
+    ftBtn('todo', '待办 ' + followCounts.todo) +
+    ftBtn('memo', '备忘 ' + followCounts.memo) +
+    '</div>' + logRows + '</div>';
+
   return settleReminderHtml() + weeklyReviewHtml() + '<div class="stat-grid">' + stats + '</div>' +
-    todayAgendaHtml() + todaySiteCardHtml() +
+    '<div class="two-col half">' + todayAgendaHtml() + followPanel + '</div>' +
+    todaySiteCardHtml() +
     '<div class="two-col">' +
       '<div class="card panel"><div class="panel-head"><div class="panel-title">各项目任务完成进度</div><span class="section-desc">按有效安排计算 · 续做链算一条 · 部分折半 · 不含请假与退场' + mineTip + '</span></div>' + projBars + '</div>' +
       '<div class="card panel"><div class="panel-head"><div class="panel-title">本周每日安排</div><span class="section-desc">只算有效安排 · 深色为已完成</span></div>' + dayChart + '</div>' +
     '</div>' +
     '<div class="two-col">' +
-      '<div class="card panel"><div class="panel-head"><div class="panel-title">待跟进问题</div>' +
-        '<button class="btn btn-sm btn-ghost" data-action="goto" data-view="ops" data-ops-tab="board">问题看板</button>' +
-        '<button class="btn btn-sm btn-ghost" data-action="goto" data-view="ops" data-ops-tab="board" data-issue-stale="1">久未跟进 ' + staleN + '</button>' +
-        '<button class="btn btn-sm btn-ghost" data-action="goto" data-view="issues" data-tab="todo">待办 ' + openTodos().length + '</button>' +
-        '<button class="btn btn-sm btn-ghost" data-action="goto" data-view="issues" data-tab="memo">备忘 ' + openMemos().length + '</button></div>' + logRows + '</div>' +
       '<div class="card panel"><div class="panel-head"><div class="panel-title">项目状态</div>' + (me ? '<span class="section-desc">只看我当项目经理</span>' : '') + '<button class="btn btn-sm btn-ghost" data-action="goto" data-view="projects">项目档案</button></div>' + projRows + '</div>' +
-    '</div>' +
-    '<div class="two-col">' +
       '<div class="card panel"><div class="panel-head"><div class="panel-title">待处理设备</div>' +
         '<button class="btn btn-sm btn-ghost" data-action="goto" data-view="assets">' +
           (attentionTotal() ? '查看全部 ' + attentionTotal() + ' 项' : '查看设备') + '</button></div>' + attentionRows + '</div>' +
-      '<div class="card panel"><div class="panel-head"><div class="panel-title">各项目资产分布</div><span class="section-desc">设备数 / 账号数' + mineTip + '</span></div>' + assetBars + '</div>' +
-    '</div>';
+    '</div>' +
+    '<div class="card panel"><div class="panel-head"><div class="panel-title">各项目资产分布</div><span class="section-desc">设备数 / 账号数' + mineTip + '</span></div>' + assetBars + '</div>';
 }
 
 /* 今日现场卡：工程师出门前最需要的一屏——今天去哪些项目、地址、要带的设备、要登的账号。
@@ -6311,7 +6393,13 @@ function todaySiteCardHtml() {
       '</div>' +
       '<div class="site-sub">' +
         periods.map(x => '<span class="tag tag-blue">' + esc(x) + '</span>').join('') +
-        (client.contact ? '<span class="site-client">' + esc(client.contact) + (client.phone ? ' · ' + esc(client.phone) : '') + '</span>' : '') +
+        (() => {
+          /* 客户联系人取该客户的人员台账，老档案字段兜底 */
+          const ct = clientContactLabelOf(p);
+          if (!ct) return '';
+          const ph = (projectClientPeople(p)[0] || {}).phone || client.phone || '';
+          return '<span class="site-client">' + esc(ct) + (ph ? ' · ' + esc(ph) : '') + '</span>';
+        })() +
       '</div>' +
       '<div class="site-line' + (addr ? '' : ' is-empty') + '">' + icon('pin') +
         '<span>' + (addr ? esc(addr) : '还没填项目地址') + '</span></div>' +
@@ -6529,12 +6617,18 @@ function weekToolbar(todoBtn) {
       (state.weekView === 'calendar' && state.planRange === 'week'
         ? '<div class="wk-legend-note is-hint">横看一天、竖看一个时段；全天安排跨上下午两格，空白格点「+」按该时段排期。</div>' : '') +
     '</div></details>';
+  /* 工作总结按「当前正在看的这一周」打开：切到上周再点，写的就是上周那份 */
+  const reportWeek = toKey(mondayOf(state.weekStart || new Date()));
+  const hasReport = (DATA.workreports || []).some(r => r.weekStart === reportWeek);
+  const reportBtn = '<button class="btn btn-sm wk-report-btn" data-action="workreport-open"' +
+    ' data-week="' + esc(reportWeek) + '" title="按当前查看的这一周写 / 看工作总结（周报）">' +
+    icon('book') + '工作总结' + (hasReport ? '<i class="wk-report-dot" title="这一周已保存周报"></i>' : '') + '</button>';
   return '<div class="week-toolbar"><div class="week-nav">' +
     '<button class="btn btn-icon" data-action="range-prev" title="上一' + (state.planRange === 'week' ? '周' : state.planRange === 'month' ? '月' : '年') + '">' + icon('left') + '</button>' +
     '<div class="week-range">' + rangeLabel() + '</div>' +
     '<button class="btn btn-icon" data-action="range-next" title="下一' + (state.planRange === 'week' ? '周' : state.planRange === 'month' ? '月' : '年') + '">' + icon('right') + '</button>' +
     '<button class="btn btn-sm" data-action="range-today">回到本周</button></div>' +
-    '<div class="week-toolbar-right">' + rangeSeg + viewSeg + statPick + (todoBtn || '') + wecomPushBtnHtml() + '</div></div>';
+    '<div class="week-toolbar-right">' + rangeSeg + viewSeg + statPick + reportBtn + (todoBtn || '') + wecomPushBtnHtml() + '</div></div>';
 }
 /* 「推送到企业微信」跟着表格走：推的就是眼前这一周，放在这里比塞进顶栏更好找。
  * 范围跟着「当前查看的周」走，不是固定本周：切到上上周点推送，推的就是上上周。 */
@@ -6568,7 +6662,7 @@ function wcalEventHtml(p, lane) {
   const allDay = pd === 'allday';
   // 全天安排的第二块（下午格）：接着上午那格显示，避免看成两条不同的事
   const cont = allDay && lane === 'afternoon';
-  const projName = leave ? '请假 · ' + leaveLabel(p) : (proj ? proj.name : '未关联项目');
+  const projName = leave ? '请假 · ' + leaveLabel(p) : planProjLabel(p);
   const tip = [
     allDay ? '全天（上午 + 下午）' : PLAN_PERIOD[pd].label,
     projName,
@@ -6649,7 +6743,7 @@ function calEventHtml(p) {
   const pd = PLAN_PERIOD[pk] || PLAN_PERIOD.allday;
   const pdName = PLAN_STATUS[p.status] ? PLAN_STATUS[p.status].label : '';
   const tip = [
-    leave ? '请假 · ' + leaveLabel(p) : (proj ? proj.name : '未关联项目'),
+    leave ? '请假 · ' + leaveLabel(p) : planProjLabel(p),
     proj && proj.code ? proj.code : '',
     pd.label, pdName,
     (p.continueFrom || continueChildOf(p)) ? '续做链第 ' + continueIndexOf(p) + '/' + continueChainOf(p).length + ' 段' : '',
@@ -6847,7 +6941,13 @@ function planTableBody(keys, opt) {
             '<td class="wk-mono" data-col="code"' + rs + '>' + esc(proj ? proj.code : '') + '</td>' +
             '<td class="wk-proj" data-col="proj"' + rs + '>' + (isLeave(p)
               ? '<span class="tag tag-purple">请假 · ' + esc(leaveLabel(p)) + '</span>'
-              : '<i class="dot" style="background:' + esc(proj ? proj.color : '#b9c2d0') + '"></i>' + esc(proj ? proj.name : '未关联项目档案')) +
+              : (isInternal(p)
+                ? '<i class="dot" style="background:' + INTERNAL_COLOR + '"></i><span class="tag tag-cyan">内部事务</span>'
+                : (proj
+                  ? '<i class="dot" style="background:' + esc(proj.color) + '"></i>' + esc(proj.name)
+                  : '<i class="dot" style="background:#b9c2d0"></i><button type="button" class="tag tag-none tag-fix"' +
+                    ' data-action="edit-plan" data-id="' + esc(p.id) + '"' +
+                    ' title="项目信息还没拿到，先按未分类记；点这里打开这条安排补挂项目">未分类项目</button>'))) +
               (isOt(p) ? otTagHtml(p, { short: true }) : '') + '</td>' +
             '<td data-col="manager"' + rs + '>' + managerCellHtml(proj) + '</td>' +
             '<td class="wk-staff" data-col="staff"' + rs + '>' + staffChips(p) + '</td>' +
@@ -7065,9 +7165,9 @@ function todoSidePlanRowHtml(p) {
   const leave = isLeave(p);
   const meta = [{ text: planSideDayLabel(p.date) }];
   if (pd.label) meta.push({ text: pd.label });
-  meta.push({ cls: 'ts-proj', text: proj && proj.name ? proj.name : '未关联项目' });
+  meta.push({ cls: 'ts-proj', text: planProjLabel(p) });
   return '<div class="ts-row ts-row-plan">' +
-    '<i class="ts-bar" style="background:' + esc(leave ? LEAVE_COLOR : ((proj && proj.color) || '#b9c2d0')) + '"></i>' +
+    '<i class="ts-bar" style="background:' + esc(leave ? LEAVE_COLOR : (isInternal(p) ? INTERNAL_COLOR : ((proj && proj.color) || '#b9c2d0'))) + '"></i>' +
     '<div class="ts-main">' +
       '<button type="button" class="ts-title" data-action="edit-plan" data-id="' + esc(p.id) + '"' +
         ' title="点击编辑这条安排">' + esc(mdText(p.title)) + '</button>' +
@@ -7256,6 +7356,7 @@ function projectsTableBody() {
     const openIssueN = ls.filter(l => isIssue(l) && logOpen(l)).length;
     const openTodoN = ls.filter(l => l.kind === 'todo' && logOpen(l) && !isScheduled(l)).length;
     const pa = assetsOf(p.id), ca = accountsOf(p.id);
+    const cc = clientContactLabelOf(p);
     return '<tr>' +
       '<td><div class="person-cell"><span class="dot" style="background:' + esc(p.color) + '"></span><div>' +
         '<button class="link-btn proj-open' + (p.name ? '' : ' muted') + '" data-action="select-project" data-id="' + esc(p.id) + '"' +
@@ -7263,8 +7364,8 @@ function projectsTableBody() {
           esc(p.name || '未命名项目') + '</button>' +
         (p.name ? copyBtn(p.name, '项目名称') : '') +
         '<div class="cell-sub mono">' + esc(p.code || '无编号') + copyBtn(p.code, '项目编号') + '</div></div></div></td>' +
-      '<td>' + esc(p.client.company || '—') + (p.client.contact ? '<div class="cell-sub">' + esc(p.client.contact) + '</div>' : '') +
-        copyBtn([p.client.company, p.client.contact].filter(Boolean).join(' · '), '客户名称') + '</td>' +
+      '<td>' + esc(p.client.company || '—') + (cc ? '<div class="cell-sub">' + esc(cc) + '</div>' : '') +
+        copyBtn([p.client.company, cc].filter(Boolean).join(' · '), '客户名称') + '</td>' +
       '<td>' + esc(managerLabel(p) || '—') + (p.managerPhone ? '<div class="cell-sub">' + esc(p.managerPhone) + '</div>' : '') +
         copyBtn([managerLabel(p), p.managerPhone].filter(Boolean).join(' · '), '项目经理') + '</td>' +
       '<td>' + projStatusTag(p) + '</td>' +
@@ -7512,12 +7613,38 @@ function clientComboHtml(value, placeholder, opts) {
 /* 项目表单：客户名称变了，客户联系人跟着重筛，只列这个客户名下的人。
    已经选好的人如果属于别的客户，会被移出候选（避免「换了客户还挂着上一个客户的人」），
    但同一个人对接过多个客户时只按当前客户收窄，人本身不会被改。 */
+/* 项目表单里的「客户人员」：只读名单，客户名称变了就重画。
+   名单本身来自人员档案，项目上不再单独填客户联系人 / 电话 / 邮箱。 */
+let projPeopleRefresh = null;
+function formClientPeopleHtml(co) {
+  const name = String(co || '').replace(/\s+/g, ' ').trim();
+  if (!name) {
+    return '<div class="form-people-empty">先在上面填客户名称，这里会自动列出该客户在人员档案里的联系人</div>';
+  }
+  const list = peopleOfClient(name);
+  if (!list.length) {
+    return '<div class="form-people-empty">「' + esc(name) + '」名下还没有登记人员：点下面的「新增客户人员」建一个，客户名称与类型会自动带入</div>';
+  }
+  return list.map(g =>
+    '<div class="info-person" data-action="edit-person" data-id="' + esc(g.id) + '" title="点开编辑这个联系人">' +
+      '<span class="info-person-name">' + esc(g.name) + '</span>' +
+      (g.role ? '<span class="info-person-tag">' + esc(g.role) + '</span>' : '') +
+      (g.phone ? '<span class="info-person-sub">' + esc(g.phone) + '</span>' : '') +
+      (g.email ? '<span class="info-person-sub">' + esc(g.email) + '</span>' : '') +
+      (g.status !== 'active' ? '<span class="info-person-tag is-off">停用</span>' : '') +
+    '</div>').join('');
+}
+
 function syncProjectContactByCompany(form) {
   if (!form) return;
   const ci = form.querySelector('[data-client-input]');
-  const sel = form.querySelector('[data-contact-select]');
-  if (!ci || !sel) return;
+  if (!ci) return;
   const company = String(ci.value || '').replace(/\s+/g, ' ').trim();
+  /* 客户人员名单跟着客户名称走（项目档案页 / 表单共用的那块） */
+  const box = form.querySelector('[data-client-people]');
+  if (box) box.innerHTML = formClientPeopleHtml(company);
+  const sel = form.querySelector('[data-contact-select]');
+  if (!sel) return;
   const cur = sel.value;
   const cp = cur ? personById(cur) : null;
   const keep = !cur || !company || !personCompanyOf(cp) || personCompanyOf(cp) === company;
@@ -8276,7 +8403,7 @@ function projectsDetailBody() {
         '<div class="proj-item-top"><span class="dot" style="background:' + esc(x.color) + '"></span><span class="proj-item-name">' + esc(x.name) + '</span>' + projStatusTag(x) + '</div>' +
         '<div class="proj-item-code">' + esc(x.code || '无编号') + ' · 经理 ' + esc(managerLabel(x) || '未填写') +
           (at ? ' · 最近 ' + esc(fmtAgo(at)) : '') + '</div>' +
-        '<div class="proj-item-client">' + esc(x.client.company || '未填写客户名称') + (x.client.contact ? ' · ' + esc(x.client.contact) : '') +
+        '<div class="proj-item-client">' + esc(x.client.company || '未填写客户名称') + (clientContactLabelOf(x) ? ' · ' + esc(clientContactLabelOf(x)) : '') +
           ' · 成员 ' + participantsOf(x.id).length + ' 人</div>' +
         '<div class="proj-item-foot"><div class="mini-track"><i style="width:' + pc + '%;background:' + esc(x.color) + '"></i></div><span class="proj-item-pct">' + pc + '%</span></div></div>';
     }).join('') : emptyBox(DATA.projects.length ? '没有匹配的项目' : '还没有项目档案', DATA.projects.length ? '换个关键词试试' : '点击右上角「新建项目档案」');
@@ -8290,9 +8417,8 @@ function projectsDetailBody() {
   const info = [
     ['项目名称', p.name], ['项目编号', p.code],
     ['项目经理', managerLabel(p)], ['经理电话', p.managerPhone],
-    ['客户名称', p.client.company], ['客户联系人', p.client.contact],
-    ...(p.client.company ? [['该客户人员', null, 'clientpeople']] : []),
-    ['联系电话', p.client.phone], ['电子邮箱', p.client.email],
+    ['客户名称', p.client.company],
+    ...(p.client.company ? [['客户人员', null, 'clientpeople']] : []),
     ['项目地址', null, 'addr'], ['开始日期', p.startDate],
     ['预计完成', p.dueDate], ['项目状态', projLifecycleOf(p).label],
     ['维保服务期', (p.serviceStart || p.serviceEnd)
@@ -8301,13 +8427,30 @@ function projectsDetailBody() {
     ['资料文件夹', null, 'docpath']
   ].map(([k, v, special]) => {
     if (special === 'clientpeople') {
-      const co = String(p.client.company).trim();
-      const n = peopleOfClient(co).length;
-      return '<div class="info-item"><span class="info-label">该客户人员</span><span class="info-value">' +
-        (n ? '<button class="link-btn" data-action="project-client-people" data-client="' + esc(co) + '">' +
-          n + ' 位客户人员 · 查看名单 →</button>' : '<span class="muted">还没登记</span>') +
-        '<button class="link-btn info-add-person" data-action="project-client-person-new" data-client="' + esc(co) +
-          '" title="新增这个客户的联系人，客户名称自动带入">' + icon('plus') + '新增客户人员</button></span></div>';
+      /* 直接在档案页列出这个客户的联系人：姓名 + 岗位 + 电话 / 邮箱，
+         不再跳「查看名单」。台账还没登记时，把老档案上残留的联系人字段兜底列出来。 */
+      const co = String(p.client.company).replace(/\s+/g, ' ').trim();
+      const list = peopleOfClient(co);
+      const addBtn = '<button class="link-btn info-add-person" data-action="project-client-person-new" data-client="' + esc(co) +
+        '" title="新增这个客户的联系人，客户名称自动带入">' + icon('plus') + '新增客户人员</button>';
+      const people = list.map(g =>
+        '<div class="info-person" data-action="edit-person" data-id="' + esc(g.id) + '" title="点开编辑这个联系人">' +
+          '<span class="info-person-name">' + esc(g.name) + '</span>' +
+          (g.role ? '<span class="info-person-tag">' + esc(g.role) + '</span>' : '') +
+          (g.phone ? '<span class="info-person-sub">' + esc(g.phone) + '</span>' : '') +
+          (g.email ? '<span class="info-person-sub">' + esc(g.email) + '</span>' : '') +
+          (g.status !== 'active' ? '<span class="info-person-tag is-off">停用</span>' : '') +
+        '</div>').join('');
+      const legacy = (!list.length && (p.client.contact || p.client.phone || p.client.email))
+        ? '<div class="info-person is-legacy" title="老档案上的联系人字段，建议到人员档案里登记">' +
+            (p.client.contact ? '<span class="info-person-name">' + esc(p.client.contact) + '</span>' : '') +
+            (p.client.phone ? '<span class="info-person-sub">' + esc(p.client.phone) + '</span>' : '') +
+            (p.client.email ? '<span class="info-person-sub">' + esc(p.client.email) + '</span>' : '') +
+          '</div>'
+        : '';
+      return '<div class="info-item info-item-full"><span class="info-label">客户人员</span><span class="info-value info-people">' +
+        (people || (legacy ? '<span class="muted">还没登记（下面是老档案的联系人）</span>' : '<span class="muted">还没登记</span>')) +
+        legacy + addBtn + '</span></div>';
     }
     if (special === 'addr') {
       const ah = projectAddrDetailHtml(p);
@@ -8490,7 +8633,7 @@ function reviewPlans() {
   keys.forEach(k => { set[k] = 1; });
   /* 请假不进复核：没有派单 / 打卡这回事，混进来只会让「待复核」永远清不完。
      取消 / 顺延同样退场：当天已经不是待办，硬要求派单打卡只会卡在「待确认」里。 */
-  return DATA.plans.filter(p => set[p.date] && !isLeave(p) && !isRetired(p)).sort((a, b) =>
+  return DATA.plans.filter(p => set[p.date] && !isLeave(p) && !isInternal(p) && !isRetired(p)).sort((a, b) =>
     a.date.localeCompare(b.date) || (PLAN_PERIOD[periodOf(a)].order - PLAN_PERIOD[periodOf(b)].order));
 }
 
@@ -8505,7 +8648,7 @@ function shiftMonth(month, n) {
 }
 function settlePlansOf(month) {
   /* 请假不挂项目、不参与派单与工时结算；取消 / 顺延当天已退场，同样不参与结算 */
-  return DATA.plans.filter(p => String(p.date).slice(0, 7) === month && !isLeave(p) && !isRetired(p))
+  return DATA.plans.filter(p => String(p.date).slice(0, 7) === month && !isLeave(p) && !isInternal(p) && !isRetired(p))
     .sort((a, b) => a.date.localeCompare(b.date) ||
       (PLAN_PERIOD[periodOf(a)].order - PLAN_PERIOD[periodOf(b)].order));
 }
@@ -8520,7 +8663,7 @@ function settleScopedPlans(month, includeFuture) {
  * 经理是我、实施也只有我自己的那条留在复核里自己签，不进申请单——否则就成了「自己找自己派单」。
  * 我+别人混合的那条仍入选（别人那份要派），和 dispatchQueueOf 的口径一致。 */
 function dispatchNeedOthers(p) {
-  if (!p || isLeave(p) || isRetired(p)) return false;
+  if (!p || isLeave(p) || isInternal(p) || isRetired(p)) return false;
   const mid = planManagerId(p);
   return !!mid && staffIdsOf(p).some(id => id !== mid);
 }
@@ -8583,7 +8726,7 @@ function planManagerId(p) {
 }
 function dispatchOnlyOf(p) {
   const me = meId();
-  if (!me || !p || isLeave(p) || isRetired(p)) return false;
+  if (!me || !p || isLeave(p) || isInternal(p) || isRetired(p)) return false;
   if (planManagerId(p) !== me) return false;
   const staff = staffIdsOf(p);
   return staff.length > 0 && staff.indexOf(me) < 0;
@@ -8591,7 +8734,7 @@ function dispatchOnlyOf(p) {
 /* 派单栏入选：经理是我、实施里有至少一个不是我的人（我也在实施里也算） */
 function dispatchQueueOf(p) {
   const me = meId();
-  if (!me || !p || isLeave(p) || isRetired(p)) return false;
+  if (!me || !p || isLeave(p) || isInternal(p) || isRetired(p)) return false;
   if (planManagerId(p) !== me) return false;
   return staffIdsOf(p).some(id => id !== me);
 }
@@ -8997,7 +9140,8 @@ function reviewRowHtml(p, opt) {
     '<td class="wk-mono">' + fmtCN(p.date) + '<div class="cell-sub">' + WEEK_NAMES[dowOf(p.date)] + '</div></td>' +
     (opt.noPeriod ? '' : '<td class="wk-period">' + periodTag(p) + slotShareTag(p) + '</td>') +
     '<td class="wk-proj"><i class="dot" style="background:' + esc(proj ? proj.color : '#b9c2d0') + '"></i>' +
-      (proj ? entityChip('project', proj.id, { short: true, plain: true }) : '<span class="muted">未关联项目档案</span>') +
+      (proj ? entityChip('project', proj.id, { short: true, plain: true })
+        : '<span class="tag tag-none" title="项目信息还没拿到，先按未分类记；点这条安排的编辑就能补挂项目">未分类项目</span>') +
       /* 编号手抄容易错：点一下复制，图标移到这一格才浮出，不占平时的注意力 */
       (proj && proj.code ? '<div class="cell-sub">' + codeCopyHtml(proj.code, { hover: true }) + '</div>' : '') + '</td>' +
     '<td class="wk-work">' + copyBtn(mdText(p.title), '工作内容') +
@@ -9084,7 +9228,9 @@ function reviewAsideCounts() {
   }
   return {
     leave: scope.filter(isLeave).length,
-    retired: scope.filter(p => !isLeave(p) && isRetired(p)).length,
+    /* 内部事务同样不在复核口径里，脚注要说明白，否则分母少了却没人知道为什么 */
+    internal: scope.filter(p => !isLeave(p) && isInternal(p)).length,
+    retired: scope.filter(p => !isLeave(p) && !isInternal(p) && isRetired(p)).length,
     /* 我当经理、别人在干的活：纯别人的不算我的复核分母；我+别人混合的两栏都在，
        脚注按「派单栏里实际有多少条」说，免得数字对不上 */
     dispatch: scope.filter(p => !isLeave(p) && !isRetired(p) && dispatchQueueOf(p)).length
@@ -9098,7 +9244,8 @@ function reviewKpiHtml(list) {
   const scopeName = state.reviewDim === 'manager' ? settleMonthLabel(state.settleMonth) : reviewLabel();
   /* 请假 / 退场不进分母：这件事只在「复核完成率」这一张卡上说一次，
      不再单独占一条提示条 —— 它们只是口径，不是要处置的事 */
-  const aside = [asideCnt.leave ? '请假 ' + asideCnt.leave : '', asideCnt.retired ? '退场 ' + asideCnt.retired : '',
+  const aside = [asideCnt.leave ? '请假 ' + asideCnt.leave : '', asideCnt.internal ? '内部事务 ' + asideCnt.internal : '',
+    asideCnt.retired ? '退场 ' + asideCnt.retired : '',
     asideCnt.dispatch ? '我要派单 ' + asideCnt.dispatch : '']
     .filter(Boolean).join(' / ');
   /* 四张卡都是筛选快捷方式：点哪张，下面的清单就切到那个口径（和筛选条共用 state.reviewFilter），
@@ -9118,7 +9265,7 @@ function reviewKpiHtml(list) {
       value: st.rate + '%',
       foot: '已确认 ' + st.confirmed + ' / ' + st.total + ' 条 · 待确认 ' + st.ready +
         ' 条 · 未齐 ' + (st.total - st.complete) + ' 条' +
-        (aside ? '<span title="请假不挂项目、不走派单与复核；取消 / 顺延当天已退场。这两类都不计入上面的分母">' +
+        (aside ? '<span title="请假、内部事务都不挂项目，不走派单与复核；取消 / 顺延当天已退场。这些都不计入上面的分母">' +
           ' · 另 ' + aside + ' 条不计入</span>' : '')
     }) +
     card({
@@ -9431,7 +9578,7 @@ function dispatchUndoneAlertHtml() {
     return '<button type="button" class="gap-chip" data-action="dispatch-undone-open" data-id="' + esc(p.id) +
       '" data-month="' + esc(month) + '" title="切到 ' + esc(month) + ' 并打开这条安排，把派单结论改成已派单">' +
       esc(dispatchMonthShortLabel(month)) + ' ' + esc(mdShortOf(p.date)) + ' · ' +
-      esc(proj && proj.name ? proj.name : '未关联项目') + ' · ' +
+      esc(planProjLabel(p)) + ' · ' +
       esc(title.length > 14 ? title.slice(0, 14) + '…' : title) + '</button>';
   }).join('') + (flat.length > 4 ? '<span class="dispatch-alert-more">另 ' + (flat.length - 4) + ' 条…</span>' : '');
   /* 提醒条现在四个页签都能看见：按钮一律跳到「我要派单」的未派单一格，
@@ -9497,7 +9644,8 @@ function dispatchRowHtml(p) {
     '<td class="wk-mono">' + fmtCN(p.date) + '<div class="cell-sub">' + WEEK_NAMES[dowOf(p.date)] + '</div></td>' +
     '<td class="wk-period">' + periodTag(p) + slotShareTag(p) + '</td>' +
     '<td class="wk-proj"><i class="dot" style="background:' + esc(proj ? proj.color : '#b9c2d0') + '"></i>' +
-      (proj ? entityChip('project', proj.id, { short: true, plain: true }) : '<span class="muted">未关联项目档案</span>') +
+      (proj ? entityChip('project', proj.id, { short: true, plain: true })
+        : '<span class="tag tag-none" title="项目信息还没拿到，先按未分类记；点这条安排的编辑就能补挂项目">未分类项目</span>') +
       (proj && proj.code ? '<div class="cell-sub">' + codeCopyHtml(proj.code, { hover: true }) + '</div>' : '') + '</td>' +
     '<td class="wk-work">' + copyBtn(mdText(p.title), '工作内容') +
       '<button class="wk-link" data-action="edit-plan" data-id="' + esc(planRefIdOf(p)) + '">' + esc(mdText(p.title)) + '</button>' +
@@ -10236,7 +10384,7 @@ function openDispatchModal(key, monthArg, planId) {
   const rows = g.plans.map((p, i) => {
     const proj = projectById(p.projectId);
     return '<tr><td class="wk-mono">' + (i + 1) + '</td><td>' + fmtCN(p.date) + '</td>' +
-      '<td>' + esc(proj ? proj.name : '未关联项目') + '<div class="cell-sub">' + esc(proj ? proj.code : '') + '</div></td>' +
+      '<td>' + esc(planProjLabel(p)) + '<div class="cell-sub">' + esc(proj ? proj.code : '') + '</div></td>' +
       '<td>' + esc(mdText(p.title)) + '</td><td>' + esc(staffLabel(p) || '—') + '</td>' +
       '<td>' + (hoursFilled(p) ? p.hours + 'h' : '<span class="muted">待填</span>') + '</td>' +
       '<td>' + reviewTagHtml(p, 'checkin') + '</td>' +
@@ -12839,6 +12987,43 @@ function knowledgeAssetIds(k) {
   if (Array.isArray(k.assetIds) && k.assetIds.length) return k.assetIds.filter(Boolean);
   return k.assetId ? [k.assetId] : [];
 }
+/* 标签候选：从现有知识条目里统计，按使用次数排，经常用的排前面。
+   只取前 30 个，避免标签一多就把弹窗撑得很长；没列到的仍能手输。 */
+function knowledgeTagOptions() {
+  const m = new Map();
+  (DATA.knowledge || []).forEach(k => {
+    (Array.isArray(k.tags) ? k.tags : []).forEach(t => {
+      const s = String(t || '').trim();
+      if (!s || s.length > 24) return;
+      m.set(s, (m.get(s) || 0) + 1);
+    });
+  });
+  return Array.from(m.entries())
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 30).map(x => x[0]);
+}
+const splitKnTags = s => String(s || '').split(/[、,，;；\s]+/).map(x => x.trim()).filter(Boolean);
+/* 手输之后同步候选按钮的选中态：点按钮和直接打字是同一份数据 */
+function syncKnTagPicks(input) {
+  const form = input && input.form;
+  /* 表单里有 <input name="id">，form.id 会被这个命名字段遮蔽，必须用 getAttribute */
+  if (!form || form.getAttribute('id') !== 'formKnowledge') return;
+  const cur = splitKnTags(input.value);
+  form.querySelectorAll('.kn-tag-pick').forEach(b =>
+    b.classList.toggle('is-on', cur.indexOf(b.dataset.tag) >= 0));
+}
+document.addEventListener('input', e => {
+  if (e.target && e.target.name === 'tags') syncKnTagPicks(e.target);
+});
+function knTagPicksHtml(current) {
+  const all = knowledgeTagOptions();
+  const cur = splitKnTags((current || []).join('、'));
+  if (!all.length) return '<div class="field-hint">还没有已有标签，直接输入即可；多个用顿号 / 逗号分隔</div>';
+  return '<div class="kn-tag-picks"><span class="kn-tag-picks-label">已有标签</span>' +
+    all.map(t => '<button type="button" class="kn-tag-pick' + (cur.indexOf(t) >= 0 ? ' is-on' : '') +
+      '" data-action="kn-tag-pick" data-tag="' + esc(t) + '" title="点一下加入标签，再点一下移除">' + esc(t) + '</button>').join('') +
+    '</div><div class="field-hint">点标签直接加入 / 移除；也可以手输新标签，多个用顿号 / 逗号分隔</div>';
+}
 function knowledgeFormHtml(d, fromIssue) {
   d = d || {};
   return '<form id="formKnowledge"><input type="hidden" name="id" value="' + esc(d.id || '') + '">' +
@@ -12851,7 +13036,8 @@ function knowledgeFormHtml(d, fromIssue) {
         '<input name="title" required value="' + esc(d.title || '') + '" placeholder="一句话说清这条知识解决什么问题"></div>' +
       '<div class="field"><label>分类</label><select name="category">' + optionList(KNOWLEDGE_CAT, d.category || 'product') + '</select></div>' +
       '<div class="field"><label>标签（顿号 / 逗号分隔）</label>' +
-        '<input name="tags" value="' + esc((d.tags || []).join('、')) + '" placeholder="HA、割接、会话同步"></div>' +
+        '<input name="tags" value="' + esc((d.tags || []).join('、')) + '" placeholder="HA、割接、会话同步">' +
+        knTagPicksHtml(d.tags) + '</div>' +
       '<div class="field"><label>关联项目</label><select name="projectId">' + projectOptions(d.projectId || '', true) + '</select>' +
         (d.fromProject ? '<div class="field-hint">已默认代入当前项目，需要的话可以改</div>' : '') + '</div>' +
       '<div class="field"><label>涉及设备 <span class="field-tag">可多选</span></label>' +
@@ -15557,13 +15743,11 @@ function openProjectModal(id, opts) {
       '<div class="field"><label>客户名称 <span class="opt">可稍后回填</span></label>' +
         clientComboHtml(c.company, '客户公司全称；点右侧箭头选已有客户') +
         '<div class="field-hint">下拉列出平台上所有已有客户（项目与人员档案都会汇总到这里）；新客户直接输入，保存时自动建档</div></div>' +
-      personFieldHtml('contactId', c.contactId || contactIdOf(c), {
-        label: '客户联系人', emptyLabel: '暂不指定', attr: 'data-contact-select',
-        filterType: 'customer', fullAdd: true, addType: 'customer', company: c.company,
-        hintAttr: 'data-contact-hint'
-      }) +
-      '<div class="field"><label>联系电话</label><input name="phone" value="' + esc(c.phone) + '" placeholder="选择联系人后自动带出"></div>' +
-      '<div class="field"><label>电子邮箱 <span class="opt">可多个</span></label><input name="email" value="' + esc(c.email) + '" placeholder="name@company.com，多个用、分隔"></div>' +
+      '<div class="field full"><label>客户人员 <span class="opt">来自人员档案 · 不用另填联系人</span></label>' +
+        '<div class="form-client-people" data-client-people>' + formClientPeopleHtml(c.company) + '</div>' +
+        '<button type="button" class="link-btn info-add-person" data-action="project-client-person-new" data-client="' + esc(String(c.company || '').trim()) +
+          '">' + icon('plus') + '新增客户人员</button>' +
+        '<div class="field-hint">客户联系人在人员档案里登记（类型选「客户方」，所属客户填这边的客户名称）；项目档案页会把该客户的联系人连同电话、邮箱直接列出来，不再单独填</div></div>' +
       '<div class="field full"><label>项目地址 <span class="opt">可多处，各带说明</span></label>' +
         '<div class="addr-list" data-addr-list>' + projectAddrRowsHtml(d) + '</div>' +
         '<button type="button" class="link-btn addr-add" data-action="addr-add">' + icon('plus') + '添加地址</button>' +
@@ -15595,6 +15779,14 @@ function openProjectModal(id, opts) {
   initClientCombos(document.getElementById('formProject'));
   /* 客户名称改了，客户联系人跟着重筛：只列这个客户名下的人（详见 syncProjectContactByCompany） */
   syncProjectContactByCompany(document.getElementById('formProject'));
+  /* 从表单点「新增客户人员」是叠一层弹窗：人存好后回到表单，把这块名单重画一次 */
+  if (projPeopleRefresh) document.removeEventListener('people-changed', projPeopleRefresh);
+  projPeopleRefresh = () => {
+    const box = document.querySelector('#formProject [data-client-people]');
+    if (!box) { document.removeEventListener('people-changed', projPeopleRefresh); return; }
+    box.innerHTML = formClientPeopleHtml(formVal(document.getElementById('formProject'), 'company'));
+  };
+  document.addEventListener('people-changed', projPeopleRefresh);
   const clientInput = document.querySelector('#formProject [data-client-input]');
   if (clientInput) clientInput.addEventListener('input', () => syncProjectContactByCompany(document.getElementById('formProject')));
   if (p) autoFillProjectAddr(document.getElementById('formProject'), p);
@@ -15639,8 +15831,8 @@ function openProjectPeekModal(id) {
   const rows = [
     ['项目名称', p.name], ['项目编号', p.code],
     ['项目经理', managerLabel(p)], ['经理电话', p.managerPhone],
-    ['客户名称', p.client.company], ['客户联系人', p.client.contact],
-    ['联系电话', p.client.phone], ['电子邮箱', p.client.email],
+    ['客户名称', p.client.company],
+    ['客户人员', projectClientPeople(p).map(g => g.name + (g.phone ? ' ' + g.phone : '')).join('、') || p.client.contact],
     ['项目地址', projectAddressesText(p)], ['开始日期', p.startDate],
     ['预计完成', p.dueDate], ['项目状态', st.label],
     ['资料文件夹', normDocPath(p.docPath)]
@@ -16759,7 +16951,7 @@ function openPlanReadOnly(planId, from, opt) {
     roSec('工时与复核', hours);
   const html = modalHead(roTitle,
       esc(fmtCN(p.date)) + ' ' + pd.label + ' · ' +
-      (proj ? esc(proj.name) : (isLv ? '请假 ' + leaveLabel(p) : '未关联项目')) +
+      (proj ? esc(proj.name) : (isLv ? '请假 ' + leaveLabel(p) : (isInternal(p) ? '内部事务' : '未关联项目'))) +
       ' · ' + ss.label + (f.at ? ' · 已交代于 ' + esc(fmtTime(f.at)) : '')) +
     '<div class="modal-body plan-ro pf-cols-body" data-ro-plan="' + esc(p.id) + '" data-ro-from="' + esc(from || '') + '">' +
       '<div class="pf-ro-top"><div class="ro-tip">' + icon('lock') + (planFeedbackDone(p)
@@ -16795,12 +16987,12 @@ function openPlanModal(id, presetDate, presetProject, presetPeriod, presetKind, 
     /* 单人使用：人员档案里标了「我」就默认带上，请假 / 加班记录都不用每次重选 */
     staff: personName(meId()), staffIds: meId() ? [meId()] : [],
     caseNote: '', leftover: '',
-    kind: presetKind === 'leave' ? 'leave' : '', leaveType: 'personal'
+    kind: presetKind === 'leave' ? 'leave' : (presetKind === 'internal' ? 'internal' : ''), leaveType: 'personal'
   };
-  /* 一个项目档案都没有时不要直接拦：请假也得能记。默认切到请假，提示去建档。 */
-  if (!DATA.projects.length) {
+  /* 一个项目档案都没有时不要直接拦：请假、内部事务都得能记。默认切到请假，提示去建档。 */
+  if (!DATA.projects.length && !d.kind) {
     d.kind = 'leave';
-    toast('还没有项目档案：先记请假没关系，要排项目工作请先在「项目档案」新建', 'warn', 5000);
+    toast('还没有项目档案：请假 / 内部事务照样能记，要排项目工作请先在「项目档案」新建', 'warn', 5000);
   }
   const peerN = slotPlans({ date: d.date, period: periodOf(d) }).filter(x => x.id !== d.id).length;
   // 已复核确认：日期 / 时段 / 工时 会改变工时口径，跟着三项一起锁；要改先撤销确认
@@ -16813,10 +17005,15 @@ function openPlanModal(id, presetDate, presetProject, presetPeriod, presetKind, 
     (k === periodOf(d) ? ' checked' : '') + (hoursLocked ? ' disabled' : '') +
     '><span>' + PLAN_PERIOD[k].label + '</span></label>').join('');
   const isLv = p ? isLeave(p) : presetKind === 'leave';
-  const html = modalHead(p ? (isLeave(p) ? '编辑请假' : '编辑工作安排') : (presetKind === 'leave' ? '记一条请假' : '新增工作安排'),
+  const isInternalKind = p ? isInternal(p) : presetKind === 'internal';
+  const html = modalHead(
+    p ? (isLeave(p) ? '编辑请假' : (isInternal(p) ? '编辑内部事务' : '编辑工作安排'))
+      : (presetKind === 'leave' ? '记一条请假' : (presetKind === 'internal' ? '记一条内部事务' : '新增工作安排')),
     isLv
       ? '谁、哪天、上午还是全天；请假只占时段，不挂项目，也不进派单与工时结算'
-      : '搜索并选中项目档案；时段只区分上午 / 下午 / 晚上，不需要填写具体时间点（全天 = 上午 + 下午）') +
+      : (isInternalKind
+        ? '内部事务（转正答辩 / 内部培训 / 部门会议）：不挂项目，照样占时段、进周视图和日报'
+        : '搜索并选中项目档案；时段只区分上午 / 下午 / 晚上，不需要填写具体时间点（全天 = 上午 + 下午）')) +
     /* 两栏：左列只放「这条是什么 + 工作内容」，真正要写的东西占最大面积；
        日期 / 时段 / 状态 / 人员 / 工时都是属性，收进右栏竖排，一屏看全不用来回滚。 */
     '<form id="formPlan" data-rid="' + esc(p ? p.id : '') + '"><div class="modal-body pf-cols-body"><div class="pf-cols"><div class="pf-main">' +
@@ -16825,12 +17022,20 @@ function openPlanModal(id, presetDate, presetProject, presetPeriod, presetKind, 
         '<label class="kind-pick' + (isLeave(d) ? '' : ' is-on') + '" data-plan-kind-pick>' +
           '<input type="radio" name="planKind" value="work"' + (isLeave(d) ? '' : ' checked') + '>' +
           '<span>' + icon('clipboard') + '项目工作</span></label>' +
+        '<label class="kind-pick is-internal' + (isInternalKind ? ' is-on' : '') + '" data-plan-kind-pick>' +
+          '<input type="radio" name="planKind" value="internal"' + (isInternalKind ? ' checked' : '') + '>' +
+          '<span>' + icon('users') + '内部事务</span></label>' +
         '<label class="kind-pick is-leave' + (isLeave(d) ? ' is-on' : '') + '" data-plan-kind-pick>' +
           '<input type="radio" name="planKind" value="leave"' + (isLeave(d) ? ' checked' : '') + '>' +
           '<span>' + icon('clock') + '请假 / 不在岗</span></label>' +
       '</div>' +
-      '<div data-plan-work-block' + (isLeave(d) ? ' hidden' : '') + '>' + projectPicker(d.projectId) +
+      '<div data-plan-work-block' + (isLeave(d) || isInternalKind ? ' hidden' : '') +
+        '>' + projectPicker(d.projectId, { unassigned: !!p && !d.projectId }) +
         '<div class="plan-guide-tip" data-plan-guide-tip hidden></div></div>' +
+      /* 内部事务没有项目可挂：说明清楚它进哪里、不进哪里，省得人以为漏填了项目 */
+      '<div data-plan-internal-block' + (isInternalKind ? '' : ' hidden') + '>' +
+        '<div class="field-hint">内部事务不挂客户项目（转正答辩、部门培训、内部会议这类）：' +
+          '<b>照样占这个时段、进周视图和日报</b>，但<b>不进派单 / 工作复核 / 项目工时结算</b>。</div></div>' +
       '<div data-plan-leave-block' + (isLeave(d) ? '' : ' hidden') + '>' +
         '<div class="form-grid"><div class="field"><label>请假类型</label><select name="leaveType">' +
           Object.keys(LEAVE_TYPE).map(k => '<option value="' + k + '"' +
@@ -16852,7 +17057,7 @@ function openPlanModal(id, presetDate, presetProject, presetPeriod, presetKind, 
           ' placeholder="例如：盘点模块接口联调&#10;- WAF 策略配置 / 策略回滚预案&#10;&#10;支持 Markdown，截图可直接 Ctrl+V 粘贴">' +
           esc(d.title) + '</textarea></div>' +
       /* 关联问题 / 待办紧跟工作内容：写这条安排的时候就能顺手把它挂到已有问题上，不用翻到表单最底下 */
-      '<div class="field full" data-plan-issue-block' + (isLeave(d) ? ' hidden' : '') + '><label>关联问题 / 待办 / 外部支持单</label>' +
+      '<div class="field full" data-plan-issue-block' + (isLeave(d) || isInternalKind ? ' hidden' : '') + '><label>关联问题 / 待办 / 外部支持单</label>' +
       '<div class="field-hint">挂到已有问题、待办或支持单上；关联后在工作反馈弹窗顶部可直接写进展，CASE 列会带出支持单的原厂工单号。新建请在「工作反馈 → 遗留问题」里登记</div>' +
       '<details class="pick-wrap"' + ((d.issueIds || []).length ? ' open' : '') + '><summary>选择问题 / 待办' +
         '<span class="pick-sum-count">已关联 ' + (d.issueIds || []).length + ' 条' +
@@ -16955,21 +17160,28 @@ function refreshPlanDateHint() {
   el.className = 'field-hint date-hint ' + (r.cls || '');
   el.textContent = r.text;
 }
-/* 请假 / 项目工作切换：项目选择器和请假类型二选一，顺带把「工作内容」的必填松掉
-   —— 请假可以不写事由，保存时按请假类型命名 */
+/* 三种「这条是什么」的联动：项目工作 / 内部事务 / 请假。
+   项目选择器只在项目工作下出现；请假还要额外填请假类型，
+   内部事务两边都不选，只给一句说明（不挂项目但照样占时段）。 */
 function refreshPlanKind() {
   const f = document.getElementById('formPlan');
   if (!f) return false;
   const picked = f.querySelector('input[name="planKind"]:checked');
   const leave = !!picked && picked.value === 'leave';
+  const internal = !!picked && picked.value === 'internal';
   const wb = f.querySelector('[data-plan-work-block]');
   const lb = f.querySelector('[data-plan-leave-block]');
-  if (wb) wb.hidden = leave;
+  const nb = f.querySelector('[data-plan-internal-block]');
+  if (wb) wb.hidden = leave || internal;
   if (lb) lb.hidden = !leave;
-  /* 请假不需要挂问题 / 待办，③ 的小标题也换成「请假说明」 */
+  if (nb) nb.hidden = !internal;
+  /* 请假 / 内部事务都不挂项目，自然也挂不上问题 / 待办，③ 的小标题也跟着换 */
   const ib = f.querySelector('[data-plan-issue-block]');
-  if (ib) ib.hidden = leave;
-  /* 请假没有加班一说：整个加班块跟着收起 */
+  if (ib) ib.hidden = leave || internal;
+  /* 编辑器里的「截图存到项目」对这两种也没意义（没有项目可选，只会显示成未分类项目，
+     看着像漏填了项目）：直接收起来，截图落进未分类目录即可 */
+  f.querySelectorAll('.md-proj-bar').forEach(b => { b.hidden = leave || internal; });
+  /* 请假没有加班一说：整个加班块跟着收起；内部事务仍可算加班（周末搞答辩） */
   const ob = f.querySelector('[data-plan-ot-block]');
   if (ob) ob.hidden = leave;
   const hw = f.querySelector('[data-head-work]');
@@ -16986,13 +17198,15 @@ function refreshPlanKind() {
   if (title) {
     title.required = !leave;
     title.placeholder = leave ? '请假事由（可留空，默认按请假类型命名；支持 Markdown）'
-                              : '例如：盘点模块接口联调\n- WAF 策略配置\n\n支持 Markdown，截图可直接粘贴';
+      : (internal ? '例如：彭泽童转正答辩 / 部门安全培训\n\n支持 Markdown，截图可直接粘贴'
+        : '例如：盘点模块接口联调\n- WAF 策略配置\n\n支持 Markdown，截图可直接粘贴');
   }
-  /* 请假没有项目，须知提醒跟着收起；切回项目工作再按当前项目重算 */
-  if (leave) { const gt = f.querySelector('[data-plan-guide-tip]'); if (gt) gt.hidden = true; }
+  /* 请假 / 内部事务没有项目，须知提醒跟着收起；切回项目工作再按当前项目重算 */
+  if (leave || internal) { const gt = f.querySelector('[data-plan-guide-tip]'); if (gt) gt.hidden = true; }
   else refreshPlanGuideTip(f, formVal(f, 'projectId'));
   return leave;
 }
+
 /* 加班只留一个勾选框：档位按日期自动判，申请情况到「考勤记录 → 加班」里确认。
    dateKey 传了就按那天重新算档位提示，不传就只切 chip 的选中态。 */
 function otKindHintText(dateKey) {
@@ -17356,7 +17570,8 @@ function openLogModal(id, presetDate, presetKind, presetProject, preset) {
 
 /* 编辑安排时顺带把这条的复核状态与去向摆出来，不用再回列表找 */
 function reviewStripOfPlan(p) {
-  if (!p || !p.id) return '';
+  /* 请假 / 内部事务不进复核，表单里也不该冒出「去复核这条」 */
+  if (!p || !p.id || isLeave(p) || isInternal(p)) return '';
   const pills = reviewKeysOf(p).map(k => {
     const it = reviewItem(k);
     const st = reviewStateOf(p, k);
@@ -18348,6 +18563,8 @@ async function handleSubmit(e) {
       toast('人员「' + obj.name + '」已加入档案并选中');
       return;   // 原表单还在编辑中，别 commit/render 把它关掉
     }
+    /* 项目表单叠在下面时：名单要跟着刷新一次（客户人员刚加完） */
+    document.dispatchEvent(new CustomEvent('people-changed'));
     commit(existing ? '人员信息已更新' : '人员已加入档案');
     return;
   }
@@ -18381,7 +18598,14 @@ async function handleSubmit(e) {
   if (fid === 'formProject') {
     const id = f.dataset.editId;
     const existing = id ? projectById(id) : null;
-    const contactPerson = personById(formVal(f, 'contactId'));
+    /* 客户联系人 / 电话 / 邮箱已经不在项目表单里填了：沿用老档案上的值，别因为表单没有这几个 input 就抹掉。
+       客户换了的话，旧联系人（属于上一个客户）不再挂过来。 */
+    const prevClient = (existing && existing.client) || {};
+    const nextCompany = formVal(f, 'company');
+    const keepPrevContact = !prevClient.contactId || !prevClient.company ||
+      String(prevClient.company).trim() === String(nextCompany).trim();
+    const contactId = formVal(f, 'contactId') || (keepPrevContact ? (prevClient.contactId || '') : '');
+    const contactPerson = personById(contactId);
     const addrRows = addrReadRows(f);
     const obj = {
       id: existing ? existing.id : uid(),
@@ -18394,10 +18618,13 @@ async function handleSubmit(e) {
       serviceStart: formVal(f, 'serviceStart'), serviceEnd: formVal(f, 'serviceEnd'),
       docPath: normDocPath(formVal(f, 'docPath')),
       client: {
-        company: formVal(f, 'company'),
-        contactId: formVal(f, 'contactId'), contact: personName(formVal(f, 'contactId')),
-        phone: formVal(f, 'phone') || (contactPerson ? contactPerson.phone : ''),
-        email: normalizeEmailText(formVal(f, 'email')) || (contactPerson ? normalizeEmailText(contactPerson.email) : ''),
+        company: nextCompany,
+        contactId,
+        contact: personName(contactId) || String((keepPrevContact && prevClient.contact) || ''),
+        phone: formVal(f, 'phone') || (contactPerson ? contactPerson.phone : '') ||
+          String((keepPrevContact && prevClient.phone) || ''),
+        email: normalizeEmailText(formVal(f, 'email')) || (contactPerson ? normalizeEmailText(contactPerson.email) : '') ||
+          String((keepPrevContact && prevClient.email) || ''),
         address: addrRows[0].text,
         addresses: addrRows
       }
@@ -18516,17 +18743,19 @@ async function handleSubmit(e) {
        工作内容留空就按请假类型命名 */
     const kindPick = f.querySelector('input[name="planKind"]:checked');
     const wantLeave = !!kindPick && kindPick.value === 'leave';
+    /* 内部事务：转正答辩 / 内部培训 / 部门会议，不挂项目也不进复核结算 */
+    const wantInternal = !!kindPick && kindPick.value === 'internal';
     /* 请假只表示「这个人这个时段不在岗」，没有进度要交代，一律按已完成落库 */
     const nextStatus = wantLeave ? 'done' : (PLAN_STATUS[formVal(f, 'status')] ? formVal(f, 'status') : 'todo');
     const leaveType = LEAVE_TYPE[formVal(f, 'leaveType')] ? formVal(f, 'leaveType') : 'personal';
     const obj = {
       id: existing ? existing.id : uid(),
-      projectId: wantLeave ? '' : formVal(f, 'projectId'),
+      projectId: (wantLeave || wantInternal) ? '' : formVal(f, 'projectId'),
       date: dateVal,
       title: wantLeave ? (formVal(f, 'title') || LEAVE_TYPE[leaveType]) : formVal(f, 'title'),
       /* 反馈三列不在排期表单里了：字段不存在时保留原值，别让「编辑安排」把已交代的内容清空 */
       note: f.elements['note'] ? formVal(f, 'note') : (existing ? (existing.note || '') : ''),
-      kind: wantLeave ? 'leave' : '',
+      kind: wantLeave ? 'leave' : (wantInternal ? 'internal' : ''),
       leaveType: wantLeave ? leaveType : '',
       /* 请假条结论由考勤记录确认，编辑请假本身不碰它，但改假别也不能把它弄丢 */
       leaveRv: wantLeave && existing ? (existing.leaveRv || '') : '',
@@ -18550,11 +18779,15 @@ async function handleSubmit(e) {
     } else {
       obj.otRv = '';
     }
-    if (!wantLeave && (!obj.projectId || !projectById(obj.projectId))) { toast('请从项目档案中选择一个有效项目'); return; }
+    /* 项目信息还没拿到时允许先存成「未分类项目」：先记下来，拿到后再点编辑补挂。
+       表单里选的是哨兵值 __none__ 或空着，都规整成空 projectId；
+       顺手把「项目已被删掉」的脏 id 也清掉，别存进一个查不到的项目。 */
+    if (!wantLeave && !wantInternal && (!obj.projectId || !projectById(obj.projectId))) obj.projectId = '';
     if (wantLeave && !staffIds.length) { toast('请假要指定是谁请假（选一位实施人员）'); return; }
+    if (wantInternal && !staffIds.length) { toast('内部事务要指定是谁的（选一位实施人员）'); return; }
     if (!obj.title || !obj.date) { toast(wantLeave ? '请填写请假日期' : '请填写工作内容和日期'); return; }
     /* 请假不挂问题 / 支持单：挂上去会让关联方看到一条不存在的项目工作 */
-    const issueIds = wantLeave ? [] : Array.from(f.querySelectorAll('input[name="issueIds"]:checked'))
+    const issueIds = (wantLeave || wantInternal) ? [] : Array.from(f.querySelectorAll('input[name="issueIds"]:checked'))
       .map(x => x.value)
       .filter(id => (DATA.logs.find(l => l.id === id) || {}).kind !== 'work');
     /* 支持单已并进问题：安排只挂 issueIds 一个口，不再有 ticketIds */
@@ -18585,8 +18818,10 @@ async function handleSubmit(e) {
     const wasDaily = f.dataset.daily === '1';
     const date = f.dataset.originDate;
     const saved = existing || obj;
+    const unassignedNow = !wantLeave && !wantInternal && !saved.projectId;
     closeModal(); commit((existing ? '安排已更新' : '安排已添加') +
-      (planLocked ? '（日期 / 时段 / 工时已锁定，保持复核确认时的值）' : ''));
+      (planLocked ? '（日期 / 时段 / 工时已锁定，保持复核确认时的值）' : '') +
+      (unassignedNow ? ' · 未分类项目：拿到项目信息后点这条的安排补挂' : ''));
     if (wasDaily && date) openDailyModal(date);
     // 表单里把状态改成 已完成 / 部分 / 顺延 / 取消，同样要交代一次反馈（请假不用交代）
     if (!wantLeave && statusIsResult(saved.status) && saved.status !== prevStatus)
@@ -19084,7 +19319,7 @@ async function handleSubmit(e) {
     }
     k.title = title;
     k.category = KNOWLEDGE_CAT[formVal(f, 'category')] ? formVal(f, 'category') : 'case';
-    k.tags = formVal(f, 'tags').split(/[、,，;；\s]+/).map(x => x.trim()).filter(Boolean).slice(0, 8);
+    k.tags = splitKnTags(formVal(f, 'tags')).slice(0, 8);
     k.summary = formVal(f, 'summary');
     k.body = formVal(f, 'body');
     k.projectId = formVal(f, 'projectId');
@@ -19606,7 +19841,9 @@ function projectTableRows(list) {
     const pst = SettleCore.resultStats(ps);
     const done = pst.basisDone;
     return [p.name, p.code, managerLabel(p), p.managerPhone, projLifecycleOf(p).label || '',
-      p.client.company, p.client.contact, p.client.phone, p.client.email, projectAddressesText(p),
+      p.client.company, clientContactLabelOf(p),
+      p.client.phone || ((projectClientPeople(p).find(g => g.phone) || {}).phone) || '',
+      p.client.email || ((projectClientPeople(p).find(g => g.email) || {}).email) || '', projectAddressesText(p),
       p.startDate, p.dueDate, pst.basis, done, progressOf(p.id) + '%',
       DATA.logs.filter(l => l.projectId === p.id && logOpen(l)).length,
       assetsOf(p.id).length, accountsOf(p.id).length, participantNames(p.id), normDocPath(p.docPath), p.note];
@@ -21273,7 +21510,8 @@ document.addEventListener('keydown', e => {
       }
       if (e.key === 'Enter' && menu && !menu.hidden) {
         if (isProj) {
-          const first = menu.querySelector('[data-proj-pick]:not([hidden])');
+          /* 跳过「未分类项目」这一项：它是没项目时的出口，不该抢占回车（打了项目名回车却存成未分类就太坑） */
+          const first = menu.querySelector('[data-proj-pick]:not([hidden]):not(.combo-opt-none)');
           if (first) { e.preventDefault(); pickProject(box, first.dataset.projPick); return; }
         } else {
           const first = menu.querySelector('[data-person-row]:not([hidden])');
@@ -21358,7 +21596,8 @@ function projectReportCtx(p) {
       statusLabel: projLifecycleOf(p).label || '',
       startDate: p.startDate || '', dueDate: p.dueDate || ''
     },
-    clientContact: [p.client && p.client.contact, p.client && p.client.phone].filter(Boolean).join(' / '),
+    clientContact: [clientContactLabelOf(p),
+      (projectClientPeople(p)[0] || {}).phone || (p.client && p.client.phone)].filter(Boolean).join(' / '),
     acceptDate: todayKey(),
     engineers: people.filter(m => m.person && m.person.type === 'internal').map(m => m.person.name),
     assets: assetList.map(a => ({

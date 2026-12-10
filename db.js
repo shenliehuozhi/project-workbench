@@ -13,7 +13,7 @@
  * 5. HTTP 探测 / 读取失败必须停止启动；只有 file:// 或明确的 health 404 使用本地存储。
  * 6. inspectFile / encodeData 是同步纯候选操作；restoreFile 排队持久恢复并抛出失败。
  * ============================================================ */
-const DB_SCHEMA_VERSION = 16;
+const DB_SCHEMA_VERSION = 17;
 const DB_FILE_NAME = 'project_workbench.sqlite';
 const DB_FILE_DB = 'project_workbench_sqlite';   // 存文件字节的 IndexedDB
 const DB_FILE_STORE = 'files';
@@ -115,7 +115,11 @@ const DB = (function () {
         'amount REAL', 'report_no TEXT', 'paid_amount REAL'],
       pick: o => [o.date || '', o.projectId || '', o.category || '', o.status || '',
         Number(o.amount) > 0 ? Number(o.amount) : 0, o.reportNo || '',
-        Number(o.paidAmount) > 0 ? Number(o.paidAmount) : 0] }
+        Number(o.paidAmount) > 0 ? Number(o.paidAmount) : 0] },
+    /* 工作总结：一周一份，按周一起始日定位；正文四段存 data 列，列表/统计只取周与更新时间 */
+    workreports: { cols: ['week_start TEXT', 'week_end TEXT', 'title TEXT', 'updated_at TEXT'],
+      pick: o => [o.weekStart || '', o.weekEnd || '', o.title || '',
+        o.updatedAt ? String(o.updatedAt) : ''] }
   };
   const TABLE_NAMES = Object.keys(TABLES);
   const INDEXES = [
@@ -146,6 +150,7 @@ const DB = (function () {
     'CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(date)',
     'CREATE INDEX IF NOT EXISTS idx_expenses_status ON expenses(status)',
     'CREATE INDEX IF NOT EXISTS idx_expenses_project ON expenses(project_id)',
+    'CREATE INDEX IF NOT EXISTS idx_workreports_week ON workreports(week_start)',
     /* 只建普通索引：唯一性由上层校验（老库里可能已经有重复 SN，硬加 UNIQUE 会让整库打不开） */
     'CREATE INDEX IF NOT EXISTS idx_assets_sn ON assets(sn)',
     'CREATE INDEX IF NOT EXISTS idx_assets_hash ON assets(hash)',

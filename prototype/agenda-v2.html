@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="daylight">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>今日议程 · 优化原型</title>
+<style>
+:root{
+  color-scheme:light;
+  --bg:#f4f7fb; --surface:#fff; --surface-2:#f4f7fb;
+  --border:#e3e9f2; --border-strong:#d3dce9;
+  --text:#1b2537; --text-2:#4a566b; --muted:#8792a6;
+  --primary:#2D7FF9; --primary-dark:#1a5fc4; --primary-soft:#e9f2ff;
+  --green:#169c63; --green-soft:#e6f6ee;
+  --orange:#e79420; --orange-soft:#fdf2e2; --orange-ink:#8a5300;
+  --red:#e05252; --red-soft:#fdeaea;
+  --chip-bg:#eef1f6; --chip-ink:#6b778c;
+  --shadow:0 1px 3px rgba(24,39,75,.06);
+  --radius:12px;
+}
+html[data-theme="midnight"]{
+  color-scheme:dark;
+  --bg:#0b1120; --surface:#131c2e; --surface-2:#1b263b;
+  --border:#24304a; --border-strong:#2f3c59;
+  --text:#e6edf7; --text-2:#b6c2d6; --muted:#7d8ba5;
+  --primary:#4d95ff; --primary-dark:#6aa8ff; --primary-soft:#1b2b47;
+  --green:#2ec98a; --green-soft:#13362a;
+  --orange:#f0a63c; --orange-soft:#3a2b13; --orange-ink:#f5bd70;
+  --red:#f06a6a; --red-soft:#3a1c1c;
+  --chip-bg:#1e2940; --chip-ink:#9aa8c0;
+  --shadow:0 1px 3px rgba(0,0,0,.3);
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;
+  background:var(--bg);color:var(--text);font-size:13px;line-height:1.5}
+svg{width:14px;height:14px;flex:0 0 auto;vertical-align:-2px}
+
+/* ===== 原型控制条（非产品 UI） ===== */
+.ctrl{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:18px;flex-wrap:wrap;
+  padding:10px 16px;background:#10192b;color:#c7d3e6;font-size:12px;border-bottom:1px solid #22304a}
+.ctrl b{color:#fff;font-size:12.5px;margin-right:2px}
+.ctrl .grp{display:flex;align-items:center;gap:6px}
+.ctrl .grp>span{opacity:.6;margin-right:2px}
+.seg{display:inline-flex;border:1px solid #2b3b58;border-radius:8px;overflow:hidden}
+.seg button{background:transparent;color:#a9bad4;border:0;padding:5px 11px;cursor:pointer;font-size:12px}
+.seg button+button{border-left:1px solid #2b3b58}
+.seg button.on{background:var(--primary);color:#fff}
+.ctrl .tip{margin-left:auto;opacity:.55;font-size:11px}
+
+/* ===== 模拟工作台外壳 ===== */
+.stage{padding:18px;overflow-x:auto}
+.frame{width:1080px;max-width:100%;margin:0 auto;transition:width .25s ease}
+.topbar{display:flex;align-items:center;gap:10px;padding:10px 14px;background:var(--surface);
+  border:1px solid var(--border);border-bottom:0;border-radius:var(--radius) var(--radius) 0 0}
+.crumb{font-size:12px;color:var(--muted)}
+.crumb b{color:var(--text-2);font-weight:600}
+.canvas{background:var(--bg);border:1px solid var(--border);border-radius:0 0 var(--radius) var(--radius);
+  padding:16px 18px 26px;min-height:520px}
+
+/* ===== 卡片 ===== */
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow)}
+.panel-head{display:flex;align-items:center;gap:12px;padding:13px 16px;border-bottom:1px solid var(--border)}
+.panel-title{font-size:14.5px;font-weight:700;white-space:nowrap}
+.section-desc{font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.panel-acts{margin-left:auto;display:flex;gap:6px;white-space:nowrap}
+.panel-body{padding:2px 16px 10px}
+.inner{max-width:1400px;margin:0 auto}
+
+/* ===== 统计（改造后可点） ===== */
+.summary{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 16px 0}
+.summary .lbl{font-size:11.5px;color:var(--muted)}
+.sstat{border:1px solid var(--border);background:var(--surface);color:var(--text-2);
+  border-radius:999px;padding:4px 11px;font-size:11.5px;cursor:pointer;transition:.15s}
+.sstat b{color:var(--primary);font-weight:700}
+.sstat:hover{border-color:var(--primary)}
+.sstat.on{background:var(--primary-soft);border-color:var(--primary);color:var(--primary-dark)}
+.wide-note{margin:8px 16px 0;font-size:11px;color:var(--primary);background:var(--primary-soft);
+  border-radius:6px;padding:5px 10px;display:none}
+
+/* ===== 分组 ===== */
+.agenda-sec{display:flex;align-items:center;gap:8px;padding:13px 0 1px}
+.agenda-sec span{font-size:11.5px;font-weight:600;color:var(--text-2);white-space:nowrap}
+.agenda-sec em{font-style:normal;font-size:11px;color:var(--muted);white-space:nowrap}
+.agenda-sec::after{content:'';flex:1;height:1px;background:var(--border)}
+
+/* ===== 行：共用骨架 ===== */
+.list-row{display:flex;align-items:flex-start;gap:12px;padding:11px 0;border-bottom:1px solid var(--border)}
+.list-row:last-child{border-bottom:0}
+.list-row-main{flex:1;min-width:0}
+.list-row-title{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.list-row-meta{font-size:11.5px;color:var(--muted);margin-top:4px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.list-row-side{display:flex;gap:6px;align-items:center;flex:0 0 auto;white-space:nowrap}
+.tag{display:inline-block;font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:5px;line-height:1.6}
+.tag-blue{background:var(--primary-soft);color:var(--primary-dark)}
+.tag-orange{background:var(--orange-soft);color:var(--orange-ink)}
+.tag-red{background:var(--red-soft);color:var(--red)}
+.btn{font:inherit;font-size:11.5px;border:1px solid var(--border-strong);background:var(--surface);
+  color:var(--text-2);border-radius:7px;padding:5px 10px;cursor:pointer}
+.btn:hover{border-color:var(--primary);color:var(--primary)}
+.btn-ghost{background:transparent;border-color:transparent;color:var(--muted)}
+.btn-soft{background:var(--primary-soft);border-color:transparent;color:var(--primary-dark);font-weight:600}
+
+/* ==== 改造前：右侧重复 chip ==== */
+.before-side{max-width:520px;text-align:right;font-size:11.5px;color:var(--muted);line-height:1.5}
+.before-side .d{color:var(--text-2)}
+.caret{color:var(--muted);margin-left:6px}
+
+/* ==== 改造后：紧凑右侧 + 徽章 + 展开 ==== */
+.badge{display:inline-flex;align-items:center;gap:4px;margin-left:6px;font-size:10.5px;font-weight:600;
+  color:var(--primary-dark);background:var(--primary-soft);border-radius:999px;padding:1px 8px;cursor:pointer;
+  vertical-align:1px}
+.badge:hover{background:var(--primary);color:#fff}
+.badge .dot{width:5px;height:5px;border-radius:50%;background:currentColor;opacity:.6}
+.meta-proj{opacity:.78}
+.act-time{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--text-2)}
+.jump{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border:1px solid var(--border);
+  border-radius:7px;color:var(--muted);cursor:pointer;background:var(--surface)}
+.jump:hover{border-color:var(--primary);color:var(--primary);background:var(--primary-soft)}
+.subitems{margin:8px 0 2px;padding:9px 11px;background:var(--surface-2);border:1px solid var(--border);
+  border-radius:8px;display:none}
+.subitems.open{display:block}
+.subitems .sh{font-size:10.5px;color:var(--muted);margin-bottom:5px}
+.subitems ul{margin:0;padding:0;list-style:none;display:grid;grid-template-columns:1fr 1fr;gap:4px 18px}
+.subitems li{font-size:11.5px;color:var(--text-2);display:flex;align-items:center;gap:7px}
+.cbox{width:13px;height:13px;border:1.5px solid var(--border-strong);border-radius:3px;flex:0 0 auto;display:inline-block}
+.cbox.done{background:var(--green);border-color:var(--green);position:relative}
+.cbox.done::after{content:'✓';color:#fff;font-size:10px;position:absolute;left:1.5px;top:-2px}
+.subitems li.done span{color:var(--muted);text-decoration:line-through}
+
+.dim{opacity:.22;pointer-events:none;transition:opacity .2s}
+
+.legend{max-width:1400px;margin:12px auto 0;font-size:11px;color:var(--muted);line-height:1.7}
+.legend b{color:var(--text-2)}
+</style>
+</head>
+<body>
+
+<div class="ctrl">
+  <b>今日议程 · 优化原型</b>
+  <div class="grp"><span>版本</span>
+    <div class="seg" id="segVer"><button data-v="before">改造前</button><button data-v="after" class="on">改造后</button></div>
+  </div>
+  <div class="grp"><span>主题</span>
+    <div class="seg" id="segTheme"><button data-t="daylight" class="on">日光</button><button data-t="midnight">暗色</button></div>
+  </div>
+  <div class="grp"><span>屏宽</span>
+    <div class="seg" id="segWidth"><button data-w="1080">1080</button><button data-w="1440" class="on">1440</button><button data-w="1920">1920 超宽</button></div>
+  </div>
+  <span class="tip">提示：改造后可点顶部统计筛选、点「N 项巡检」展开子项</span>
+</div>
+
+<div class="stage">
+  <div class="frame" id="frame">
+    <div class="topbar">
+      <div class="crumb">概览 / <b>今日议程</b></div>
+      <div class="panel-acts" style="margin-left:auto">
+        <button class="btn btn-ghost">工作安排</button>
+        <button class="btn btn-ghost">待办</button>
+        <button class="btn btn-ghost">问题看板</button>
+      </div>
+    </div>
+    <div class="canvas">
+      <div class="card">
+        <div class="panel-head">
+          <div class="panel-title">今日议程</div>
+          <div class="section-desc" id="summaryText">今天 1 项安排 · 接下来 7 天 2 项 · 未排期待办 3 · 久未跟进 0</div>
+          <div class="panel-acts">
+            <button class="btn btn-ghost">工作安排</button>
+            <button class="btn btn-ghost">待办</button>
+            <button class="btn btn-ghost">问题看板</button>
+          </div>
+        </div>
+        <div id="summaryBar"></div>
+        <div class="wide-note" id="wideNote">内容居中限宽 1400px，超宽屏不再把标题与操作拉开上千像素</div>
+        <div class="panel-body" id="panelBody"></div>
+      </div>
+
+      <div class="legend" id="legend"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const iconArrow = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg>';
+
+const GROUPS = [
+  { key:'today', title:'', extra:'', rows:[
+    { kind:'plan', tag:'今天', tagCls:'tag-blue',
+      title:'1.名美同城机房ADS、ADSM巡检 2.白云北同城机房ADS、ADSM巡检 3.江门IDC机房移动巡检 4.南站机房移动巡检 5.知识库检查',
+      date:'12月19日', project:'2026广期所ads+uts采购项目422031', period:'全天',
+      subs:[
+        {t:'1. 名美同城机房 ADS、ADSM 巡检',done:true},
+        {t:'2. 白云北同城机房 ADS、ADSM 巡检',done:true},
+        {t:'3. 江门 IDC 机房移动巡检',done:false},
+        {t:'4. 南站机房移动巡检',done:false},
+        {t:'5. 知识库检查',done:false}
+      ]}
+  ]},
+  { key:'ahead', title:'接下来 7 天', extra:'2 项', rows:[
+    { kind:'plan', tag:'明天', tagCls:'tag-blue',
+      title:'1.IDC机房建设UAE FLOOD测试 2.防火墙策略核对',
+      date:'12月20日', project:'2026广期所ads+uts采购项目422031', period:'全天',
+      subs:[
+        {t:'1. IDC 机房建设 UAE FLOOD 测试',done:false},
+        {t:'2. 防火墙策略核对',done:false}
+      ]},
+    { kind:'plan', tag:'后天', tagCls:'tag-blue', title:'ADSM部署',
+      date:'12月21日', project:'ADS 运维项目', period:'全天', subs:[] }
+  ]},
+  { key:'todos', title:'待排期 / 待催办', extra:'3 项', rows:[
+    { kind:'todo', tag:'逾期', tagCls:'tag-red', title:'中软国际意见汇总bug和事项处理',
+      due:'10月13日', overdue:57, project:'2025广期所ADS运维', priority:'高' },
+    { kind:'todo', tag:'待办', tagCls:'tag-orange', title:'请做vMW实时测试',
+      due:'10月12日', overdue:58, project:'广期所终端采购', priority:'中' },
+    { kind:'todo', tag:'待办', tagCls:'tag-orange', title:'Tplink和锐捷测试',
+      due:'10月10日', overdue:60, project:'周转借用', priority:'中' }
+  ]}
+];
+
+const esc = s => String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+function shortTitle(t){ return t.length>26 ? t.slice(0,26)+'…' : t; }
+function subBadge(r){
+  if(!r.subs || !r.subs.length) return '';
+  const done=r.subs.filter(s=>s.done).length;
+  return '<span class="badge" data-exp="'+esc(r.title)+'"><span class="dot"></span>'+r.subs.length+' 项'+(done?' · '+done+'/'+r.subs.length:'')+'</span>';
+}
+
+/* ---- 改造前：照搬现状，右侧 entityChip 重复标题 ---- */
+function renderBefore(){
+  let h='';
+  GROUPS.forEach(g=>{
+    if(g.title) h+='<div class="agenda-sec"><span>'+esc(g.title)+'</span><em>'+esc(g.extra)+'</em></div>';
+    g.rows.forEach(r=>{
+      if(r.kind==='plan'){
+        h+='<div class="list-row"><div class="list-row-main">'+
+          '<div class="list-row-title"><span class="tag '+r.tagCls+'">'+r.tag+'</span> '+esc(r.title)+'</div>'+
+          '<div class="list-row-meta"><span>'+r.date+'</span><span>·</span><span>'+esc(r.project)+'</span><span>·</span><span>'+r.period+'</span></div>'+
+          '</div><div class="list-row-side"><div class="before-side"><span class="d">'+r.date+' '+r.period+'</span> · '+esc(r.title)+'<span class="caret">›</span></div></div></div>';
+      }else{
+        h+='<div class="list-row"><div class="list-row-main">'+
+          '<div class="list-row-title"><span class="tag '+r.tagCls+'">'+(r.overdue?'逾期 '+r.overdue+' 天':r.tag)+'</span> '+esc(r.title)+'</div>'+
+          '<div class="list-row-meta"><span>'+r.due+'</span><span>·</span><span>'+esc(r.project)+'</span><span>·</span><span>未排期</span></div>'+
+          '</div><div class="list-row-side"><button class="btn">排期</button><button class="btn btn-ghost">跟进</button></div></div>';
+      }
+    });
+  });
+  return '<div>'+h+'</div>';
+}
+
+/* ---- 改造后：紧凑右侧 + 徽章 + 可点统计 ---- */
+function renderAfter(){
+  let h='';
+  GROUPS.forEach(g=>{
+    const secId='g-'+g.key;
+    if(g.title) h+='<div class="agenda-sec" id="'+secId+'"><span>'+esc(g.title)+'</span><em>'+esc(g.extra)+'</em></div>';
+    g.rows.forEach(r=>{
+      if(r.kind==='plan'){
+        h+='<div class="list-row" data-group="'+g.key+'"><div class="list-row-main">'+
+          '<div class="list-row-title"><span class="tag '+r.tagCls+'">'+r.tag+'</span> '+esc(shortTitle(r.title))+subBadge(r)+'</div>'+
+          '<div class="list-row-meta"><span>'+r.date+' '+r.period+'</span><span>·</span><span class="meta-proj">'+esc(r.project)+'</span></div>'+
+          (r.subs&&r.subs.length? subItemsHtml(r):'')+
+          '</div><div class="list-row-side">'+
+          '<span class="act-time">'+r.period+'</span><span class="jump" title="查看安排">'+iconArrow+'</span></div></div>';
+      }else{
+        h+='<div class="list-row" data-group="todos"><div class="list-row-main">'+
+          '<div class="list-row-title"><span class="tag '+r.tagCls+'">'+(r.overdue?'逾期 '+r.overdue+' 天':r.tag)+'</span> '+esc(r.title)+'</div>'+
+          '<div class="list-row-meta"><span>'+r.due+'</span><span>·</span><span class="meta-proj">'+esc(r.project)+'</span><span>·</span><span>'+r.priority+'优先</span></div>'+
+          '</div><div class="list-row-side"><button class="btn btn-soft">排期</button><button class="btn btn-ghost">跟进</button></div></div>';
+      }
+    });
+  });
+  return '<div>'+h+'</div>';
+}
+function subItemsHtml(r){
+  const done=r.subs.filter(s=>s.done).length;
+  return '<div class="subitems" data-for="'+esc(r.title)+'"><div class="sh">巡检进度 '+done+'/'+r.subs.length+'（点标题上的徽章展开 / 收起）</div><ul>'+
+    r.subs.map(s=>'<li class="'+(s.done?'done':'')+'"><span class="cbox '+(s.done?'done':'')+'"></span><span>'+esc(s.t)+'</span></li>').join('')+
+    '</ul></div>';
+}
+
+let VER='after', THEME='daylight', WIDTH=1440, FILTER='all';
+(function(){
+  const q=new URLSearchParams(location.search);
+  if(q.get('v')==='before') VER='before';
+  if(q.get('t')==='midnight') THEME='midnight';
+  if(q.get('w')) WIDTH=+q.get('w');
+  if(q.get('f')) FILTER=q.get('f');
+})();
+function draw(){
+  document.documentElement.setAttribute('data-theme',THEME);
+  document.querySelectorAll('#segVer button').forEach(x=>x.classList.toggle('on',x.dataset.v===VER));
+  document.querySelectorAll('#segTheme button').forEach(x=>x.classList.toggle('on',x.dataset.t===THEME));
+  document.querySelectorAll('#segWidth button').forEach(x=>x.classList.toggle('on',+x.dataset.w===WIDTH));
+  document.getElementById('frame').style.width=WIDTH+'px';
+  const body=document.getElementById('panelBody');
+  body.innerHTML = VER==='after' ? renderAfter() : renderBefore();
+  body.innerHTML = '<div class="inner">'+body.innerHTML+'</div>';
+  document.getElementById('summaryBar').innerHTML = VER==='after' ? summaryBar() : '';
+  document.getElementById('summaryText').style.display = VER==='after' ? 'none' : '';
+  document.getElementById('wideNote').style.display = (VER==='after' && WIDTH>=1920) ? 'block' : 'none';
+  document.getElementById('legend').innerHTML = VER==='after'
+    ? '<b>改造要点：</b>① 已安排行右侧只留「时段 + 跳转」，不再重复整句标题；② 内容居中限宽 1400px；③ 多子项标题折叠成「N 项」徽章，点开展示进度；④ 顶部统计可点击筛选；⑤ 项目名弱化，标题与时间为第一视觉焦点。'
+    : '<b>现状：</b>右侧把左侧标题和日期整段重复一遍；标题与操作之间留白很大；多子项挤成一行看不出进度；统计是纯文本，点了没反应。';
+  applyFilter();
+}
+function summaryBar(){
+  const items=[
+    {k:'today',label:'今天',n:1},
+    {k:'ahead',label:'接下来 7 天',n:2},
+    {k:'todos',label:'未排期待办',n:3},
+    {k:'stale',label:'久未跟进',n:0}
+  ];
+  return '<div class="summary"><span class="lbl">快速筛选</span>'+
+    '<button class="sstat'+(FILTER==='all'?' on':'')+'" data-f="all">全部</button>'+
+    items.map(i=>'<button class="sstat'+(FILTER===i.k?' on':'')+'" data-f="'+i.k+'">'+i.label+' <b>'+i.n+'</b></button>').join('')+
+    '</div>';
+}
+function applyFilter(){
+  document.querySelectorAll('.subitems').forEach(x=>x.classList.remove('open'));
+  document.querySelectorAll('.list-row, .agenda-sec').forEach(el=>{
+    const g=el.dataset.group || (el.id? el.id.replace('g-',''):'');
+    if(!g) return;
+    el.classList.toggle('dim', FILTER!=='all' && FILTER!==g && !(FILTER==='stale'));
+  });
+}
+
+document.getElementById('segVer').addEventListener('click',e=>{
+  const b=e.target.closest('button'); if(!b)return;
+  VER=b.dataset.v; [...e.currentTarget.children].forEach(x=>x.classList.toggle('on',x===b)); draw();
+});
+document.getElementById('segTheme').addEventListener('click',e=>{
+  const b=e.target.closest('button'); if(!b)return;
+  THEME=b.dataset.t; [...e.currentTarget.children].forEach(x=>x.classList.toggle('on',x===b)); draw();
+});
+document.getElementById('segWidth').addEventListener('click',e=>{
+  const b=e.target.closest('button'); if(!b)return;
+  WIDTH=+b.dataset.w; [...e.currentTarget.children].forEach(x=>x.classList.toggle('on',x===b)); draw();
+});
+document.getElementById('summaryBar').addEventListener('click',e=>{
+  const b=e.target.closest('[data-f]'); if(!b)return;
+  FILTER=b.dataset.f; draw();
+});
+document.getElementById('panelBody').addEventListener('click',e=>{
+  const badge=e.target.closest('.badge'); if(!badge)return;
+  const box=document.querySelector('.subitems[data-for="'+CSS.escape(badge.dataset.exp)+'"]');
+  if(box) box.classList.toggle('open');
+});
+draw();
+</script>
+</body>
+</html>

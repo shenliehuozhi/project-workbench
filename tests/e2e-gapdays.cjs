@@ -143,7 +143,8 @@ function cleanup() {
       const f = document.getElementById('formPlan');
       const box = f.querySelector('[data-proj-picker]');
       box.querySelector('[data-proj-search]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
-      const opt = box.querySelector('[data-proj-pick]');
+      /* 菜单顶部多了「未分类项目」出口，这里要点真实项目 */
+      const opt = box.querySelector('[data-proj-pick]:not(.combo-opt-none)');
       opt.dispatchEvent(new MouseEvent('click', { bubbles: true }));
       f.querySelector('[name="title"]').value = '补上的安排';
       f.requestSubmit();

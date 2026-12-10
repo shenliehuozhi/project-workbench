@@ -248,22 +248,22 @@ function cleanup() {
     check(await ev(`(DATA.people.find(p => p.name === '客户新联系人') || {}).company`) === '广州农商银行',
       '保存后挂在该客户下');
 
-    /* 6. 项目表单：选了客户，客户联系人只列该客户的人 */
+    /* 6. 项目表单：客户人员直接列出来，不再单独填客户联系人 / 电话 / 邮箱 */
     await ev(`openProjectModal('p1')`);
     await settle(400);
     const t8 = await ev(`(() => {
       const f = document.getElementById('formProject');
-      const sel = f.querySelector('[data-contact-select]');
-      return { opts: Array.from(sel.options).map(o => o.textContent.trim()),
-        hint: (f.querySelector('[data-contact-hint]') || {}).textContent || '',
-        company: f.querySelector('[data-client-input]').value };
+      return { names: Array.from(f.querySelectorAll('[data-client-people] .info-person-name')).map(n => n.textContent.trim()),
+        company: f.querySelector('[data-client-input]').value,
+        contactSel: !!f.querySelector('[data-contact-select]'),
+        phone: !!f.querySelector('[name="phone"]'), email: !!f.querySelector('[name="email"]') };
     })()`);
     check(t8.company === '广州农商银行', '打开项目时带出客户名称');
-    check(t8.opts.join('|').indexOf('张伟') >= 0 && t8.opts.join('|').indexOf('李娜') < 0,
-      '客户联系人只列这个客户的人：' + t8.opts.join(' / '));
-    check(/该客户名下有 \d+ 位人员/.test(t8.hint), '字段说明标出该客户有几位人员：' + t8.hint);
+    check(t8.names.indexOf('张伟') >= 0 && t8.names.indexOf('李娜') < 0,
+      '客户人员只列这个客户的人：' + t8.names.join(' / '));
+    check(!t8.contactSel && !t8.phone && !t8.email, '项目表单不再单独填客户联系人 / 电话 / 邮箱');
 
-    /* 换成另一个客户：联系人候选跟着变，之前选的人若不属于新客户会被清掉 */
+    /* 换成另一个客户：名单跟着变 */
     await ev(`(() => {
       const f = document.getElementById('formProject');
       const i = f.querySelector('[data-client-input]');
@@ -272,17 +272,13 @@ function cleanup() {
       return 1;
     })()`);
     await settle(250);
-    const t9 = await ev(`(() => {
-      const f = document.getElementById('formProject');
-      const sel = f.querySelector('[data-contact-select]');
-      return { opts: Array.from(sel.options).map(o => o.textContent.trim()), value: sel.value,
-        hint: (f.querySelector('[data-contact-hint]') || {}).textContent || '' };
-    })()`);
-    check(t9.opts.join('|').indexOf('李娜') >= 0 && t9.opts.join('|').indexOf('张伟') < 0,
-      '换客户后只列新客户的人：' + t9.opts.join(' / '));
-    check(/该客户名下有 1 位人员/.test(t9.hint), '说明随客户更新：' + t9.hint);
+    const t9 = await ev(`(() => ({
+      names: Array.from(document.querySelectorAll('#formProject [data-client-people] .info-person-name')).map(n => n.textContent.trim())
+    }))()`);
+    check(t9.names.indexOf('李娜') >= 0 && t9.names.indexOf('张伟') < 0,
+      '换客户后名单只列新客户的人：' + t9.names.join(' / '));
 
-    /* 客户名清空：回到全部客户方人员 */
+    /* 客户名清空：提示先填客户名称 */
     await ev(`(() => {
       const f = document.getElementById('formProject');
       const i = f.querySelector('[data-client-input]');
@@ -291,14 +287,10 @@ function cleanup() {
       return 1;
     })()`);
     await settle(250);
-    const t10 = await ev(`(() => {
-      const f = document.getElementById('formProject');
-      return { list: Array.from(f.querySelector('[data-contact-select]').options).map(o => o.textContent.trim()).join('|'),
-        hint: (f.querySelector('[data-contact-hint]') || {}).textContent || '' };
-    })()`);
-    check(t10.list.indexOf('张伟') >= 0 && t10.list.indexOf('李娜') >= 0 && t10.list.indexOf('王强') >= 0,
-      '客户为空时列出全部客户方人员');
-    check(/还没填客户名称/.test(t10.hint), '提示改回「还没填客户名称」：' + t10.hint);
+    const t10 = await ev(`(() => ({
+      tip: (document.querySelector('#formProject .form-client-people') || {}).textContent || ''
+    }))()`);
+    check(/先在上面填客户名称/.test(t10.tip), '客户为空时提示先填客户名称：' + t10.tip.trim());
 
     /* 7. 导出 / 复制：多一列「所属客户」 */
     const t11 = await ev(`(() => {

@@ -1223,7 +1223,8 @@ function exportWeekCsv() {
     const n = slotPlans(p).length;
     const nth = (slotSeq[sk] = (slotSeq[sk] || 0) + 1);
     rows.push([fmtFullCN(k), WEEK_FULL_NAMES[dowOf(k)], PLAN_PERIOD[periodOf(p)].label,
-      proj ? proj.client.company : '', proj ? proj.code : '', proj ? proj.name : '',
+      proj ? proj.client.company : '', proj ? proj.code : '',
+      proj ? proj.name : (isInternal(p) ? '内部事务' : (isLeave(p) ? '请假 · ' + leaveLabel(p) : '未分类项目')),
       proj ? managerLabel(proj) : '', staffLabel(p), mdText(p.title),
       (PLAN_STATUS[p.status] || PLAN_STATUS.todo).label,
       feedbackOf(p).note ? tlClip(mdText(feedbackOf(p).note), 120) : '未交代',
@@ -1274,7 +1275,8 @@ function exportReviewCsv() {
     const n = slotPlans(p).length;
     const nth = (slotSeq[sk] = (slotSeq[sk] || 0) + 1);
     return [fmtFullCN(p.date), WEEK_FULL_NAMES[dowOf(p.date)], PLAN_PERIOD[periodOf(p)].label,
-      proj ? proj.code : '', proj ? proj.name : '', proj ? managerLabel(proj) : '', staffLabel(p), mdText(p.title),
+      proj ? proj.code : '', proj ? proj.name : (isInternal(p) ? '内部事务' : (isLeave(p) ? '请假 · ' + leaveLabel(p) : '未分类项目')),
+      proj ? managerLabel(proj) : '', staffLabel(p), mdText(p.title),
       logTitlesOfPlan(p),
       (PLAN_STATUS[p.status] || PLAN_STATUS.todo).label,
       rvLabel('checkin', reviewStateOf(p, 'checkin')),
@@ -1555,6 +1557,10 @@ function weekPlanDayCells(k, lane) {
       const why = title && title !== leaveLabel(p) ? ' · ' + title : '';
       return [flat('请假'), flat(leaveLabel(p) + why), flat(staffLabel(p)), '请假'];
     }
+    /* 内部事务没有客户、没有项目经理，现场列写「内部事务」，粘到内部表里一眼看得出来 */
+    if (isInternal(p)) {
+      return ['', flat('内部事务 · ' + mdText(p.title)), '', '内部事务'];
+    }
     const proj = projectById(p.projectId);
     return [
       flat((proj && proj.code) || ''),
@@ -1573,7 +1579,8 @@ function weekPlanCopyText() {
     const cells = [];
     weekKeys().slice(0, 5).forEach(k => {         // 周一到周五
       const items = weekPlanDayCells(k, lane);
-      const site = items.some(x => x[3] === '现场') ? '现场' : (items.length ? '请假' : '');
+      const site = items.some(x => x[3] === '现场') ? '现场'
+        : (items.some(x => x[3] === '内部事务') ? '内部事务' : (items.length ? '请假' : ''));
       cells.push(items.map(x => x[0]).join('/'), items.map(x => x[1]).join('/'),
         items.map(x => x[2]).join('/'), site);
     });
@@ -1610,7 +1617,8 @@ function exportSettlementCsv(onlyKey, monthArg) {
       const proj = projectById(p.projectId);
       const s = settleOf(p);
       const b = batchOfPlan(p);
-      rows.push([month, g.name || '未指定', g.phone, proj ? proj.code : '', proj ? proj.name : '',
+      rows.push([month, g.name || '未指定', g.phone, proj ? proj.code : '',
+        proj ? proj.name : (isInternal(p) ? '内部事务' : (isLeave(p) ? '请假 · ' + leaveLabel(p) : '未分类项目')),
         fmtFullCN(p.date), PLAN_PERIOD[periodOf(p)].label,
         sNth === 1 && slotHours(p) > 0 ? slotHours(p) : '', sn > 1 ? sNth + '/' + sn : '',
         mdText(p.title), logTitlesOfPlan(p), staffLabel(p),

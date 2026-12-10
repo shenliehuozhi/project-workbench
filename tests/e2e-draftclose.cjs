@@ -211,7 +211,7 @@ function cleanup() {
         notFields: [ps, ss, qn].every(x => x && excluded.indexOf(x) < 0),
         dirty: modalDirty(),
         draft: !!localStorage.getItem(${JSON.stringify(PLAN_KEY)}),
-        visible: ps.closest('[data-proj-picker]').querySelectorAll('[data-proj-pick]:not([hidden])').length
+        visible: ps.closest('[data-proj-picker]').querySelectorAll('[data-proj-pick]:not([hidden]):not(.combo-opt-none)').length
       };
     })()`);
     check(s7.notFields, '项目 / 人员搜索框与快速加人输入框不参与草稿字段比对');

@@ -146,14 +146,14 @@ function cleanup() {
       return out;
     })()`);
     const wantRow = {
-      draft: ['invoice', 'edit'],
-      submit: ['submit', 'edit'],
-      submitted: ['printed', 'edit'],
-      printed: ['approve', 'edit'],
-      approved: ['paid', 'edit'],
-      rejected: ['resubmit', 'edit'],
-      paid: ['edit'],
-      noneed: []
+      draft: ['invoice', 'edit', 'del'],
+      submit: ['submit', 'edit', 'del'],
+      submitted: ['printed', 'edit', 'del'],
+      printed: ['approve', 'edit', 'del'],
+      approved: ['paid', 'edit', 'del'],
+      rejected: ['resubmit', 'edit', 'del'],
+      paid: ['edit', 'del'],
+      noneed: ['del']
     };
     Object.keys(wantRow).forEach(k => {
       check(JSON.stringify(rowOps[k]) === JSON.stringify(wantRow[k]),
@@ -169,21 +169,21 @@ function cleanup() {
       });
       return out;
     })()`);
-    check(JSON.stringify(rowBtns.E_PAID) === JSON.stringify(['expense-edit']),
-      '已到账行只剩「编辑」，没有提单/到账按钮：' + JSON.stringify(rowBtns.E_PAID));
+    check(JSON.stringify(rowBtns.E_PAID) === JSON.stringify(['expense-edit', 'expense-del']),
+      '已到账行只有「编辑 + 删除」，没有提单/到账按钮：' + JSON.stringify(rowBtns.E_PAID));
     check(rowBtns.E_SUBMITTED && rowBtns.E_SUBMITTED.indexOf('expense-printed') >= 0
       && rowBtns.E_SUBMITTED.indexOf('expense-approve') < 0,
       '待打印行给的是「标记已打印」，还没到记审批那一步：' + JSON.stringify(rowBtns.E_SUBMITTED));
     check(rowBtns.E_PRINTED && rowBtns.E_PRINTED.indexOf('expense-approve') >= 0
       && rowBtns.E_PRINTED.indexOf('expense-printed') < 0,
       '已打印行才给「记审批结果」：' + JSON.stringify(rowBtns.E_PRINTED));
-    check(rowBtns.E_NONEED && rowBtns.E_NONEED.length === 0,
-      '无需报销行没有行内动作（恢复跟踪在详情里）：' + JSON.stringify(rowBtns.E_NONEED));
+    check(JSON.stringify(rowBtns.E_NONEED) === JSON.stringify(['expense-del']),
+      '无需报销行只有删除入口（恢复跟踪在详情里）：' + JSON.stringify(rowBtns.E_NONEED));
     /* 识别发票只在初记上出现；到了待提单，行上只留这一步的「标记已提单」，补票走详情 */
-    check(JSON.stringify(rowBtns.E_SUBMIT) === JSON.stringify(['expense-submit', 'expense-edit']),
-      '待提单行只有「标记已提单」+ 铅笔，不再挂识别发票图标：' + JSON.stringify(rowBtns.E_SUBMIT));
-    check(JSON.stringify(rowBtns.E_REJECTED) === JSON.stringify(['expense-submit', 'expense-edit']),
-      '不通过行只有「重新提单」+ 铅笔：' + JSON.stringify(rowBtns.E_REJECTED));
+    check(JSON.stringify(rowBtns.E_SUBMIT) === JSON.stringify(['expense-submit', 'expense-edit', 'expense-del']),
+      '待提单行是「标记已提单」+ 铅笔 + 垃圾桶，不再挂识别发票图标：' + JSON.stringify(rowBtns.E_SUBMIT));
+    check(JSON.stringify(rowBtns.E_REJECTED) === JSON.stringify(['expense-submit', 'expense-edit', 'expense-del']),
+      '不通过行是「重新提单」+ 铅笔 + 垃圾桶：' + JSON.stringify(rowBtns.E_REJECTED));
 
     /* 每行都要有一条迷你进度：七个小点，和详情里的七步一一对应 */
     const rowFlow = await ev(`(() => {
@@ -267,7 +267,7 @@ function cleanup() {
       e.invoices = keep;
       return out;
     })()`);
-    check(JSON.stringify(draftHasInv.ops) === JSON.stringify(['submit', 'edit']) && draftHasInv.step === 'submit'
+    check(JSON.stringify(draftHasInv.ops) === JSON.stringify(['submit', 'edit', 'del']) && draftHasInv.step === 'submit'
       && draftHasInv.all.indexOf('invoice') >= 0,
       '初记已有发票时直接给「标记已提单」，补票入口留在详情里：' + JSON.stringify(draftHasInv));
 
@@ -553,8 +553,26 @@ function cleanup() {
       const e = Expense.expenseById('E_PAID');
       return { status: e.status, ops: Expense.expenseRowOps(e) };
     })()`);
-    check(persisted.status === 'approved' && JSON.stringify(persisted.ops) === JSON.stringify(['paid', 'edit']),
+    check(persisted.status === 'approved' && JSON.stringify(persisted.ops) === JSON.stringify(['paid', 'edit', 'del']),
       '刷新后撤销到账的结果与规则一致：' + JSON.stringify(persisted));
+
+    /* ⑪ 列表行垃圾桶：和详情底部走同一条确认 / 清理链路 */
+    const rowDel = await ev(`(async () => {
+      state.view = 'expense'; state.expenseStatus = 'all'; Expense.refreshExpense();
+      const tr = document.querySelector('.exp-row[data-id="E_PAID"]');
+      const b = tr && tr.querySelector('[data-action="expense-del"]');
+      const before = DATA.expenses.length;
+      if (!b) return { has: false, before, after: before };
+      b.click();
+      await new Promise(r => setTimeout(r, 150));
+      const title = document.getElementById('confirmTitle').textContent;
+      document.getElementById('confirmOk').click();
+      await new Promise(r => setTimeout(r, 350));
+      return { has: true, title, before, after: DATA.expenses.length, gone: !Expense.expenseById('E_PAID') };
+    })()`);
+    check(rowDel.has && rowDel.gone && rowDel.after === rowDel.before - 1,
+      '列表行垃圾桶可以直接删除已到账费用：' + JSON.stringify(rowDel));
+    check(/删除/.test(rowDel.title || ''), '行内删除同样先弹确认框：' + rowDel.title);
 
     check(consoleErrors.length === 0, '浏览器无运行时异常' + (consoleErrors.length ? '：' + consoleErrors[0].slice(0, 140) : ''));
     console.log('\n报销阶段规则 E2E：' + pass + ' 通过 / ' + fail + ' 失败');

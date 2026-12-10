@@ -346,7 +346,7 @@ function openPlanFeedbackModal(planId, opt) {
   const isResult = statusIsResult(st);
   const isDone = st === 'done';
   const isPart = st === 'part';
-  const headTitle = '工作反馈 · ' + (proj ? proj.name : '未关联项目');
+  const headTitle = '工作反馈 · ' + planProjLabel(p);
   const linkedLogs = pfLinkedLogs(p);
   const linkedTotal = linkedLogs.length;
   const linkedOpenN = linkedLogs.filter(logOpen).length;
@@ -372,7 +372,7 @@ function openPlanFeedbackModal(planId, opt) {
       '<div class="pf-work-label">工作内容 · 只读</div>' +
       '<div class="pf-work-title">' + (p.title ? mdHtml(p.title) : '（未填写工作内容）') + '</div>' +
       '<div class="pf-work-meta">' + esc(fmtCN(p.date)) + ' · ' + PLAN_PERIOD[periodOf(p)].label +
-        ' · ' + (proj ? esc(proj.name) : (isLeave(p) ? '请假 ' + leaveLabel(p) : '未关联项目')) +
+        ' · ' + esc(planProjLabel(p)) +
         (staffLabel(p) ? ' · ' + esc(staffLabel(p)) : '') + '</div>' +
     '</div>';
 

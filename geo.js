@@ -810,19 +810,40 @@ function projectPickerOrder(sel) {
   const cur = sel ? projectById(sel) : null;
   return cur ? [cur].concat(base.filter(x => x.id !== cur.id)) : base;
 }
-/* 单选：搜索框 always 可见，点开就是候选列表（按最近有活动排序） */
-function projectPicker(sel) {
+/* 「未分类项目」：项目信息还没拿到（客户没立项、编号还没给）时先记下来，
+   等拿到了再点编辑补挂。选择器用一个哨兵值占位，数据里 projectId 仍是空字符串，
+   这样它还是「项目工作」，照样进复核 / 结算，只是暂时不在某个项目名下。 */
+const PROJECT_NONE = '__none__';
+function projUnassignedPickedText() {
+  return '<span class="proj-picked-tx is-none">未分类项目 <em>项目信息还没拿到，先按这样存；拿到后点编辑补挂</em></span>';
+}
+/* 单选：搜索框 always 可见，点开就是候选列表（按最近有活动排序）
+   opts.unassigned —— 进来时就已经是未分类（编辑一条还没挂项目的安排）；
+   opts.allowNone === false 时不提供「未分类项目」出口（留给必须挂项目的场景）。 */
+function projectPicker(sel, opts) {
+  opts = opts || {};
   const p = projectById(sel);
+  const unassigned = !!opts.unassigned && !p;
   const act = projectActivityMap();
   const list = projectPickerOrder(sel);
-  return '<div class="combo-pick" data-proj-picker>' +
-    '<input type="hidden" name="projectId" value="' + esc(sel || '') + '" data-proj-value>' +
+  const noneOpt = opts.allowNone === false ? '' :
+    '<div class="combo-opt combo-opt-none" role="option" data-proj-pick="' + PROJECT_NONE + '"' +
+      ' data-search="未分类项目 未分类 无项目 未关联 待补 还没立项" ' +
+      'title="项目信息还没拿到时先选这个，拿到后点这条安排补挂项目">' +
+      '<i class="dot" style="background:#b9c2d0"></i>' +
+      '<span class="grow">未分类项目<small>项目信息还没拿到 · 先记下来，之后再补挂</small></span>' +
+    '</div>';
+  return '<div class="combo-pick' + (unassigned ? ' is-unassigned' : '') + '" data-proj-picker' +
+      (unassigned ? ' data-unassigned="1"' : '') + '>' +
+    '<input type="hidden" name="projectId" value="' + esc(p ? p.id : '') + '" data-proj-value>' +
     '<div class="combo-anchor"><div class="combo-field">' + icon('search') +
       '<input type="search" class="combo-input" data-proj-search data-no-draft autocomplete="off" spellcheck="false" ' +
-        'placeholder="搜索项目名称 / 编号 / 项目经理 / 客户名称，可打拼音" value="' + esc(p ? p.name : '') + '">' +
+        'placeholder="搜索项目名称 / 编号 / 项目经理 / 客户名称，可打拼音" value="' +
+        esc(p ? p.name : (unassigned ? '未分类项目' : '')) + '">' +
       '<i class="combo-caret"></i>' +
     '</div>' +
     '<div class="combo-menu" data-proj-menu hidden>' +
+      noneOpt +
       list.map(x => {
         const at = act.get(x.id) || 0;
         return '<div class="combo-opt" role="option" data-proj-pick="' + esc(x.id) + '" data-search="' + esc(projSearchText(x)) + '"' +
@@ -837,7 +858,7 @@ function projectPicker(sel) {
       '<div class="combo-empty" data-proj-empty hidden>没有匹配的项目档案</div>' +
       '<div class="mpick-hint">按最近有活动排序；没有活动记录的老项目排在后面</div>' +
     '</div></div>' +
-    '<div class="combo-picked" data-proj-picked>' + projPickedText(p) + '</div>' +
+    '<div class="combo-picked" data-proj-picked>' + (unassigned ? projUnassignedPickedText() : projPickedText(p)) + '</div>' +
   '</div>';
 }
 function projMenuOf(box) { return box ? box.querySelector('[data-proj-menu]') : null; }
@@ -870,12 +891,14 @@ function filterProjectPicker(input, open) {
   if (open !== false) menu.hidden = false;
   const key = String(input.value || '').trim().toLowerCase();
   const cur = box.querySelector('[data-proj-value]').value;
+  /* 「未分类项目」是个占位项，不是某个项目 id：用 data-unassigned 标出当前是否选的是它 */
+  const un = box.dataset.unassigned === '1' && !cur;
   let hit = 0;
   menu.querySelectorAll('[data-proj-pick]').forEach(opt => {
     const on = !key || (opt.dataset.search || '').indexOf(key) >= 0;
     opt.hidden = !on;
     if (on) hit++;
-    opt.classList.toggle('is-on', opt.dataset.projPick === cur);
+    opt.classList.toggle('is-on', opt.dataset.projPick === PROJECT_NONE ? un : opt.dataset.projPick === cur);
   });
   const empty = menu.querySelector('[data-proj-empty]');
   if (empty) empty.hidden = hit > 0;
@@ -895,10 +918,28 @@ function syncMdProject(box, id) {
   });
 }
 function pickProject(box, id) {
+  if (!box) return;
+  /* 未分类项目：把隐藏值清空、标记打上，界面显示「未分类项目」而不是空白——
+     空白会让人以为没选，下次打开又去点一个项目 */
+  if (id === PROJECT_NONE) {
+    box.querySelector('[data-proj-value]').value = '';
+    box.querySelector('[data-proj-search]').value = '未分类项目';
+    box.dataset.unassigned = '1';
+    box.classList.add('is-unassigned');
+    const pickedNone = box.querySelector('[data-proj-picked]');
+    if (pickedNone) pickedNone.innerHTML = projUnassignedPickedText();
+    syncMdProject(box, '');
+    if (typeof refreshPlanGuideTip === 'function') refreshPlanGuideTip(box, '');
+    filterProjectPicker(box.querySelector('[data-proj-search]'), false);
+    openProjMenu(box, false);
+    return;
+  }
   const p = projectById(id);
   if (!box || !p) return;
   box.querySelector('[data-proj-value]').value = p.id;
   box.querySelector('[data-proj-search]').value = p.name;
+  delete box.dataset.unassigned;
+  box.classList.remove('is-unassigned');
   const picked = box.querySelector('[data-proj-picked]');
   if (picked) picked.innerHTML = projPickedText(p);
   syncMdProject(box, p.id);
@@ -910,7 +951,7 @@ function pickProject(box, id) {
 function closeProjMenu(box, restore) {
   const inp = box.querySelector('[data-proj-search]');
   const cur = projectById(box.querySelector('[data-proj-value]').value);
-  if (restore !== false && inp) inp.value = cur ? cur.name : '';
+  if (restore !== false && inp) inp.value = cur ? cur.name : (box.dataset.unassigned === '1' ? '未分类项目' : '');
   openProjMenu(box, false);
 }
 function optionList(map, sel) {
@@ -973,23 +1014,39 @@ async function tripGeoWait() {
   tripGeoAt = Date.now();
 }
 /* 「新市|岭南新世界」这种「片区|地点」写法：竖线后面那段更具体。
-   整串一起查，高德会先命中「新市」这个外省的乡 / 村，整段路就飞到几千里外去了。 */
+   整串一起查，高德会先命中「新市」这个外省的乡 / 村，整段路就飞到几千里外去了。
+   注意：行程单入库时 cleanPlace() 会把 | 统一换成「·」，所以两种分隔符都要认，
+   否则带片区前缀的整串（「海八东路 · 佛山南海金融城瑾程酒店」）在高德基本查不到。 */
+const TRIP_PLACE_SEP = /[|｜·•・]/g;
 function tripGeoQueryOf(place) {
   const raw = String(place || '').trim();
-  const parts = raw.split(/[|｜]/).map(s => s.trim()).filter(Boolean);
+  const parts = raw.split(TRIP_PLACE_SEP).map(s => s.trim()).filter(Boolean);
   const last = parts.length > 1 ? parts[parts.length - 1] : raw;
-  const whole = raw.replace(/[|｜]/g, ' ').replace(/\s+/g, ' ').trim();
+  const whole = raw.replace(TRIP_PLACE_SEP, ' ').replace(/\s+/g, ' ').trim();
   const q = last.replace(/\s+/g, ' ').trim();
-  return { q: q.length >= 2 ? q : whole, whole: whole, alt: q !== whole ? whole : '' };
+  /* 括号里常是「利口福旁 / 5号门」这类备注，先查全称，再退到去备注的名字 */
+  const short = q.replace(/[（(][^）)]*[）)]/g, '').trim();
+  /* 「岭南新世界-5号门」「广发金融中心-东门」这种门牌后缀，完整名地理编码常查不到，
+     再退到核心楼盘名（同库其他行程往往已经定位过同一个地方） */
+  const core = short.replace(/[-—–－]\s*(?:\d+\s*)?(?:号门|东门|西门|南门|北门|入口|出口|门)\s*$/, '').trim();
+  return {
+    q: q.length >= 2 ? q : whole,
+    whole: whole,
+    alt: q !== whole ? whole : '',
+    short: short && short !== q && short.length >= 2 ? short : '',
+    core: core && core !== q && core !== short && core.length >= 2 ? core : ''
+  };
 }
-/* 这条结果可不可信：给了城市就必须落在那个城市；没给城市时至少要有这串字（或前两个字） */
+/* 这条结果可不可信：城市要对，地名也要沾边。
+   只看城市太宽松——「岭南新世界」按佛山市查，高德也会随便给一个佛山地址，
+   结果画出一跨城却全在佛山的假路线；反过来只看地名又会飞到外省。 */
 function tripGeoPlausible(addr, city, q) {
   const a = String(addr || '');
   const s = String(q || '');
   if (!a || !s) return false;
+  const nameOk = a.indexOf(s) >= 0 || (s.length >= 4 && a.indexOf(s.slice(0, 2)) >= 0);
   const c = String(city || '').replace(/[市地区县]$/, '');
-  if (c) return a.indexOf(c) >= 0;
-  return a.indexOf(s) >= 0 || (s.length >= 4 && a.indexOf(s.slice(0, 2)) >= 0);
+  return c ? (a.indexOf(c) >= 0 && nameOk) : nameOk;
 }
 function tripGeoLookup(AMap, text, city) {
   return new Promise(resolve => {
@@ -1010,36 +1067,45 @@ function tripGeoLookup(AMap, text, city) {
   });
 }
 /* 地名 → 坐标（高德 Geocoder）。没有 key 直接返回 null，调用方走文字链接兜底 */
-async function tripGeocode(place, city) {
+async function tripGeocode(place, city, allowNationwide) {
   const raw = String(place || '').trim();
   if (!raw || !amapKey()) return null;
   const cityName = String(city || '').trim();
   const pair = tripGeoQueryOf(raw);
-  const key = tripGeoKeyOf(pair.q, cityName);
+  /* 本地出行只允许在默认城市里查：放开全国会把「岭南新世界」命中海南、画出假路线。
+     火车 / 航班没有可靠的默认城市时才放开全国兜底。 */
+  const wide = allowNationwide !== false;
+  const key = tripGeoKeyOf(pair.q, cityName) + (cityName && !wide ? '|local' : '');
   const hit = tripGeoCacheGet(key);
   if (hit) return hit;
   let AMap = null;
   try { AMap = await withTimeout(loadAMapSdk(), 8000, '地图服务没响应'); } catch (e) { return null; }
   try { await loadAMapPlugins(AMap); } catch (e) { /* 插件失败照样试一下 */ }
   if (!AMap || !AMap.Geocoder) return null;
-  /* 有城市先按城市查（「岭南新世界」不带城市会跑到广西）；查不到再退回全国（跨城打车很常见） */
+  /* 有城市先按城市查（「岭南新世界」不带城市会跑到广西）；完整名 → 去备注 → 去门牌后缀 */
   const tries = [];
   const add = (text, c) => {
     const s = String(text || '').trim();
     if (!s || tries.some(x => x.q === s && x.city === c)) return;
     tries.push({ q: s, city: c });
   };
-  if (cityName) { add(pair.q, cityName); add(pair.alt, cityName); add(pair.q, ''); }
-  else { add(pair.q, ''); add(pair.alt, ''); }
-  for (const one of tries.slice(0, 3)) {
+  if (cityName) {
+    add(pair.q, cityName); add(pair.short, cityName); add(pair.core, cityName); add(pair.alt, cityName);
+    if (wide) add(pair.q, '');
+  } else {
+    add(pair.q, ''); add(pair.short, ''); add(pair.core, ''); add(pair.alt, '');
+  }
+  for (const one of tries.slice(0, 4)) {
     await tripGeoWait();
     const g = await tripGeoLookup(AMap, one.q, one.city);
     if (g) { tripGeoCachePut(key, g); return g; }
   }
   return null;
 }
-/* 本地出行（网约车 / 地铁 / 打车）票据自己写了「XX市」，两端都在城里；
-   火车 / 航班跨城，拿项目所在城市去卡反而会查错，所以只给本地出行补城市 */
+/* 行程单上的「城市」是出发城市（用户确认：高德企业版那列只写出发地），
+   但也只是默认搜索城市——两端没写城市时都先在这里搜，不要放开到全国乱命中
+   （放开后「岭南新世界」能查到海南，画出一千公里的假路线）。
+   只有地名自己写了「XX市」才改用那座城市；火车 / 航班跨城，不拿项目城市去卡。 */
 function tripIsLocal(trip) {
   const k = String((trip && (trip.kind || trip.codeType)) || '');
   return k === 'ride' || k === 'metro' || k === 'taxi' || k === 'bus';
@@ -1049,19 +1115,60 @@ function tripCityOf(trip, fallbackCity) {
   if (own) return own;
   return tripIsLocal(trip) ? String(fallbackCity || '').trim() : '';
 }
-/* 一段行程的两端：已经存过坐标就秒回，不然各查一次 */
-async function tripGeoResolve(trip, fallbackCity) {
+/* 一端的搜索城市：地名里明确写了「XX市」用它，否则回落到默认城市。
+   「南海区 · 广发金融中心」只有区名，仍按默认城市搜；搜不到就留「没定位到」让人手动改。 */
+function tripPlaceCity(place, defaultCity) {
+  const m = String(place || '').match(/([\u4e00-\u9fa5]{2,8})市/);
+  return m ? m[1] + '市' : String(defaultCity || '').trim();
+}
+/* 同地点在别的行程里存过坐标就直接用：最近那次「重新定位」把旧坐标清掉后，
+   完整 POI 名（带「-5号门」「(利口福旁)」）高德反而查不到，
+   但同库的「新市 · 岭南新世界-5号门」早就有正确坐标，没有理由再查一遍。 */
+function tripPlaceKeyOf(place) {
+  const raw = String(place || '').trim();
+  const parts = raw.split(TRIP_PLACE_SEP).map(s => s.trim()).filter(Boolean);
+  const s = parts.length > 1 ? parts[parts.length - 1] : raw;
+  return s
+    .replace(/[（(][^）)]{0,12}(?:旁|边|附近|门口|入口)[）)]/g, '')
+    .replace(/[（(]\s*\d+\s*号门\s*[）)]/g, '')
+    .replace(/[-—–－]\s*(?:\d+\s*)?(?:号门|东门|西门|南门|北门|入口|出口|门)\s*$/, '')
+    .replace(/\s+/g, '').toLowerCase();
+}
+function tripGeoKnownPlaces(legs) {
+  const idx = Object.create(null);
+  (legs || []).forEach(l => {
+    const g = (typeof expTripGeoOf === 'function') ? expTripGeoOf(l.t) : null;
+    if (!g) return;
+    const own = l.t && l.t.geo && l.t.geo.lock;
+    [l.t.from, l.t.to].forEach((p, i) => {
+      const k = tripPlaceKeyOf(p);
+      const g2 = i === 0 ? g.from : g.to;
+      if (k && (!idx[k] || own)) idx[k] = { lng: g2.lng, lat: g2.lat };
+    });
+  });
+  return idx;
+}
+/* 一段行程的两端：已有坐标 → 同地点坐标 → 现查；两端各有自己的搜索城市 */
+async function tripGeoResolve(trip, fallbackCity, known) {
   const t = trip || {};
   const ok = g => g && geoInChina(Number(g.lng), Number(g.lat));
-  const city = tripCityOf(t, fallbackCity);
+  const defaultCity = tripCityOf(t, fallbackCity);
+  const wide = !tripIsLocal(t);
   let from = ok(t.geo && t.geo.from) ? { lng: Number(t.geo.from.lng), lat: Number(t.geo.from.lat) } : null;
   let to = ok(t.geo && t.geo.to) ? { lng: Number(t.geo.to.lng), lat: Number(t.geo.to.lat) } : null;
-  if (!from && t.from) from = await tripGeocode(t.from, city);
-  if (!to && t.to) to = await tripGeocode(t.to, city);
-  return {
-    from: from, to: to,
-    distance: (from && to) ? Math.round(tripDistanceKm(from, to) * 10) / 10 : 0
-  };
+  const knownFrom = known && t.from ? known[tripPlaceKeyOf(t.from)] : null;
+  const knownTo = known && t.to ? known[tripPlaceKeyOf(t.to)] : null;
+  if (!from && ok(knownFrom)) from = { lng: Number(knownFrom.lng), lat: Number(knownFrom.lat) };
+  if (!to && ok(knownTo)) to = { lng: Number(knownTo.lng), lat: Number(knownTo.lat) };
+  if (!from && t.from) from = await tripGeocode(t.from, tripPlaceCity(t.from, defaultCity), wide);
+  if (!to && t.to) to = await tripGeocode(t.to, tripPlaceCity(t.to, defaultCity), wide);
+  let distance = (from && to) ? Math.round(tripDistanceKm(from, to) * 10) / 10 : 0;
+  /* 打车跑到上千公里，基本是同名地点认错了城市；宁可留「没定位到」让人手动改，
+     也别把一条假路线画到海南 / 北京去（用户手动锁定的坐标不再拦） */
+  if (from && to && tripIsLocal(t) && !(t.geo && t.geo.lock) && distance > 120) {
+    from = null; to = null; distance = 0;
+  }
+  return { from: from, to: to, distance: distance };
 }
 /* 一笔报销的「默认城市」：自己某段写了城市就用它，否则从关联项目的客户地址里取「XX市」 */
 function tripExpenseCity(e) {
@@ -1173,18 +1280,31 @@ function tripMapRowHtml(leg) {
   const kind = (typeof EXP_TRIP_KIND !== 'undefined' && EXP_TRIP_KIND[t.kind]) || null;
   const g = (typeof expTripGeoOf === 'function') ? expTripGeoOf(t) : null;
   const km = g && Number(g.distance) > 0 ? Number(g.distance) : 0;
+  const locked = !!(t.geo && t.geo.lock);
   const when = String(t.date || leg.e.date || '');
   const tip = [leg.e.title || '未填写说明', when, t.code, t.seat].filter(Boolean).join(' · ');
-  return '<button type="button" class="exp-tmap-row" data-action="tripmap-focus" data-key="' + esc(leg.key) + '"' +
-      ' data-tmap-row="' + esc(leg.key) + '" title="' + esc(tip || '看这一段') + '">' +
-    '<span class="exp-tmap-meta">' +
-      '<span class="exp-tmap-when">' + esc(when ? when.slice(5) : '—') + '</span>' +
-      '<span class="exp-trip-kind ' + (kind ? kind.cls : 'is-other') + '">' + esc(kind ? kind.label : '行程') + '</span>' +
-      '<span class="exp-tmap-st" data-tmap-st="' + esc(leg.key) + '">' +
-        (g ? (km ? km + ' km' : '已定位') : (tripMapDrawable(t) ? '待定位' : '缺地名')) + '</span>' +
-    '</span>' +
-    '<span class="exp-tmap-path">' + esc(t.from || '—') + '<i>→</i>' + esc(t.to || '—') + '</span>' +
-  '</button>';
+  /* 外层是 div：一行里要放「定位」「修正」「锁定」三个按钮，按钮里不能嵌按钮 */
+  return '<div class="exp-tmap-row" data-action="tripmap-focus" data-key="' + esc(leg.key) + '"' +
+    ' data-tmap-row="' + esc(leg.key) + '">' +
+    '<button type="button" class="exp-tmap-row-main" data-action="tripmap-focus" data-key="' + esc(leg.key) + '"' +
+      ' title="' + esc(tip || '看这一段') + '">' +
+      '<span class="exp-tmap-meta">' +
+        '<span class="exp-tmap-when">' + esc(when ? when.slice(5) : '—') + '</span>' +
+        '<span class="exp-trip-kind ' + (kind ? kind.cls : 'is-other') + '">' + esc(kind ? kind.label : '行程') + '</span>' +
+        '<span class="exp-tmap-st" data-tmap-st="' + esc(leg.key) + '">' +
+          (g ? (km ? km + ' km' : '已定位') : (tripMapDrawable(t) ? '待定位' : '缺地名')) + '</span>' +
+        (locked ? '<span class="exp-tmap-lock-tag">已锁定</span>' : '') +
+      '</span>' +
+      '<span class="exp-tmap-path">' + esc(t.from || '—') + '<i>→</i>' + esc(t.to || '—') + '</span>' +
+    '</button>' +
+    '<button type="button" class="exp-tmap-fix" data-action="tripmap-fix" data-key="' + esc(leg.key) + '"' +
+      ' title="自动定位不准时，手动修正起点 / 终点位置" aria-label="修正位置">⌖</button>' +
+    '<button type="button" class="exp-tmap-lock' + (locked ? ' is-on' : '') + '"' +
+      ' data-action="tripmap-lock" data-key="' + esc(leg.key) + '"' +
+      ' title="' + (locked ? '位置已锁定，重新定位会跳过；点这里解锁' : '锁定当前位置，重新定位不会清掉') + '"' +
+      ' aria-label="' + (locked ? '解锁位置' : '锁定位置') + '">' +
+      icon(locked ? 'lock' : 'unlock') + '</button>' +
+  '</div>';
 }
 function tripMapRowState(key, text, bad) {
   const el = document.querySelector('[data-tmap-st="' + String(key).replace(/"/g, '\\"') + '"]');
@@ -1241,6 +1361,32 @@ function tripMapSumRefresh() {
   el.innerHTML = '<b>' + total + ' 段</b><span>' + places + ' 个地点</span>' +
     (done ? '<i>' + done + ' 段已定位</i>' : '<i class="is-warn">都还没定位</i>');
 }
+/* 路线方向箭头：高德自带的 showDir 在虚线上经常不画，自己沿弧线放两个旋转箭头，
+   实线 / 虚线都看得见，也只指明「从哪头到哪头」，不会误导成路网走向 */
+function tripArrowIcon(color) {
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 22 22">' +
+    '<path d="M3 11 H17 M11 5 L17 11 L11 17" stroke="' + String(color || '#3b63e8') +
+    '" stroke-width="2.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>');
+}
+function tripMapArrows(AMap, ctx, key, path, color) {
+  (ctx.arrows[key] || []).forEach(m => { try { ctx.map.remove(m); } catch (e) { /* 忽略 */ } });
+  ctx.arrows[key] = [];
+  if (!path || path.length < 5) return;
+  [0.35, 0.7].forEach(f => {
+    const i = Math.max(1, Math.min(path.length - 2, Math.round((path.length - 1) * f)));
+    const a = path[i - 1], b = path[i + 1];
+    const deg = Math.atan2(Number(b[1]) - Number(a[1]), Number(b[0]) - Number(a[0])) * 180 / Math.PI;
+    try {
+      const m = new AMap.Marker({
+        position: [path[i][0], path[i][1]], icon: tripArrowIcon(color),
+        anchor: 'center', angle: -deg, zIndex: 42, extData: { tripArrow: true }
+      });
+      ctx.map.add(m);
+      ctx.arrows[key].push(m);
+    } catch (e) { /* 箭头画不上不影响线 */ }
+  });
+}
 function tripMapAddLeg(leg, geo) {
   const ctx = tripMapCtx;
   if (!ctx || !ctx.map || !window.AMap) return;
@@ -1254,10 +1400,11 @@ function tripMapAddLeg(leg, geo) {
       path: path,
       strokeColor: tripMapColor(leg.t), strokeWeight: 3, strokeOpacity: 0.72,
       strokeStyle: tripRouteDashed(leg.t) ? 'dashed' : 'solid',
-      lineJoin: 'round', lineCap: 'round', showDir: true, zIndex: 30
+      lineJoin: 'round', lineCap: 'round', showDir: false, zIndex: 30
     });
     ctx.map.add(line);
   } catch (e) { line = null; }
+  tripMapArrows(AMap, ctx, key, path, tripMapColor(leg.t));
   /* 地点圆点按坐标去重：同一个站进出多次只画一个点，鼠标悬停能看到地名 */
   [[geo.from, leg.t.from], [geo.to, leg.t.to]].forEach(pair => {
     const g = pair[0], name = String(pair[1] || '').trim();
@@ -1362,6 +1509,12 @@ function tripMapDestroy() {
   tripMapCtx = null;
 }
 
+/* 坐标落盘：发票自带的行程是现造的临时对象，必须走 setGeo 才能写回 invoices[].trip */
+function tripMapStoreGeo(leg, geo, lock) {
+  const out = Object.assign({}, geo);
+  if (lock) out.lock = true;
+  if (typeof leg.t.setGeo === 'function') leg.t.setGeo(out); else leg.t.geo = out;
+}
 /* 建图 + 逐段定位：已经在行程里存过坐标的先画，其余的并发查（3 路），
    每查完一段就落一条线，不让人对着一张空地图等。 */
 async function tripMapRun(legs, focusKey) {
@@ -1385,15 +1538,21 @@ async function tripMapRun(legs, focusKey) {
     tripMapSetTip('地图画不出来（' + ((e && e.message) || '未知原因') + '），可以用左边的清单逐段打开。', true);
     return;
   }
-  tripMapCtx = { map: map, lines: {}, dots: {}, big: [], legs: {}, doneKeys: {}, done: 0,
+  tripMapCtx = { map: map, lines: {}, dots: {}, arrows: {}, big: [], legs: {}, doneKeys: {}, done: 0,
     km: 0, total: legs.length, dirty: false };
   map.on('click', () => { /* 留空：地图点击不做选点，避免误改数据 */ });
 
+  const known = tripGeoKnownPlaces(legs);
   const pending = [];
   legs.forEach(leg => {
     const g = (typeof expTripGeoOf === 'function') ? expTripGeoOf(leg.t) : null;
-    if (g && tripMapDrawable(leg.t)) tripMapAddLeg(leg, g);
-    else pending.push(leg);
+    if (g && tripMapDrawable(leg.t)) {
+      /* 旧坐标可能是早先版本按全国乱查存下的：打车画到上千公里先拦下来，让人用 ⌖ 改。
+         用户手动锁定过的坐标不再拦——那是有意为之，不能被自动规则推翻。 */
+      if (tripIsLocal(leg.t) && !(leg.t.geo && leg.t.geo.lock) && Number(g.distance) > 120) {
+        tripMapRowState(leg.key, '坐标可疑，点⌖修正', true);
+      } else tripMapAddLeg(leg, g);
+    } else pending.push(leg);
   });
   tripMapSetTip(tripMapStateText() + (pending.length ? ' · 正在定位 ' + pending.length + ' 段…' : ''));
   try { map.setFitView(null, false, [60, 60, 60, 60]); } catch (e) { /* 没有线就算了 */ }
@@ -1406,13 +1565,11 @@ async function tripMapRun(legs, focusKey) {
       const leg = cap[idx++];
       if (!document.getElementById('tripMap')) return;
       let g = null;
-      try { g = await tripGeoResolve(leg.t, tripExpenseCity(leg.e)); } catch (e) { g = null; }
+      try { g = await tripGeoResolve(leg.t, tripExpenseCity(leg.e), known); } catch (e) { g = null; }
       if (!tripMapCtx || !document.getElementById('tripMap')) return;
       if (!g || !g.from || !g.to) { tripMapRowState(leg.key, '没定位到', true); continue; }
       const geo = { from: g.from, to: g.to, distance: g.distance };
-      /* 发票自带的行程是现造的临时对象，得走 setGeo 写回 invoices[].trip 才能落盘 */
-      if (typeof leg.t.setGeo === 'function') leg.t.setGeo(geo);
-      else leg.t.geo = geo;
+      tripMapStoreGeo(leg, geo);
       leg.e.updatedAt = Date.now();
       tripMapCtx.dirty = true;
       tripMapAddLeg(leg, g);
@@ -1485,4 +1642,65 @@ function openTripMapModal(opts) {
   if (focusKey) { tripMapMarkRow(focusKey); tripMapLinkTo(focusKey); }
   if (!hasKey) return;
   tripMapRun(legs, focusKey);
+}
+
+/* 手动修正一段行程的起点 / 终点：复用「地图选点」的搜索、点图和坐标解析。
+   自动定位只求个大概，跨城 / 同名楼很容易认错，这里让人一眼改到位。 */
+let tripFixKey = '', tripFixEnd = 'from';
+function openTripFixModal(key, end) {
+  const leg = tripMapLegByKey(key);
+  if (!leg || !leg.t) return;
+  tripFixKey = String(key || '');
+  tripFixEnd = end === 'to' ? 'to' : 'from';
+  const t = leg.t;
+  const name = String((tripFixEnd === 'from' ? t.from : t.to) || '').trim();
+  const g = (typeof expTripGeoOf === 'function') ? expTripGeoOf(t) : null;
+  const cur = g && g[tripFixEnd];
+  const label = tripFixEnd === 'from' ? '起点' : '终点';
+  const provider = geoProvider();
+  const ready = !!mapKeyOf(provider);
+  const canSwitch = !!mapKey() && !!amapKey();
+  const ends = ['from', 'to'].map(x =>
+    '<button type="button" class="trip-fix-end' + (x === tripFixEnd ? ' is-on' : '') + '"' +
+      ' data-action="tripmap-fix-end" data-end="' + x + '">' +
+      (x === 'from' ? '起点' : '终点') + '：' + esc(String(t[x] || '—')) + '</button>').join('');
+  const html = modalHead('修正位置 · ' + label, name || '这段行程') +
+    '<div class="modal-body trip-fix">' +
+      '<div class="trip-fix-ends">' + ends + '</div>' +
+      '<div class="geo-search-row">' +
+        '<input class="project-search geo-kw" data-geo-kw type="search" autocomplete="off" spellcheck="false"' +
+          ' placeholder="搜索地址 / 楼宇，或直接拖地图选点" value="' + esc(name) + '">' +
+        '<button type="button" class="btn btn-sm" data-action="geo-open" data-which="tencent">腾讯地图</button>' +
+        '<button type="button" class="btn btn-sm btn-ghost" data-action="geo-open" data-which="amap">高德地图</button>' +
+      '</div>' +
+      (ready
+        ? '<div class="geo-map-wrap">' +
+            (canSwitch ? '<div class="geo-prov-row">' +
+              ['tencent', 'amap'].map(w => '<button type="button" class="geo-prov' + (w === provider ? ' is-on' : '') + '"' +
+                ' data-action="geo-prov" data-which="' + w + '">' + mapNameOf(w) + '</button>').join('') +
+              '</div>' : '') +
+            '<div id="geoMap" class="geo-map"></div>' +
+            '<div class="geo-map-tip" data-geo-mapstate>地图加载中…</div>' +
+            '<div class="geo-results" data-geo-results hidden></div></div>'
+        : '<div class="geo-help"><b>这台设备没配地图 key，不能内嵌地图：</b>' +
+          '<span>点上面「高德地图 / 腾讯地图」搜到位置后复制经纬度，粘到下面「坐标」里即可。</span></div>') +
+      '<div class="geo-fields">' +
+        '<label class="geo-field"><span>地址</span><input data-geo-addr value="' + esc(name) + '"></label>' +
+        '<label class="geo-field"><span>坐标</span><input data-geo-coord value="' + (cur ? fmtGeo(cur) : '') +
+          '" placeholder="113.264385, 23.129112（经度, 纬度）"></label>' +
+      '</div>' +
+      '<div class="geo-check" data-geo-check></div>' +
+    '</div>' +
+    modalFoot('<button type="button" class="btn" data-action="close-modal">取消</button>' +
+      '<button type="button" class="btn btn-primary" data-action="tripmap-fix-apply">保存位置</button>');
+  openModalAbove(html, true);
+  const kwIn = document.querySelector('[data-geo-kw]');
+  const coordIn = document.querySelector('[data-geo-coord]');
+  if (kwIn) {
+    kwIn.focus(); kwIn.select();
+    kwIn.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); geoMapSearch(kwIn.value); } });
+  }
+  if (coordIn) coordIn.addEventListener('input', () => geoRefreshCheck());
+  geoRefreshCheck();
+  if (ready) geoMountMap(cur || null);
 }

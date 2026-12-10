@@ -401,4 +401,32 @@
     toast(on ? '已从这条安排摘掉「' + tlClip(l.title, 14) + '」' : '已挂到这条安排，工作反馈里能直接看到');
     return;
   });
+
+  /* 工作总结（周报）：入口在工作安排工具栏，按当前查看的周打开 */
+  def(['workreport-open'], async (__ctx) => {
+    const { el } = __ctx;
+    if (typeof openWorkReport !== 'function') { toast('周报模块没加载，刷新后再试', 'warn'); return; }
+    openWorkReport(el.dataset.week || toKey(state.weekStart));
+    return;
+  });
+
+  def(['workreport-save'], async (__ctx) => {
+    if (typeof workReportSave === 'function') await workReportSave();
+    return;
+  });
+
+  def(['workreport-generate'], async (__ctx) => {
+    if (typeof workReportGenerate === 'function') await workReportGenerate();
+    return;
+  });
+
+  def(['workreport-copy'], async (__ctx) => {
+    if (typeof workReportCopy === 'function') await workReportCopy();
+    return;
+  });
+
+  def(['workreport-del'], async (__ctx) => {
+    if (typeof workReportDelete === 'function') await workReportDelete();
+    return;
+  });
 })();

@@ -326,7 +326,7 @@ function cleanup() {
       localStorage.setItem('pwb_amap_security_v1', 'amap-test-sec');
       localStorage.removeItem('pwb_trip_geo_v1');
       amapLoading = null;
-      window.__tmap = { maps: 0, lines: 0, dots: 0, pins: 0, fit: 0, boundsFits: 0, geocodes: 0, lineOpts: [] };
+      window.__tmap = { maps: 0, lines: 0, dots: 0, pins: 0, arrows: 0, fit: 0, boundsFits: 0, geocodes: 0, cities: [], queries: [], lineOpts: [] };
       function FakeMap(el, o) { __tmap.maps++; this.o = o; this.added = []; }
       FakeMap.prototype = {
         add(x) { this.added.push(x); if (x && x.__kind === 'line') __tmap.lines++;
@@ -337,12 +337,17 @@ function cleanup() {
       };
       function Line(o) { this.__kind = 'line'; this.opts = o; __tmap.lineOpts.push(o); }
       Line.prototype.setOptions = function (o) { Object.assign(this.opts, o); };
-      function Marker(o) { this.__kind = String(o.content).indexOf('trip-map-pin') >= 0 ? 'pin' : 'dot'; }
+      function Marker(o) {
+        this.__kind = (o && o.extData && o.extData.tripArrow) ? 'arrow'
+          : (String(o.content).indexOf('trip-map-pin') >= 0 ? 'pin' : 'dot');
+        if (this.__kind === 'arrow') __tmap.arrows++;
+      }
       Marker.prototype.setContent = function () {};
-      function Geocoder() {}
+      function Geocoder(o) { __tmap.cities.push(String((o && o.city) || '')); this.opts = o; }
       Geocoder.prototype.getLocation = function (q, cb) {
         __tmap.geocodes++;
-        const gz = /广州南站|金融高新区|岭南|明珠站/.test(q);
+        __tmap.queries.push(String(q) + ' @ ' + String((this.opts && this.opts.city) || ''));
+        const gz = /广州南站|金融高新区|岭南|明珠站|广发金融中心/.test(q);
         const loc = /明珠站/.test(q) ? { lng: 113.38, lat: 23.04 } : gz
           ? { lng: 113.264385, lat: 23.129112 } : { lng: 114.057868, lat: 22.543099 };
         cb('complete', { geocodes: [{ location: loc,
@@ -363,12 +368,53 @@ function cleanup() {
         const a = p[0], b = p[p.length - 1], m = p[Math.floor(p.length / 2)];
         return Math.round(Math.hypot(m[0] - (a[0] + b[0]) / 2, m[1] - (a[1] + b[1]) / 2) * 1e4) / 1e4;
       });
-      const out = { maps: __tmap.maps, lines: __tmap.lines, dots: __tmap.dots, fit: __tmap.fit,
+      const out = { maps: __tmap.maps, lines: __tmap.lines, dots: __tmap.dots, arrows: __tmap.arrows, fit: __tmap.fit,
         geocodes: __tmap.geocodes, boundsFits: __tmap.boundsFits, bends: bends,
         caps: (__tmap.lineOpts || []).map(o => o.lineCap || ''),
         states: rows.map(r => (r.querySelector('[data-tmap-st]') || {}).textContent || ''),
         tip: (document.querySelector('[data-trip-mapstate]') || {}).textContent || '',
         geo: Expense.expenseById('V_TRIP').trips[0].geo || null };
+      /* 行程单的 city 只是默认搜索城市：两端都先按它查，地名自己写了市才换 */
+      localStorage.removeItem('pwb_trip_geo_v1');
+      window.__tmap.cities = [];
+      window.__tmap.queries = [];
+      let dest = null;
+      try { dest = await tripGeoResolve({ from:'新市 · 岭南新世界-5号门', to:'南海区 · 广发金融中心',
+        city:'广州市', kind:'ride' }, '广州市'); } catch (e) {}
+      out.destCities = window.__tmap.cities.slice();
+      out.destQueries = window.__tmap.queries.slice();
+      out.destBoth = !!(dest && dest.from && dest.to);
+
+      /* 同一地点在别的行程里存过坐标：带门牌 / 括号备注的名字不再重复查高德 */
+      localStorage.removeItem('pwb_trip_geo_v1');
+      window.__tmap.queries = [];
+      const reuse = await tripGeoResolve({ from:'新市 · 岭南新世界-5号门(利口福旁)',
+        to:'南海区 · 广发金融中心-东门', city:'广州市', kind:'ride' }, '广州市', {
+          '岭南新世界': { lng: 113.294217, lat: 23.23228 },
+          '广发金融中心': { lng: 113.150321, lat: 23.06027 }
+        });
+      out.reuseQueries = window.__tmap.queries.slice();
+      out.reuseGeo = reuse;
+
+      /* 锁定：重新定位只清未锁定的段；手动锁过的坐标原样保留 */
+      const ee = Expense.expenseById('V_TRIP');
+      ee.trips[0].geo = { from:{ lng:120.111, lat:40.111 }, to:{ lng:120.222, lat:40.222 },
+        distance:10, lock:true };
+      ee.trips[1].geo = { from:{ lng:121.111, lat:41.111 }, to:{ lng:121.222, lat:41.222 }, distance:10 };
+      save();
+      openTripMapModal();
+      await new Promise(r => setTimeout(r, 120));
+      document.querySelector('[data-action="tripmap-refresh"]').click();
+      await new Promise(r => setTimeout(r, 350));
+      const after = Expense.expenseById('V_TRIP').trips;
+      out.lockKept = Number((after[0].geo || {}).from && after[0].geo.from.lng) === 120.111 &&
+        !!(after[0].geo || {}).lock;
+      out.unlockReset = !after[1].geo || Number((after[1].geo.from || {}).lng) !== 121.111;
+      const lockBtn = document.querySelector('[data-action="tripmap-lock"][data-key="V_TRIP:T1"]');
+      if (lockBtn) lockBtn.click();
+      await new Promise(r => setTimeout(r, 120));
+      out.lockToggled = !(Expense.expenseById('V_TRIP').trips[0].geo || {}).lock;
+      out.lockRows = document.querySelectorAll('[data-action="tripmap-lock"]').length;
       closeModal();
       delete window.AMap;
       localStorage.removeItem('pwb_amap_key_v1');
@@ -380,9 +426,21 @@ function cleanup() {
       '两段都画成平滑弧线（中点明显偏离直线、圆头收口）：' + JSON.stringify(stubMap.bends));
     check(stubMap.boundsFits >= 1, '聚焦时按曲线采样点的经纬度范围定视野，弧顶不会被裁掉：' + stubMap.boundsFits);
     check(stubMap.dots === 3, '同一坐标只留一个圆点（三个不同地点）：' + stubMap.dots);
+    check(stubMap.arrows >= 4, '每条路线都带方向箭头（实线虚线都看得见）：' + stubMap.arrows);
+    const destFrom = (stubMap.destQueries || []).find(s => s.indexOf('岭南新世界-5号门') === 0);
+    const destTo = (stubMap.destQueries || []).find(s => s.indexOf('广发金融中心') === 0);
+    check(destFrom === '岭南新世界-5号门 @ 广州市' && destTo === '广发金融中心 @ 广州市' && stubMap.destBoth,
+      '默认用行程单城市搜两端，只有地名写了其他城市才换：' +
+      JSON.stringify([destFrom, destTo]));
     check(stubMap.geocodes === 5 && /km/.test(stubMap.states.join(' ')),
       '地名逐段定位，清单里直接给出距离：' + JSON.stringify(stubMap.states));
     check(stubMap.geo && Number(stubMap.geo.distance) > 90, '定位结果回写进行程，下次不用再查：' + JSON.stringify(stubMap.geo));
+    check(stubMap.reuseQueries.length === 0 && stubMap.reuseGeo &&
+      Number(stubMap.reuseGeo.distance) > 20,
+      '同地点已经有坐标就复用，门牌 / 括号备注不再重复查高德：' +
+      JSON.stringify([stubMap.reuseQueries, stubMap.reuseGeo]));
+    check(stubMap.lockKept && stubMap.unlockReset && stubMap.lockToggled && stubMap.lockRows === 3,
+      '重新定位跳过锁定段，未锁定段重查；每行都有锁定按钮：' + JSON.stringify(stubMap));
 
 
     /* ---------- ⑦ 坐标换算与路线链接（纯函数） ---------- */
@@ -410,22 +468,35 @@ function cleanup() {
     const geoGuard = await ev(`(() => {
       const q1 = tripGeoQueryOf('新市|岭南新世界');
       const q2 = tripGeoQueryOf('广州南站');
+      /* cleanPlace() 会把竖线换成「·」，入库后的真实写法必须也能拆出具体地点 */
+      const q3 = tripGeoQueryOf('锦园路 · 广发金融中心-东门');
+      const q4 = tripGeoQueryOf('新市 · 岭南新世界-5号门(利口福旁)');
       return {
-        q1: q1, q2: q2,
+        q1: q1, q2: q2, q3: q3, q4: q4,
         foreign: tripGeoPlausible('广西壮族自治区贵港市桂平市新世界(公交站)', '广州市', '岭南新世界'),
+        wrongName: tripGeoPlausible('广东省佛山市南海区狮山工业园', '佛山市', '岭南新世界'),
         local: tripGeoPlausible('广东省广州市白云区岭南新世界', '广州市', '岭南新世界'),
         noCity: tripGeoPlausible('广东省广州市番禺区广州南站', '', '广州南站'),
         nonsense: tripGeoPlausible('海南省三沙市南海', '', '广发金融中心'),
         rideCity: tripCityOf({ kind: 'ride' }, '广州市'),
-        trainCity: tripCityOf({ kind: 'train' }, '广州市')
+        trainCity: tripCityOf({ kind: 'train' }, '广州市'),
+        dest1: tripPlaceCity('南海区 · 广发金融中心', '广州市'),
+        dest2: tripPlaceCity('佛山市 · 全季酒店(千灯湖环宇城店)', '广州市')
       };
     })()`);
     check(geoGuard.q1.q === '岭南新世界' && /新市 岭南新世界/.test(geoGuard.q1.alt) && geoGuard.q2.q === '广州南站',
       '「片区|地点」取竖线后面那段去查：' + JSON.stringify(geoGuard.q1));
-    check(geoGuard.foreign === false && geoGuard.local === true && geoGuard.noCity === true && geoGuard.nonsense === false,
-      '城市 / 字对不上的结果直接丢掉，不画到外省：' + JSON.stringify(geoGuard));
+    check(geoGuard.q3.q === '广发金融中心-东门' && geoGuard.q4.q === '岭南新世界-5号门(利口福旁)' &&
+      geoGuard.q4.short === '岭南新世界-5号门',
+      '入库后「片区 · 地点」同样取后半段，括号备注另留退路：' +
+      JSON.stringify(geoGuard.q3) + ' / ' + JSON.stringify(geoGuard.q4));
+    check(geoGuard.foreign === false && geoGuard.wrongName === false && geoGuard.local === true &&
+      geoGuard.noCity === true && geoGuard.nonsense === false,
+      '城市 / 字对不上的结果直接丢掉，不画到外省也不在本地乱认：' + JSON.stringify(geoGuard));
     check(geoGuard.rideCity === '广州市' && geoGuard.trainCity === '',
       '只有本地出行（网约车 / 地铁）才用默认城市卡位，火车是跨城的：' + JSON.stringify(geoGuard));
+    check(geoGuard.dest1 === '广州市' && geoGuard.dest2 === '佛山市',
+      '默认按行程单城市搜，只有地名明确写了「XX市」才换城市：' + JSON.stringify(geoGuard));
 
     /* ---------- ⑧ 坐标存得住、脏坐标进不来 ---------- */
     const geoPersist = await ev(`(async () => {
@@ -452,6 +523,30 @@ function cleanup() {
       '刷新后行程坐标还在：' + JSON.stringify(afterReload.geo));
     check(afterReload.bad === null, '刷新时脏坐标被归一化掉');
     check(Number(afterReload.reportAmount) === 120, '刷新后报销单金额还在：' + JSON.stringify(afterReload.reportAmount));
+
+    /* 手动修正位置：自动定位不准时，每行都能改起点 / 终点坐标 */
+    await ev(`(() => { state.view='expense'; state.expenseStatus='all'; render(); return true; })()`);
+    await sleep(200);
+    await ev(`document.querySelector('[data-action="expense-trip-map"]').click(); true`);
+    await sleep(250);
+    const fixBtns = await ev(`document.querySelectorAll('[data-action="tripmap-fix"]').length`);
+    check(fixBtns >= 1, '行程清单每行都有手动修正入口：' + fixBtns);
+    await ev(`document.querySelector('[data-action="tripmap-fix"]').click(); true`);
+    await sleep(200);
+    const fixUi = await ev(`(() => { const d=document.querySelector('.trip-fix'); return d ? {
+      ends: d.querySelectorAll('[data-action="tripmap-fix-end"]').length,
+      coord: !!d.querySelector('[data-geo-coord]'),
+      apply: !!document.querySelector('[data-action="tripmap-fix-apply"]') } : null; })()`);
+    check(fixUi && fixUi.ends === 2 && fixUi.coord && fixUi.apply,
+      '修正弹窗能切换起点 / 终点并填坐标：' + JSON.stringify(fixUi));
+    await ev(`(() => { document.querySelector('[data-geo-coord]').value = '113.205, 23.108';
+      document.querySelector('[data-action="tripmap-fix-apply"]').click(); return true; })()`);
+    await sleep(350);
+    const fixed = await ev(`(() => { const t=Expense.expenseAllTrips()[0].t; return t.geo || null; })()`);
+    check(fixed && fixed.from && Math.abs(Number(fixed.from.lng) - 113.205) < 0.001 &&
+      Math.abs(Number(fixed.from.lat) - 23.108) < 0.001 && fixed.lock === true,
+      '手动修正的坐标写回该段行程并自动锁定：' + JSON.stringify(fixed));
+    await ev(`try{closeModal()}catch(e){}; true`);
 
     check(consoleErrors.length === 0, '浏览器无运行时异常' + (consoleErrors.length ? '：' + consoleErrors[0].slice(0, 140) : ''));
     console.log('\n报销核对（金额 / 位置）E2E：' + pass + ' 通过 / ' + fail + ' 失败');

@@ -47,7 +47,8 @@ const EXP_OPS = {
   unpay:    { label: '撤销到账' },
   noneed:   { label: '无需报销' },
   restore:  { label: '恢复跟踪' },
-  del:      { label: '删除', danger: true }
+  del:      { label: '删除', danger: true, row: true, icon: 'trash',
+              title: '删除这笔费用：发票明细和上传的原件会一起删除，不可恢复' }
 };
 
 /* 每个阶段：能做什么（ops）、这一步要做的动作（step）、这一步的目标（goal）、做完进入哪一步（to）。
@@ -303,8 +304,8 @@ function expenseStepOp(e) {
    直接把「标记已提单」顶上来；没票就只给「识别发票」（跳过的出口在识别弹窗里）。 */
 function expenseOps(e) {
   const ops = expenseStage(e).ops.slice();
-  /* 删除不受阶段限制：已提单 / 已到账的记录也能从详情底部删掉（带二次确认 + 附件提示）。
-     del 没有 row:true，所以列表行上不会出现，行上仍然只留当前这一步。 */
+  /* 删除不受阶段限制：已提单 / 已到账的记录也能删，列表行给垃圾桶图标、详情底部给红色按钮，
+     两处都走同一条二次确认 + 附件清理逻辑。 */
   if (ops.indexOf('del') < 0) ops.push('del');
   if (!e || e.status !== 'draft' || !expenseInvoiceCount(e)) return ops;
   return ['submit', 'invoice'].concat(ops.filter(k => k !== 'invoice' && k !== 'skipinv'));

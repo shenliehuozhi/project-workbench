@@ -111,6 +111,13 @@
     return;
   });
 
+  def(['follow-tab'], async (__ctx) => {
+    const { el } = __ctx;
+    state.followTab = el.dataset.value || 'all';
+    render();
+    return;
+  });
+
   def(['goto'], async (__ctx) => {
     const { el } = __ctx;
     /* 先记下「从哪来」：浏览器左上角 ← 要能退回这一页（工作复核 / 考勤记录 → 工作安排） */
@@ -408,6 +415,49 @@
 
   def(['export-work-csv'], async (__ctx) => {
     exportWorkCsv();
+    return;
+  });
+
+  /* 行程地图：修正弹窗里切换起点 / 终点 */
+  def(['tripmap-fix-end'], async (__ctx) => {
+    const end = __ctx.el.dataset.end || 'from';
+    const key = tripFixKey;
+    closeModal();
+    if (typeof openTripFixModal === 'function') openTripFixModal(key, end);
+    return;
+  });
+
+  /* 位置确认后锁定：重新定位不再清这一段，手动修正也会自动锁上 */
+  def(['tripmap-lock'], async (__ctx) => {
+    const key = __ctx.el.dataset.key || '';
+    if (!key || typeof tripMapLegByKey !== 'function') return;
+    const leg = tripMapLegByKey(key);
+    const g = leg && typeof expTripGeoOf === 'function' ? expTripGeoOf(leg.t) : null;
+    if (!leg || !g) { toast('这段还没定位，先用 ⌖ 修正位置再锁定', 'warn'); return; }
+    const want = !(leg.t.geo && leg.t.geo.lock);
+    tripMapStoreGeo(leg, g, want);
+    if (leg.e) leg.e.updatedAt = Date.now();
+    try { await save(); } catch (e) { /* 画上了就行，存不下下次再改 */ }
+    document.querySelectorAll('[data-action="tripmap-lock"]').forEach(b => {
+      if (b.dataset.key !== key) return;
+      b.classList.toggle('is-on', want);
+      b.innerHTML = icon(want ? 'lock' : 'unlock');
+      b.title = want ? '位置已锁定，重新定位会跳过；点这里解锁' : '锁定当前位置，重新定位不会清掉';
+      b.setAttribute('aria-label', want ? '解锁位置' : '锁定位置');
+    });
+    document.querySelectorAll('[data-tmap-row]').forEach(r => {
+      if (r.dataset.tmapRow !== key) return;
+      const meta = r.querySelector('.exp-tmap-meta');
+      if (!meta) return;
+      let tag = meta.querySelector('.exp-tmap-lock-tag');
+      if (want && !tag) {
+        tag = document.createElement('span');
+        tag.className = 'exp-tmap-lock-tag';
+        tag.textContent = '已锁定';
+        meta.appendChild(tag);
+      } else if (!want && tag) tag.remove();
+    });
+    toast(want ? '位置已锁定，重新定位会跳过这一段' : '已解锁，重新定位时可以重查这一段');
     return;
   });
 })();

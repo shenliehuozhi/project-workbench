@@ -47,11 +47,12 @@
     render(); return;
   });
 
-  /* 客户卡上的「新增客户人员」：客户名称与人员类型都预填好，保存后直接挂在该客户下 */
+  /* 客户卡 / 项目档案页 / 项目表单上的「新增客户人员」：客户名称与人员类型都预填好，保存后直接挂在该客户下。
+     已经有弹窗开着（项目表单）就叠一层，保存后能回到原表单，填了一半的内容不会丢。 */
   def(['project-client-person-new'], async (__ctx) => {
     const { el } = __ctx;
     const company = String(el.dataset.client == null ? '' : el.dataset.client);
-    openPersonModal(null, { company, defaultType: 'customer' });
+    openPersonModal(null, { company, defaultType: 'customer', above: modalStacked() });
     return;
   });
 

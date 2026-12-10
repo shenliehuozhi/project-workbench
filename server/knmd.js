@@ -149,7 +149,11 @@ function createKnMdStore(options) {
       /* 已删除条目的 .md 跟着删；只清 .md，assets 里的图片留给其他条目共用 */
       let removed = 0;
       fs.readdirSync(root).forEach(f => {
-        if (f.endsWith('.md') && !used.has(f)) { fs.unlinkSync(path.join(root, f)); removed++; }
+        /* 同 store.js：删除可能被沙箱拦截，改名留档即可退出同步目录 */
+        if (f.endsWith('.md') && !used.has(f)) {
+          fs.renameSync(path.join(root, f), path.join(root, f + '.done'));
+          removed++;
+        }
       });
       syncDir(root);
       state = { lastSyncAt: Date.now(), lastCount: written.length, lastError: '',

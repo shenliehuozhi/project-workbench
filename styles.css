@@ -126,6 +126,10 @@ h1, h2, h3, h4, p { margin: 0; }
   overflow: hidden; background: #12101a;
   box-shadow: 0 3px 10px rgba(10, 8, 20, .38), inset 0 0 0 1px rgba(255, 255, 255, .07);
 }
+/* 图标 SVG 兜底尺寸：ICONS 里的图标只写了 viewBox，不带 width/height，
+   容器一旦漏写 .xxx svg { width/height }，SVG 会按容器宽度撑成一整块灰图
+   （知识库 .md 同步条踩过这个坑）。凡已显式写尺寸的规则优先级更高，不受影响。 */
+svg { width: 15px; height: 15px; }
 .brand-mark svg { display: block; width: 100%; height: 100%; }
 .brand-mark img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .brand-name { font-size: 15px; font-weight: 700; letter-spacing: .2px; }
@@ -295,8 +299,16 @@ h1, h2, h3, h4, p { margin: 0; }
 .tag-blue { background: var(--primary-soft); color: var(--primary-dark); }
 .tag-gray { background: var(--chip-bg); color: var(--chip-ink); }
 .tag-purple { background: var(--purple-soft); color: var(--purple); }
+/* 内部事务（不挂项目）：和请假的紫、项目色的杂色都区分开 */
+.tag-cyan { background: color-mix(in srgb, #0f8fa0 12%, var(--surface)); color: #0f7f8f; }
 /* 未分象限的占位标签：虚线描边、弱化，只为让「优先级」这一格始终可见 */
 .tag-none { background: transparent; border: 1px dashed #cfd6e2; color: #93a0b4; font-weight: 500; }
+/* 周表里的「未分类项目」是可以点的：点开这条安排就能补挂项目。
+   默认颜色比通用 .tag-none 深一点——它是个「待补的缺口」，不该淡到看不见。 */
+.tag-none.tag-fix { cursor: pointer; font: inherit; font-size: 11px; padding: 1px 7px; border-radius: 999px;
+  color: var(--chip-ink); border-color: #c2cad8; }
+.tag-none.tag-fix:hover { color: var(--primary-dark); border-color: var(--primary); background: var(--primary-soft); }
+html[data-tone="dark"] .tag-none.tag-fix { color: #b6c0d0; border-color: #4a5568; }
 .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex: 0 0 auto; }
 
 /* ---------- Dashboard ---------- */
@@ -365,6 +377,9 @@ html[data-tone="dark"] button.stat-card.is-click.is-on .stat-value {
 }
 
 .two-col { display: grid; grid-template-columns: 1.35fr 1fr; gap: 16px; margin-bottom: 20px; }
+/* 今日议程 + 待跟进问题：严格各占一半 */
+.two-col.half { grid-template-columns: 1fr 1fr; }
+.two-col.half > .card { min-width: 0; }
 /* 每周回顾里的明细列表：条目多时框内滚动，不把概览顶长 */
 .fu-list { max-height: 272px; overflow-y: auto; margin: -4px 0; }
 .fu-row { padding: 9px 0; }
@@ -414,10 +429,15 @@ html[data-tone="dark"] button.stat-card.is-click.is-on .stat-value {
 .list-row-meta { font-size: 11.5px; color: var(--muted); margin-top: 3px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .list-row-side { display: flex; gap: 4px; align-items: center; flex: 0 0 auto; }
 
-/* 今日议程里的小节（接下来 7 天 / 待排期）：一条细线 + 灰色小标题，不加粗不加底色 */
-.agenda-sec { display: flex; align-items: center; gap: 8px; padding: 13px 0 1px; }
-.agenda-sec span { font-size: 11.5px; font-weight: 600; color: var(--text-2); white-space: nowrap; }
-.agenda-sec em { font-style: normal; font-size: 11px; color: var(--muted); white-space: nowrap; }
+/* 今日议程里的小节（接下来 7 天 / 待排期）：左侧竖色条 + 深色标题 + 实心计数徽章，
+   分组边界一眼可见；原来只是灰字加细线，在半宽卡片里几乎看不出来。 */
+.agenda-sec { display: flex; align-items: center; gap: 8px; padding: 15px 0 7px; }
+.agenda-sec span { position: relative; padding-left: 10px; font-size: 12.5px; font-weight: 700;
+  color: var(--text); white-space: nowrap; }
+.agenda-sec span::before { content: ''; position: absolute; left: 0; top: 50%; transform: translateY(-50%);
+  width: 3px; height: 13px; border-radius: 2px; background: var(--primary); }
+.agenda-sec em { font-style: normal; font-size: 11px; font-weight: 600; color: var(--primary-dark);
+  white-space: nowrap; background: var(--primary-soft); border-radius: 999px; padding: 1px 8px; }
 .agenda-sec::after { content: ''; flex: 1; height: 1px; background: var(--border); }
 
 /* 今日现场：每个项目一张小卡，回答「去哪 / 带什么 / 登什么」。
@@ -1255,6 +1275,16 @@ html[data-tone="dark"] #wecomProjectSyncTime { color-scheme: dark; }
 .kind-pick.is-leave input:checked + span {
   border-color: var(--purple); background: var(--purple-soft); color: var(--purple);
 }
+/* 内部事务：不挂客户项目，用青色和「项目工作 / 请假」区分开 */
+.kind-pick.is-internal input:checked + span {
+  border-color: #0f8fa0; color: #0f8fa0;
+  background: color-mix(in srgb, #0f8fa0 12%, var(--surface));
+}
+/* 保存时项目没选：把项目选择框描红一会儿（toast 说不清是哪一栏） */
+.combo-pick.is-bad .combo-field {
+  border-color: var(--red);
+  box-shadow: 0 0 0 3px var(--red-soft);
+}
 
 /* 日历里的请假块：青色左边条 + 浅青底（红绿紫留给状态），和项目色一眼区分 */
 .wcal-ev.is-leave .wcal-ev-t,
@@ -2037,6 +2067,20 @@ html[data-tone="dark"] input.filter-input[type="time"], html[data-tone="dark"] i
 .combo-picked .proj-picked-tx { flex: 1 1 auto; min-width: 0; }
 .proj-peek { flex: none; padding: 3px 8px; font-size: 11.5px; }
 .proj-peek svg { width: 12px; height: 12px; }
+/* 「未分类项目」是没项目时的出口，常驻列表顶部；用虚线底把它和真实项目分开 */
+.combo-opt-none { border-bottom: 1px dashed var(--border); margin-bottom: 2px; }
+.combo-opt-none .grow small { color: var(--orange-ink); }
+/* 深色底上 orange-ink 是「压黑」的橙，几乎看不见：这句说明是出口项的关键，单独提亮 */
+html[data-tone="dark"] .combo-opt-none .grow small { color: color-mix(in srgb, var(--orange) 42%, #fff); }
+.combo-picked .proj-picked-tx.is-none { color: var(--orange-ink); }
+.combo-picked .proj-picked-tx.is-none em {
+  display: block; font-style: normal; color: var(--muted); margin-top: 1px;
+}
+/* 选的是未分类时，输入框也画成虚线，一眼看得出「这里还缺一个项目」 */
+.combo-pick.is-unassigned .combo-field {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--orange) 45%, var(--border));
+}
 
 /* 项目档案预览弹窗里的「最近安排」 */
 .peek-list { display: flex; flex-direction: column; gap: 2px; }
@@ -2625,6 +2669,25 @@ html[data-tone="dark"] input.filter-input[type="time"], html[data-tone="dark"] i
 .people-table td { vertical-align: middle; }
 /* 客户信息里的「新增客户人员」跟前面的「查看名单」留一点距离，别连成一串 */
 .info-value .info-add-person { margin-left: 8px; }
+/* 项目档案里的客户人员：直接在档案页列出来（姓名 · 岗位 · 电话 / 邮箱），不再跳名单页 */
+.info-people { display: flex; flex-direction: column; gap: 4px; }
+/* 名单下面的「新增客户人员」贴左边、按内容宽度，别被 flex 拉满后居中 */
+.info-people .info-add-person { align-self: flex-start; margin: 4px 0 0 0; }
+.info-person { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; padding: 4px 8px;
+  margin-left: -8px; border-radius: 7px; cursor: pointer; }
+.info-person:hover { background: var(--primary-soft); }
+.info-person-name { font-weight: 600; font-size: 12.5px; }
+.info-person-tag { font-size: 11px; padding: 1px 6px; border-radius: 999px;
+  background: var(--green-soft); color: var(--green-ink); }
+.info-person-tag.is-off { background: var(--border); color: var(--muted); }
+.info-person-sub { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.info-person-sub + .info-person-sub::before { content: '·'; margin-right: 6px; color: var(--border); }
+.info-person.is-legacy { cursor: default; background: none; color: var(--muted); }
+.info-person.is-legacy:hover { background: none; }
+.form-client-people { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2, transparent); min-height: 34px; }
+.form-client-people .info-person { margin-left: 0; padding: 3px 6px; }
+.form-people-empty { font-size: 11.5px; color: var(--muted); line-height: 1.6; padding: 3px 2px; }
 .chip-person { background: var(--green-soft); color: var(--green-ink); }
 
 .person-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
@@ -3167,7 +3230,7 @@ html[data-tone="dark"] input.filter-input[type="time"], html[data-tone="dark"] i
   .sg-progress { margin-left: 0; }
 }
 @media (max-width: 1180px) {
-  .two-col, .detail-panels { grid-template-columns: 1fr; }
+  .two-col, .two-col.half, .detail-panels { grid-template-columns: 1fr; }
   .stat-grid { grid-template-columns: repeat(2, 1fr); }
   .stat-grid.stat-grid-4 { grid-template-columns: repeat(2, 1fr); }
   .db-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -4488,6 +4551,19 @@ html[data-tone="dark"] .lic-feat-todo {
 .kn-md-tip { display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   margin: -2px 0 14px; padding: 8px 12px; border: 1px solid var(--border);
   border-radius: 8px; background: var(--surface-2); font-size: 12px; color: var(--muted); }
+.kn-md-tip > svg { flex: 0 0 14px; width: 14px; height: 14px; }
+.tag > svg { flex: 0 0 12px; width: 12px; height: 12px; }
+/* 知识表单：已有标签候选，点一下加入 / 再点一下移除 */
+.kn-tag-picks { display: flex; flex-wrap: wrap; align-items: center; gap: 5px;
+  margin-top: 6px; max-height: 62px; overflow-y: auto; }
+.kn-tag-picks-label { flex: 0 0 auto; font-size: 11px; color: var(--muted); margin-right: 2px; }
+.kn-tag-pick {
+  border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2);
+  color: var(--text-2); padding: 3px 9px; font-size: 11px; line-height: 1.4;
+  cursor: pointer; white-space: nowrap; transition: .12s;
+}
+.kn-tag-pick:hover { border-color: var(--primary); color: var(--primary-dark); }
+.kn-tag-pick.is-on { border-color: var(--primary); background: var(--primary-soft); color: var(--primary-dark); font-weight: 600; }
 .kn-md-tip b { color: var(--text); }
 .kn-md-tip code { color: var(--text); font-size: 11.5px; }
 .kn-md-tip .link-btn { margin-left: auto; }
@@ -5368,6 +5444,7 @@ button.fb-mini:hover { border-color: var(--primary); color: var(--primary); }
   border-bottom: 1px solid var(--border); background: var(--surface);
   font-size: 11.5px; color: var(--muted);
 }
+.md-proj-bar[hidden] { display: none; }   /* .md-proj-bar 是 flex，光有 hidden 属性压不住 */
 .md-proj-bar label { flex: 0 0 auto; color: var(--text-2); }
 .md-proj-bar select {
   flex: 0 1 auto; max-width: 180px; height: 24px; padding: 0 6px;
@@ -6174,6 +6251,11 @@ html[data-tone="dark"] .tag-blue { color: color-mix(in srgb, var(--primary) 62%,
 html[data-tone="dark"] .tag-green { color: color-mix(in srgb, var(--green) 78%, #fff); }
 html[data-tone="dark"] .tag-red { color: color-mix(in srgb, var(--red) 82%, #fff); }
 html[data-tone="dark"] .tag-purple { color: color-mix(in srgb, var(--purple) 70%, #fff); }
+html[data-tone="dark"] .tag-cyan { color: color-mix(in srgb, #0f8fa0 62%, #fff); }
+html[data-tone="dark"] .kind-pick.is-internal input:checked + span {
+  border-color: color-mix(in srgb, #0f8fa0 70%, #fff);
+  color: color-mix(in srgb, #0f8fa0 55%, #fff);
+}
 html[data-tone="dark"] .tag-none { border-color: var(--border-strong); color: var(--muted); }
 /* 深色下 --primary-dark 是压黑的主色，落在暗底上看不见，换成提亮版 */
 html[data-tone="dark"] .week-table tbody tr.wk-today .wk-date-main { color: color-mix(in srgb, var(--primary) 58%, #fff); }
@@ -6770,6 +6852,8 @@ button.fc-file.fc-openable:hover .fc-fname { color: var(--primary); }
 .exp-row-icon svg { width: 15px; height: 15px; }
 .exp-row-icon.exp-row-invoice { color: var(--text-2); }
 .exp-row-icon.exp-row-invoice:hover { color: var(--brand); background: var(--brand-soft, var(--accent-soft)); }
+.exp-row-icon.exp-row-del { color: var(--text-2); }
+.exp-row-icon.exp-row-del:hover { color: var(--red); background: var(--red-soft); }
 /* 行内迷你进度：七个小点，和详情里的七步一一对应；做完的点填实、当前的点带圆环 */
 .exp-rflow { display: flex; align-items: center; margin-top: 6px; }
 .exp-rf { position: relative; flex: 1 1 0; display: flex; justify-content: center; align-items: center; height: 8px; }
@@ -7045,11 +7129,31 @@ button.fc-file.fc-openable:hover .fc-fname { color: var(--primary); }
 .exp-tmap-sum i.is-warn { color: #b8791f; }
 .exp-tmap-list { flex: 1 1 auto; min-height: 0; max-height: min(58vh, 520px); overflow: auto;
   display: flex; flex-direction: column; gap: 3px; padding-right: 2px; }
-.exp-tmap-row { display: flex; flex-direction: column; gap: 3px;
-  padding: 7px 9px; border: 1px solid transparent; border-radius: 8px; background: var(--surface-2);
-  font-family: inherit; text-align: left; cursor: pointer; color: inherit; }
+.exp-tmap-row { display: flex; align-items: stretch; gap: 2px;
+  padding: 0; border: 1px solid transparent; border-radius: 8px; background: var(--surface-2);
+  color: inherit; }
 .exp-tmap-row:hover { border-color: var(--border-strong); }
 .exp-tmap-row.is-on { border-color: var(--brand); background: var(--brand-soft); }
+.exp-tmap-row-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px;
+  padding: 7px 9px; border: 0; background: transparent; font-family: inherit;
+  text-align: left; cursor: pointer; color: inherit; }
+.exp-tmap-fix { flex: 0 0 28px; align-self: center; margin-right: 4px; padding: 5px 0;
+  border: 0; border-radius: 6px; background: transparent; color: var(--muted);
+  font-size: 15px; line-height: 1; cursor: pointer; }
+.exp-tmap-fix:hover { color: var(--brand); background: var(--brand-soft); }
+.exp-tmap-lock { flex: 0 0 24px; align-self: center; margin-right: 3px; padding: 4px 0;
+  border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+.exp-tmap-lock svg { width: 14px; height: 14px; }
+.exp-tmap-lock:hover { color: var(--brand); background: var(--brand-soft); }
+.exp-tmap-lock.is-on { color: #a26b18; background: rgba(162, 107, 24, .12); }
+.exp-tmap-lock-tag { margin-left: 6px; padding: 1px 5px; border-radius: 8px;
+  background: rgba(162, 107, 24, .12); color: #a26b18; font-size: 10px; white-space: nowrap; }
+.trip-fix-ends { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+.trip-fix-end { flex: 1 1 180px; min-width: 0; padding: 7px 9px; border: 1px solid var(--border);
+  border-radius: 8px; background: var(--surface-2); color: var(--text-2); font-size: 12px;
+  text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trip-fix-end:hover { border-color: var(--border-strong); }
+.trip-fix-end.is-on { border-color: var(--brand); background: var(--brand-soft); color: var(--brand); font-weight: 600; }
 .exp-tmap-meta { display: flex; align-items: center; gap: 6px; }
 .exp-tmap-when { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .exp-tmap-path { font-size: 12px; color: var(--text); line-height: 1.45; word-break: break-all; }
@@ -7101,3 +7205,41 @@ button.fc-file.fc-openable:hover .fc-fname { color: var(--primary); }
 .exp-import-items { margin: 12px 0 4px; padding: 10px 12px; background: var(--surface-2); border-radius: 8px; }
 .exp-import-items-title { font-size: 12.5px; font-weight: 600; color: var(--text); margin-bottom: 6px; }
 .exp-import-item { font-size: 11.5px; color: var(--text-2); line-height: 1.7; }
+
+/* ============ 工作总结（周报） ============ */
+.wk-report-btn { display: inline-flex; align-items: center; gap: 5px; }
+.wk-report-dot { width: 6px; height: 6px; margin-left: 2px; border-radius: 50%;
+  background: #2f9e6e; box-shadow: 0 0 0 2px rgba(47, 158, 110, .16); }
+.wr-body { padding: 20px 24px 26px; background: var(--surface-2); }
+.wr-sheet { max-width: 900px; margin: 0 auto; padding: 26px 30px 24px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: 0 2px 10px rgba(20, 32, 60, .05); }
+.wr-top { padding-bottom: 16px; border-bottom: 1px solid var(--border); }
+.wr-title-input { width: 100%; padding: 0 0 8px; border: 0; border-bottom: 1px dashed transparent;
+  background: transparent; color: var(--text); font-family: inherit; font-size: 21px;
+  font-weight: 700; line-height: 1.35; }
+.wr-title-input:focus { outline: none; border-bottom-color: var(--brand); }
+.wr-state { display: inline-block; margin-top: 7px; padding: 2px 8px; border: 1px solid var(--border);
+  border-radius: 10px; background: var(--surface-2); color: var(--muted); font-size: 10.5px; }
+.wr-meta-row, .wr-to-row { display: flex; align-items: flex-start; gap: 10px; margin-top: 12px;
+  font-size: 12.5px; }
+.wr-meta-label { flex: 0 0 64px; padding-top: 4px; color: var(--text-2); font-weight: 600; }
+.wr-meta-value { padding-top: 4px; color: var(--text-2); line-height: 1.6; }
+.wr-to-picker { flex: 1 1 auto; min-width: 0; }
+.wr-to-picker .combo-field { background: var(--surface); }
+.wrs-sec { margin-top: 19px; }
+.wrs-sec-head { display: flex; flex-direction: column; gap: 3px; margin-bottom: 7px; }
+.wrs-sec-title { color: var(--text); font-size: 13px; font-weight: 700; }
+.wrs-sec-title .req { margin-right: 3px; color: var(--red); font-style: normal; }
+.wrs-sec-hint { color: var(--muted); font-size: 11.5px; line-height: 1.65; }
+.wrs-sec .md-edit { background: var(--surface); }
+.wrs-sec .md-edit .md-input { min-height: inherit; }
+/* 周报不属于某一个项目：截图统一落「未分类」，不再让每段正文都问「存到哪个项目」 */
+.wr-sheet .md-proj-bar { display: none; }
+@media (max-width: 720px) {
+  .wr-body { padding: 12px; }
+  .wr-sheet { padding: 16px 14px; }
+  .wr-title-input { font-size: 17px; }
+  .wr-meta-row, .wr-to-row { flex-direction: column; gap: 4px; }
+  .wr-meta-label { flex: 0 0 auto; padding-top: 0; }
+}

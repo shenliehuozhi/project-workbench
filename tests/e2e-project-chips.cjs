@@ -110,7 +110,7 @@ function cleanup() {
     })()`);
     await settle();
     const seeded = await ev(`DATA.projects.length + '/' + DATA.logs.length`);
-    check(seeded === '2/5', '隔离数据注入：2 个项目 / 5 条记录');
+    check(seeded === '2/5', '隔离数据注入：2 个项目 / 5 条记录（实际 ' + seeded + '）');
 
     /* ---------- 1. 项目列表页：统计栏 / 状态筛选 / 复制按钮都去掉 ---------- */
     const tableUi = await ev(`(() => ({

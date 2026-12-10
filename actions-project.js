@@ -51,7 +51,8 @@
 
   def(['edit-person'], async (__ctx) => {
     const { id } = __ctx;
-    openPersonModal(id); return;
+    /* 从项目表单的客户人员名单点进来：叠一层，别把项目表单顶掉 */
+    openPersonModal(id, { above: modalStacked() }); return;
   });
 
   def(['delete-person'], async (__ctx) => {
@@ -108,7 +109,7 @@
     render(); return;
   });
 
-  def(['person-company-clear'], async () => {
+  def(['person-company-clear'], async (__ctx) => {
     state.personCompany = 'all'; render(); return;
   });
 
