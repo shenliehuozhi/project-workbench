@@ -135,6 +135,16 @@ function cleanup() {
     })()`);
     check(empty === false, '今天没有安排时不渲染现场卡');
 
+    /* 点卡片上的项目名必须跳到项目档案详情：曾只改 projectView 没切 state.view，
+     * 从概览页点下去等于原地重绘，看起来「没反应」 */
+    await ev(`document.querySelector('.site-name').click()`);
+    await waitFor(async () => await ev(
+      `state.view === 'projects' && state.projectView === 'detail' && state.selectedProjectId === ${JSON.stringify(seeded.pid)}`
+    ), '点现场卡项目名跳到项目档案详情');
+    const jumped = await ev(`({ view: state.view, pv: state.projectView, id: state.selectedProjectId })`);
+    check(jumped.view === 'projects' && jumped.pv === 'detail' && jumped.id === seeded.pid,
+      '点现场卡项目名跳到对应项目档案详情：' + JSON.stringify(jumped));
+
     console.log('\n今日现场卡：通过 ' + pass + ' 项，失败 ' + fail + ' 项');
     process.exitCode = fail ? 1 : 0;
   } catch (err) {

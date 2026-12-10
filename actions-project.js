@@ -354,7 +354,12 @@
 
   def(['select-project'], async (__ctx) => {
     const { id } = __ctx;
-    state.selectedProjectId = id; state.projectView = 'detail'; render(); return;
+    /* 从首页「今日现场」/客户页/搜索结果点进来：必须切到项目档案页，
+     * 否则只改了 projectView，停在原视图重绘一次，看起来像「点了没反应」 */
+    if (typeof pushNavHistory === 'function') pushNavHistory();
+    state.view = 'projects'; state.projectView = 'detail';
+    state.selectedProjectId = id; state.projectKeyword = '';
+    render(); return;
   });
 
   def(['switch-project'], async (__ctx) => {
