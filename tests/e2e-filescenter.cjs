@@ -129,36 +129,46 @@ function cleanup() {
     check(scanned.path === PROBE, '本地文件夹显示的是真实路径');
     check(/2 个文件/.test(scanned.stat), '读出了文件数（2 个文件）：' + scanned.stat.slice(0, 40));
     check(/6\.0 KB|6144 B/.test(scanned.stat), '读出了体积（2 KB + 4 KB）');
-    check(/拓扑\.vsdx/.test(scanned.text), '文件名列出来了（拓扑.vsdx）');
-    check(/验收单\.pdf/.test(scanned.text), '文件名列出来了（验收单.pdf）');
-    check(/图纸/.test(scanned.text), '子文件夹也列出来了');
+    check(!/拓扑\.vsdx/.test(scanned.text), '卡片里不再摊开文件名（省空间）');
+
+    /* 点路径弹窗看文件：文件名 / 子文件夹都在弹窗里 */
+    const modalNames = await ev(`(async () => {
+      document.querySelector('[data-fc-project="' + DATA.projects[0].id + '"] .fc-path').click();
+      await new Promise(r => setTimeout(r, 200));
+      const m = document.getElementById('modal');
+      return { text: m ? m.textContent : '', hasList: !!(m && m.querySelector('.fc-files-modal')) };
+    })()`);
+    check(modalNames.hasList, '点路径后弹窗里渲染文件列表');
+    check(/拓扑\.vsdx/.test(modalNames.text), '弹窗里列出文件名（拓扑.vsdx）');
+    check(/验收单\.pdf/.test(modalNames.text), '弹窗里列出文件名（验收单.pdf）');
+    check(/图纸/.test(modalNames.text), '弹窗里列出子文件夹（图纸）');
 
     /* 2b. 子文件夹能就地深入：以前只是「文件夹」三个字，点了没反应 */
     fs.writeFileSync(path.join(PROBE, '图纸', '平面图.dwg'), Buffer.alloc(1024, 3));
     const SUB = path.join(PROBE, '图纸');
     const clickedFolder = await ev(`(async () => {
-      const pid = DATA.projects[0].id, sel = '[data-fc-project="' + pid + '"]';
-      const btn = document.querySelector(sel + ' [data-action="files-browse"]');
+      const btn = document.querySelector('#modal [data-action="files-browse"]');
       if (!btn) return false;
       btn.click();
-      await new Promise(r => setTimeout(r, 120));
+      await new Promise(r => setTimeout(r, 200));
       return true;
     })()`);
-    check(clickedFolder, '子文件夹整行是可点按钮');
+    check(clickedFolder, '弹窗里子文件夹整行是可点按钮');
     await waitFor(async () => await ev(`!!fcScan.byPath[${JSON.stringify(SUB.toLowerCase())}] && !fcScan.pending`),
       '子目录扫描完成', 20000);
     const subClicked = await ev(`(() => {
       const pid = DATA.projects[0].id, sel = '[data-fc-project="' + pid + '"]';
       const row = document.querySelector(sel);
-      const open = row.querySelector('[data-action="files-open-here"]');
+      const m = document.getElementById('modal');
+      const open = m && m.querySelector('[data-action="files-open-here"]');
       return {
         path: (row.querySelector('.fc-path') || {}).textContent || '',
-        crumbs: row.querySelectorAll('.fc-crumb-seg').length,
+        crumbs: (m || row).querySelectorAll('.fc-crumb-seg').length,
         stat: (row.querySelector('.fc-stat-row') || {}).textContent || '',
-        text: row.textContent,
+        text: m ? m.textContent : '',
         openPath: open ? open.dataset.path : '',
-        back: !!row.querySelector('[data-action="files-browse-root"]'),
-        up: !!row.querySelector('.fc-acts [data-action="files-browse"]')
+        back: !!(m && m.querySelector('[data-action="files-browse-root"]')),
+        up: !!(m && m.querySelector('.fc-acts [data-action="files-browse"]'))
       };
     })()`);
     check(subClicked && subClicked.path === SUB, '点子文件夹后当前路径进到下一级：' + (subClicked && subClicked.path));
@@ -172,11 +182,11 @@ function cleanup() {
     /* 2b2. 上一级：回到父目录，不是一路退回根目录 */
     const upOne = await ev(`(async () => {
       const pid = DATA.projects[0].id, sel = '[data-fc-project="' + pid + '"]';
-      const btn = document.querySelector(sel + ' .fc-acts [data-action="files-browse"]');
+      const btn = document.querySelector('#modal .fc-acts [data-action="files-browse"]');
       const target = btn ? btn.dataset.path : '';
       const text = btn ? btn.textContent.trim() : '';
       btn.click();
-      await new Promise(r => setTimeout(r, 150));
+      await new Promise(r => setTimeout(r, 200));
       const row = document.querySelector(sel);
       return { target, text, path: (row.querySelector('.fc-path') || {}).textContent || '' };
     })()`);
@@ -184,10 +194,9 @@ function cleanup() {
       '「上一级」回到父目录：' + JSON.stringify(upOne));
     /* 再深入一次，留给下面的「返回根目录」用例 */
     await ev(`(async () => {
-      const pid = DATA.projects[0].id, sel = '[data-fc-project="' + pid + '"]';
-      const btn = document.querySelector(sel + ' [data-action="files-browse"]');
+      const btn = document.querySelector('#modal [data-action="files-browse"]');
       if (btn) btn.click();
-      await new Promise(r => setTimeout(r, 150));
+      await new Promise(r => setTimeout(r, 200));
       return true;
     })()`);
     await waitFor(async () => await ev(`!!fcScan.byPath[${JSON.stringify(SUB.toLowerCase())}] && !fcScan.pending`),
@@ -195,24 +204,20 @@ function cleanup() {
 
     const backHome = await ev(`(async () => {
       const pid = DATA.projects[0].id, sel = '[data-fc-project="' + pid + '"]';
-      document.querySelector(sel + ' [data-action="files-browse-root"]').click();
-      await new Promise(r => setTimeout(r, 120));
+      document.querySelector('#modal [data-action="files-browse-root"]').click();
+      await new Promise(r => setTimeout(r, 200));
       const row = document.querySelector(sel);
-      return { path: (row.querySelector('.fc-path') || {}).textContent || '', crumbs: row.querySelectorAll('.fc-crumb').length };
+      const m = document.getElementById('modal');
+      return { path: (row.querySelector('.fc-path') || {}).textContent || '', crumbs: m ? m.querySelectorAll('.fc-crumb').length : -1 };
     })()`);
     check(backHome.path === PROBE, '「返回根目录」回到项目登记的文件夹');
     check(backHome.crumbs === 0, '回到根目录后面包屑消失');
-    const upAtRoot = await ev(`(() => {
-      const pid = DATA.projects[0].id, sel = '[data-fc-project="' + pid + '"]';
-      return !!document.querySelector(sel + ' .fc-acts [data-action="files-browse"]');
-    })()`);
+    const upAtRoot = await ev(`(() => !!document.querySelector('#modal .fc-acts [data-action="files-browse"]'))()`);
     check(upAtRoot === false, '在根目录时没有「上一级」按钮');
 
-    /* 2c. 本地文件也能打开：以前文件行是纯文字，点了没反应 */
+    /* 2c. 弹窗里本地文件也能打开：以前文件行是纯文字，点了没反应 */
     const fileRow = await ev(`(() => {
-      const pid = DATA.projects[0].id;
-      const row = document.querySelector('[data-fc-project="' + pid + '"]');
-      const btn = row.querySelector('[data-action="files-open-file"]');
+      const btn = document.querySelector('#modal [data-action="files-open-file"]');
       return btn ? { path: btn.dataset.path, name: btn.dataset.name, tag: btn.tagName } : null;
     })()`);
     check(fileRow && fileRow.tag === 'BUTTON', '文件行是可点按钮（不是纯文字）');
@@ -221,8 +226,7 @@ function cleanup() {
     check(fileRow && fileRow.path.endsWith(fileRow.name) && /probe[\\/]/.test(fileRow.path),
       '文件行指向该文件在项目目录里的完整路径：' + (fileRow && fileRow.path));
     const opened = await ev(`(async () => {
-      const pid = DATA.projects[0].id;
-      const btn = document.querySelector('[data-fc-project="' + pid + '"] [data-action="files-open-file"]');
+      const btn = document.querySelector('#modal [data-action="files-open-file"]');
       if (!btn) return null;
       btn.click();
       await new Promise(r => setTimeout(r, 400));

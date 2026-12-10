@@ -53,21 +53,28 @@ function send(m, p) { return new Promise((res, rej) => { const id = ++seq; pendi
   const file = path.join(OUT, 'files-center' + (THEME === 'daylight' ? '' : '-' + THEME) + '.png');
   fs.writeFileSync(file, Buffer.from(shot.data, 'base64'));
   console.log('saved ' + file);
-  /* 再深入一级，看看面包屑和子目录清单长什么样 */
+  /* 点路径弹窗看文件：卡片里不再摊开文件列表 */
+  const modalShot = await ev(`(async () => {
+    const p = DATA.projects[0];
+    const btn = document.querySelector('[data-fc-project="' + p.id + '"] .fc-path');
+    if (!btn) return false;
+    btn.click();
+    await new Promise(r => setTimeout(r, 200));
+    return !!document.querySelector('#modal .fc-local-modal');
+  })()`);
+  if (modalShot) {
+    const shotM = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true });
+    const fileM = path.join(OUT, 'files-center-modal' + (THEME === 'daylight' ? '' : '-' + THEME) + '.png');
+    fs.writeFileSync(fileM, Buffer.from(shotM.data, 'base64'));
+    console.log('saved ' + fileM);
+  }
+  /* 再深入一级，看看面包屑和子目录清单长什么样（在弹窗里点） */
   const target = await ev(`(async () => {
-    const pid = DATA.projects[0].id, sel = '[data-fc-project="' + pid + '"]';
-    let btn = document.querySelector(sel + ' [data-action="files-browse"]');
-    /* 仓库根目录下条目多，默认收起；先摊开才点得到文件夹 */
-    if (!btn) {
-      const t = document.querySelector(sel + ' [data-action="files-toggle"][data-part="local"]');
-      if (t) t.click();
-      await new Promise(r => setTimeout(r, 150));
-      btn = document.querySelector(sel + ' [data-action="files-browse"]');
-    }
+    const btn = document.querySelector('#modal [data-action="files-browse"]');
     if (!btn) return '';
     const t = btn.dataset.path;
     btn.click();
-    await new Promise(r => setTimeout(r, 200));
+    await new Promise(r => setTimeout(r, 220));
     return t;
   })()`);
   if (target) {

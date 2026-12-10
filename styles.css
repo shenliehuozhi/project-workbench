@@ -6425,26 +6425,29 @@ html[data-tone="dark"] .hours-merged.is-nohours {
 .fc-sub { font-size: 12.5px; color: var(--muted); }
 .fc-flag { font-size: 12px; margin-left: auto; }
 
-.fc-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
-@media (max-width: 980px) { .fc-cols { grid-template-columns: 1fr; } }
-.fc-col {
-  min-width: 0; padding: 10px 12px; border-radius: 9px;
-  border: 1px solid var(--border); background: var(--surface-2);
-}
-.fc-col-head {
+/* 一个项目一张卡：本地与归档不再左右各占一个盒子，纵向分区、共用卡边框 */
+.fc-body { display: flex; flex-direction: column; gap: 10px; }
+.fc-part { min-width: 0; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); }
+.fc-part + .fc-part { border-top: 1px solid var(--border); border-radius: 0 0 8px 8px; }
+.fc-part-head {
   display: flex; align-items: center; gap: 5px;
-  font-size: 12px; color: var(--muted); margin-bottom: 8px;
+  font-size: 12px; color: var(--muted); margin-bottom: 7px;
 }
-.fc-col-head svg { width: 13px; height: 13px; }
+.fc-part-head svg { width: 13px; height: 13px; }
 
 .fc-path-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .fc-path {
   flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  display: flex; align-items: center; gap: 5px; text-align: left;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px; line-height: 1.5; padding: 3px 7px; border-radius: 5px;
-  background: color-mix(in srgb, var(--text) 5%, transparent);
-  color: var(--text-2);
+  border: 1px solid transparent; background: color-mix(in srgb, var(--text) 5%, transparent);
+  color: var(--text-2); cursor: pointer;
 }
+.fc-path:hover { color: var(--primary); border-color: var(--primary); background: var(--primary-soft); }
+.fc-path > svg { flex: 0 0 13px; width: 13px; height: 13px; }
+.fc-files-modal { margin-top: 12px; max-height: 58vh; overflow: auto; }
+.fc-local-modal .fc-acts { margin-top: 12px; }
 .fc-stat-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 7px; font-size: 12.5px; }
 .fc-meta { color: var(--muted); }
 .fc-bad { color: var(--red); }

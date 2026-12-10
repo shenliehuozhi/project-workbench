@@ -14560,7 +14560,6 @@ function fcLocalHtml(row) {
     (sc.dirCount ? ' · ' + sc.dirCount + ' 个子文件夹' : '') +
     ' · ' + fmtBytes(sc.bytes) + (sc.newest ? ' · 最近 ' + fmtTime(sc.newest) : '') + '</span>';
   const detail = (sc && sc.exists) ? sc.files : [];
-  const open = fcIsOpen(row.p.id, 'local', detail.length, 6);
   const shown = detail.slice(0, 40);
   const moreN = detail.length - shown.length;
   const trail = fcTrail(row.path, cur);
@@ -14571,17 +14570,15 @@ function fcLocalHtml(row) {
       (last ? '' : ' data-action="files-browse" data-id="' + esc(row.p.id) + '" data-path="' + esc(t.path) + '"') +
       '>' + esc(t.name) + '</button>';
   }).join('') + '</div>' : '';
-  return '<div class="fc-path-row"><code class="fc-path" title="' + esc(cur) + '">' + esc(cur) + '</code>' +
+  /* 路径本身就是入口：卡片里不再摊开几十行文件，点路径弹窗看全部 */
+  return '<div class="fc-path-row"><button type="button" class="fc-path fc-path-btn" title="' + esc(cur) +
+      '" data-action="files-local-modal" data-id="' + esc(row.p.id) + '">' + icon('folder') + esc(cur) + '</button>' +
       (lan ? '<span class="docpath-lan" title="这个路径在运行工作台服务的那台电脑上">服务端路径</span>' : '') +
     '</div>' + crumb +
     '<div class="fc-stat-row">' + stat +
-      (detail.length ? '<button type="button" class="link-btn" data-action="files-toggle" data-id="' + esc(row.p.id) +
-        '" data-part="local" data-open="' + (open ? '1' : '0') + '">' + (open ? '收起' : '看文件') + '</button>' : '') +
+      (detail.length ? '<button type="button" class="link-btn" data-action="files-local-modal" data-id="' +
+        esc(row.p.id) + '">看文件</button>' : '') +
     '</div>' +
-    (open && shown.length ? '<div class="fc-files">' + shown.map(f => fcFileRow(f, row, cur)).join('') +
-      (moreN > 0 ? '<div class="fc-more">还有 ' + moreN + ' 项没列出来，打开文件夹看全部</div>' : '') +
-      (sc.truncated ? '<div class="fc-more">文件夹里超过 ' + detail.length + ' 项，只读了前 ' + detail.length + ' 项</div>' : '') +
-    '</div>' : '') +
     '<div class="fc-acts">' +
       (lan ? '' : '<button type="button" class="link-btn" data-action="files-open-here" data-id="' + esc(row.p.id) +
         '" data-path="' + esc(cur) + '">' +
@@ -14595,6 +14592,55 @@ function fcLocalHtml(row) {
         esc(row.p.id) + '">返回根目录</button>' : '') +
       '<button type="button" class="link-btn" data-action="files-set-path" data-id="' + esc(row.p.id) + '">更换</button>' +
     '</div>';
+}
+/* 本地文件夹的文件不在卡片里逐行摊开：点路径弹窗看全量。
+   卡片一多，几十行文件名会把归档 / License 这些更要紧的信息全挤下去。 */
+function openLocalFilesModal(pid) {
+  const row = fcRows().find(r => r.p.id === pid);
+  if (!row || !row.path) { toast('这个项目还没指定本地文件夹'); return; }
+  const cur = fcCurrentPath(row);
+  const sc = fcScanOf(cur);
+  const lan = DB.mode() === 'server' && DB.lanMode();
+  let stat;
+  if (DB.mode() !== 'server') stat = '当前是本机模式，读不到磁盘，只能看路径';
+  else if (!sc) stat = fcScan.pending ? '正在读文件夹…' : '还没扫描';
+  else if (!sc.exists) stat = sc.error || '路径不可用';
+  else stat = sc.fileCount + ' 个文件' + (sc.dirCount ? ' · ' + sc.dirCount + ' 个子文件夹' : '') +
+    ' · ' + fmtBytes(sc.bytes) + (sc.newest ? ' · 最近 ' + fmtTime(sc.newest) : '');
+  const detail = (sc && sc.exists) ? sc.files : [];
+  const trail = fcTrail(row.path, cur);
+  const crumb = trail.length > 1 ? '<div class="fc-crumb">' + trail.map((t, i) => {
+    const last = i === trail.length - 1;
+    return (i ? '<span class="fc-crumb-sep">' + icon('right') + '</span>' : '') +
+      '<button type="button" class="fc-crumb-seg' + (last ? ' is-now' : '') + '" title="' + esc(t.path) + '"' +
+      (last ? '' : ' data-action="files-browse" data-id="' + esc(pid) + '" data-path="' + esc(t.path) + '"') +
+      '>' + esc(t.name) + '</button>';
+  }).join('') + '</div>' : '';
+  const list = detail.length
+    ? '<div class="fc-files fc-files-modal">' + detail.map(f => fcFileRow(f, row, cur)).join('') + '</div>'
+    : '<div class="fc-none-hint">' + (DB.mode() === 'server'
+        ? (fcScan.pending ? '正在读文件夹…' : '这个文件夹里没有文件') : '本机模式读不到磁盘') + '</div>';
+  const acts = '<div class="fc-acts">' +
+    (lan ? '' : '<button type="button" class="link-btn" data-action="files-open-here" data-id="' + esc(pid) +
+      '" data-path="' + esc(cur) + '">' + icon('folder') + (trail.length > 1 ? '打开这一级' : '打开文件夹') + '</button>') +
+    '<button type="button" class="link-btn" data-action="files-copy-here" data-path="' + esc(cur) + '">' +
+      icon('copy') + '复制路径</button>' +
+    (trail.length > 1 ? '<button type="button" class="link-btn" data-action="files-browse" data-id="' + esc(pid) +
+      '" data-path="' + esc(trail[trail.length - 2].path) + '">' + icon('up') + '上一级</button>' : '') +
+    (trail.length > 1 ? '<button type="button" class="link-btn" data-action="files-browse-root" data-id="' + esc(pid) +
+      '">返回根目录</button>' : '') +
+    '</div>';
+  const html = modalHead('本地文件夹 · ' + esc(row.p.name || '未命名项目'), cur) +
+    '<div class="modal-body fc-local-modal" data-fc-local-modal="' + esc(pid) + '">' +
+      crumb + '<div class="fc-stat-row">' + esc(stat) + '</div>' + list + acts +
+    '</div>' +
+    modalFoot('<button type="button" class="btn btn-primary" data-action="close-modal">关闭</button>');
+  openModal(html, true);
+}
+function fcRefreshLocalModal(pid) {
+  const boxes = document.querySelectorAll('.fc-local-modal[data-fc-local-modal]');
+  const hit = Array.prototype.some.call(boxes, b => b.dataset.fcLocalModal === pid);
+  if (hit) openLocalFilesModal(pid);
 }
 function fcAttHtml(row) {
   const pid = row.p.id;
@@ -14664,9 +14710,10 @@ function fcRowHtml(row) {
       (row.path && fcScanOf(row.path) && !fcScanOf(row.path).exists
         ? '<span class="fc-bad fc-flag">路径失效</span>' : '') +
     '</div>' +
-    '<div class="fc-cols">' +
-      '<section class="fc-col"><div class="fc-col-head">' + icon('folder') + '本地文件夹</div>' + fcLocalHtml(row) + '</section>' +
-      '<section class="fc-col"><div class="fc-col-head">' + icon('paperclip') + '系统归档文件</div>' + fcAttHtml(row) + '</section>' +
+    /* 两栏合成一张卡：本地路径一行入口 + 归档文件，不再左右各占一个盒子 */
+    '<div class="fc-body">' +
+      '<section class="fc-part"><div class="fc-part-head">' + icon('folder') + '本地文件夹</div>' + fcLocalHtml(row) + '</section>' +
+      '<section class="fc-part"><div class="fc-part-head">' + icon('paperclip') + '系统归档文件</div>' + fcAttHtml(row) + '</section>' +
     '</div></article>';
 }
 function fcSummaryHtml(rows) {
@@ -14800,11 +14847,13 @@ function fcBrowseInto(projectId, target) {
   state.filesOpen[p.id + ':local'] = true;
   fcEnsureScan(true);
   fcRefreshList();
+  fcRefreshLocalModal(p.id);
 }
 function fcBrowseRoot(projectId) {
   if (!state.filesBrowse) return;
   delete state.filesBrowse[projectId];
   fcRefreshList();
+  fcRefreshLocalModal(projectId);
 }
 async function fcScanNow(force) {
   const paths = fcScanPaths();
@@ -14840,6 +14889,9 @@ async function fcScanNow(force) {
   }
   fcScan.pending = false;
   fcRefreshList();
+  /* 弹窗正开着时同步刷新：点子文件夹进去后，扫描完就能看到里面的文件 */
+  Array.prototype.forEach.call(document.querySelectorAll('.fc-local-modal[data-fc-local-modal]'),
+    b => fcRefreshLocalModal(b.dataset.fcLocalModal));
 }
 /* 进入文件中心就扫一次；只在路径集合变化时重扫，来回切视图不重复读盘 */
 function fcEnsureScan(force) {

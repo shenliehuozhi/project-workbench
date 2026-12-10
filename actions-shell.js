@@ -310,6 +310,11 @@
     return;
   });
 
+  /* 文件中心：路径 / 看文件 改成弹窗查看，卡片不再摊一长串文件名 */
+  def(['files-local-modal'], async (__ctx) => {
+    openLocalFilesModal(__ctx.el.dataset.id); return;
+  });
+
   /* 文件中心里点子文件夹：就地深入，不打开新的资源管理器窗口 */
   def(['files-browse'], async (__ctx) => {
     const d = __ctx.el.dataset;
