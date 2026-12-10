@@ -3301,10 +3301,20 @@ t('完成安排带上完成时间，未知时段回退全天', () => {
   assert.ok(fb.sub.indexOf('全天') >= 0, '未知时段回退全天标签');
 });
 
-t('支持单无工单号显示未编号', () => {
+t('支持单工单号前置显示，无号显示未编号', () => {
   const items = TimelineLogic.build(tlData(), 'p1', tlEnv());
-  const t = items.find(x => x.refId === 'l2' && x.title.indexOf('登记') === 0 && x.kind === 'ticket');
-  assert.ok(t.sub.indexOf('#未编号') === 0);
+  const t = items.find(x => x.refId === 'l2' && x.kind === 'ticket' && x.title.indexOf('登记') >= 0);
+  assert.ok(t.title.indexOf('#未编号 · 登记') === 0, '工单号前置在标题开头');
+  const ups = items.filter(x => x.refId === 'l2' && x.kind === 'ticket' && x.title.indexOf('支持单跟进') >= 0);
+  assert.ok(ups.length > 0 && ups.every(x => x.title.indexOf('#未编号 · 支持单跟进') === 0), '跟进条目也带工单号');
+});
+
+t('支持单有工单号时前置显示真实单号', () => {
+  const d = tlData();
+  d.logs.find(x => x.id === 'l2').ticket.no = 'GD-2026-001';
+  const items = TimelineLogic.build(d, 'p1', tlEnv());
+  assert.ok(items.some(x => x.kind === 'ticket' && x.title.indexOf('#GD-2026-001 · 登记') === 0), '真实工单号前置');
+  assert.ok(items.some(x => x.kind === 'ticket' && x.title.indexOf('#GD-2026-001 · 支持单跟进') === 0), '跟进也带真实工单号');
 });
 
 t('跟进文本超 42 字截断加省略号', () => {

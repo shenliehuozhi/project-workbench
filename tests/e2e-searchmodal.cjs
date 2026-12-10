@@ -312,6 +312,8 @@ function cleanup() {
         plan: /工作安排：割接前检查/.test(text),
         log: /登记问题：策略未生效/.test(text),
         ticket: /登记故障报修：板卡告警/.test(text),
+        /* 注意：整段作为模板字符串传给 Runtime.evaluate，反斜杠转义会被吃掉，用 [^ ] 代替 */
+        ticketNoFirst: /#[^ ]+ · 登记故障报修/.test(text),
         asset: /设备阶段：待上架 → 实施中/.test(fullText),
         attach: /上传交付物：拓扑图\.pdf/.test(text),
         knowledge: /沉淀知识：防火墙 NAT 排障/.test(text),
@@ -322,6 +324,7 @@ function cleanup() {
     check(tl.plan, '时间线渲染工作安排');
     check(tl.log, '时间线渲染问题登记');
     check(tl.ticket, '时间线渲染外部支持单登记');
+    check(tl.ticketNoFirst, '外部支持单工单号前置显示');
     check(tl.asset, '时间线渲染设备阶段');
     check(tl.attach, '时间线渲染交付物上传');
     check(tl.knowledge, '时间线渲染知识沉淀');

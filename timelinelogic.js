@@ -113,11 +113,14 @@
     });
     ticketsOf(pid).forEach(l => {
       const tk = l.ticket || {};
+      /* 工单号前置：外部支持单是按工单号认单的，放在标题末尾的灰色小字里，
+         跟进文本一长就把它淹掉。登记与跟进都带上，筛「外部支持单」时每条都能认出是哪张单。 */
+      const no = '#' + (tk.no || '未编号') + ' · ';
       items.push({
         at: Number(tk.openedAt) || dayStamp(l.date, 10) || Number(l.createdAt) || 0,
         kind: 'ticket',
-        title: '登记' + ((L.ticketType[tk.type] || L.ticketType.fault).label) + '：' + l.title,
-        sub: '#' + (tk.no || '未编号') + ' · ' + (tk.vendor || ''),
+        title: no + '登记' + ((L.ticketType[tk.type] || L.ticketType.fault).label) + '：' + l.title,
+        sub: tk.vendor || '',
         refType: 'log', refId: l.id
       });
       /* 跟进流水就这一份（存在问题的 updates 上），上面 logsOf 已跳过带 ticket 的 log，
@@ -125,7 +128,7 @@
       updatesOf(l).forEach(u => {
         items.push({
           at: Number(u.at) || dayStamp(u.date, 10), kind: 'ticket',
-          title: '支持单跟进：' + (tlClip(u.text, 42) || '追加跟进'),
+          title: no + '支持单跟进：' + (tlClip(u.text, 42) || '追加跟进'),
           sub: (L.logStatus[u.status] || L.ticketStatus[u.status] || {}).label || '',
           refType: 'log', refId: l.id
         });
