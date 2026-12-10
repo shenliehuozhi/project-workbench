@@ -3247,13 +3247,15 @@ function tlEnv() {
   return { labels: TL_LABELS, fmt: { cn: k => 'CN(' + k + ')', time: ts => 'T(' + ts + ')', bytes: n => n + 'B' } };
 }
 
-t('各实体聚合为时间线条目，种类齐全', () => {
+t('各实体聚合为时间线条目，种类齐全（关联变更除外）', () => {
   const items = TimelineLogic.build(tlData(), 'p1', tlEnv());
   const kinds = items.map(x => x.kind);
-  ['plan', 'log', 'asset', 'license', 'attach', 'knowledge', 'ticket', 'event'].forEach(k =>
+  ['plan', 'log', 'asset', 'license', 'attach', 'knowledge', 'ticket'].forEach(k =>
     assert.ok(kinds.indexOf(k) >= 0, '缺少条目种类 ' + k));
   assert.equal(items.filter(x => x.kind === 'log').length, 2, '登记 + 跟进各一条');
   assert.equal(items.filter(x => x.kind === 'ticket').length, 2, '登记 + 支持单跟进各一条');
+  /* tlData 里刻意放了 events：关联变更仍留在「变更记录」，但不并进时间线淹没重要事项 */
+  assert.equal(kinds.indexOf('event'), -1, '关联变更不进时间线');
 });
 
 t('小事独立成一类时间线，不混进问题 / 待办', () => {

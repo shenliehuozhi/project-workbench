@@ -12728,8 +12728,7 @@ const TL_KIND = {
   license: { label: 'License' },
   attach: { label: '交付物' },
   knowledge: { label: '知识' },
-  ticket: { label: '外部支持单' },
-  event: { label: '关联变更' }
+  ticket: { label: '外部支持单' }
 };
 const tlClip = (s, n) => {
   const t = String(s || '').replace(/\s+/g, ' ').trim();
