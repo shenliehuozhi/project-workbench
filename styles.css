@@ -6480,7 +6480,9 @@ html[data-tone="dark"] .hours-merged.is-nohours {
 html[data-theme="dark"] .fc-hit, body.dark .fc-hit { background: #a97b16; color: #fff6dd; }
 /* 搜索命中结果平铺：一条命中一行，左边标出它属于哪个项目 */
 .fc-hit-list { border: 1px solid var(--border); border-radius: 7px; overflow: hidden; background: var(--surface); }
-.fc-hit-item .fc-file { display: flex; align-items: center; gap: 8px; border-bottom: none; }
+/* 项目名与文件必须同一行：外层不设 flex 时两个块会各占一行，白白拉高一倍 */
+.fc-hit-item { display: flex; align-items: center; }
+.fc-hit-item .fc-file { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; border-bottom: none; }
 .fc-hit-item + .fc-hit-item { border-top: 1px solid var(--border); }
 .fc-hit-proj {
   flex: 0 0 180px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
