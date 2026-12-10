@@ -131,6 +131,21 @@ function cleanup() {
     check(/6\.0 KB|6144 B/.test(scanned.stat), '读出了体积（2 KB + 4 KB）');
     check(!/拓扑\.vsdx/.test(scanned.text), '卡片里不再摊开文件名（省空间）');
 
+    /* 搜索要能搜到「只在本地文件夹里出现」的文件名；前后空格也别让结果归零 */
+    const localHit = await ev(`(() => {
+      const out = {};
+      ['拓扑', '  拓扑  ', '根本不存在ZZZ'].forEach((kw, i) => {
+        state.filesKeyword = kw; fcRefreshList();
+        out['k' + i] = { rows: document.querySelectorAll('.fc-row').length,
+          text: document.getElementById('fcList').textContent };
+      });
+      state.filesKeyword = ''; fcRefreshList();
+      return out;
+    })()`);
+    check(localHit.k0.rows === 1 && localHit.k2.rows === 0,
+      '搜本地文件夹里的文件名能命中项目，乱的词不给假结果：' + localHit.k0.rows + ' / ' + localHit.k2.rows + ' 条');
+    check(localHit.k1.rows === 1, '关键词前后带空格也能搜到（不被空格吃掉）');
+
     /* 点路径弹窗看文件：文件名 / 子文件夹都在弹窗里 */
     const modalNames = await ev(`(async () => {
       document.querySelector('[data-fc-project="' + DATA.projects[0].id + '"] .fc-path').click();

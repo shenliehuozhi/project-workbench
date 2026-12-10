@@ -14457,13 +14457,22 @@ function fcSort(rows) {
     return String(a.p.name || '').localeCompare(String(b.p.name || ''), 'zh', { numeric: true });
   });
 }
-const fcHit = (row, kw) => !kw || [
-  row.p.name, (row.p.client || {}).company, row.path,
-  row.atts.map(a => a.name + ' ' + (a.note || '') +
-    (row.srcOf && row.srcOf[a.id] ? fcSrcLabel(row.srcOf[a.id].type, row.srcOf[a.id].id) : '')).join(' '),
-  row.lics.map(x => [x.lic.name, x.lic.note, x.lic.expireAt,
-    (x.lic.parsed && x.lic.parsed.certId) || '', x.asset && (x.asset.sn + ' ' + x.asset.model)].join(' ')).join(' ')
-].join(' ').toLowerCase().includes(String(kw).toLowerCase());
+const fcHit = (row, kw) => {
+  /* 前后空格不算关键词：从别处复制粘贴过来带个空格就一条都搜不到，很冤 */
+  const k = String(kw == null ? '' : kw).trim().toLowerCase();
+  if (!k) return true;
+  /* 本地文件夹里的文件名也要能搜：现在文件列表收进弹窗了，
+     光看登记路径找不到「那份图纸放在哪个项目」，必须把扫描到的清单算进来。 */
+  const localNames = [row.path, fcCurrentPath(row)].map(fcScanOf)
+    .filter(Boolean).reduce((out, s) => out.concat((s.files || []).map(f => f.name)), []).join(' ');
+  return [
+    row.p.name, row.p.code, (row.p.client || {}).company, row.path, localNames,
+    row.atts.map(a => a.name + ' ' + (a.note || '') +
+      (row.srcOf && row.srcOf[a.id] ? fcSrcLabel(row.srcOf[a.id].type, row.srcOf[a.id].id) : '')).join(' '),
+    row.lics.map(x => [x.lic.name, x.lic.note, x.lic.expireAt,
+      (x.lic.parsed && x.lic.parsed.certId) || '', x.asset && (x.asset.sn + ' ' + x.asset.model)].join(' ')).join(' ')
+  ].join(' ').toLowerCase().includes(k);
+};
 
 function fcFilteredRows() {
   const kw = state.filesKeyword || '';
