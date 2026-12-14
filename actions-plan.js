@@ -17,7 +17,9 @@
     const { el } = __ctx;
     const lp = (DATA.plans || []).find(x => x.id === el.dataset.id);
     if (!lp) { toast('这条工作安排已经删掉了，待办会自动回到未完成'); return; }
-    openPlanReadOnly(lp.id, 'todo-sched');
+    /* 从项目档案弹窗里点进来时叠一层：关掉只读详情还回档案，不用重新找项目 */
+    const stacked = !!document.querySelector('#modal .modal-body');
+    openPlanReadOnly(lp.id, 'todo-sched', { above: stacked });
     return;
   });
 

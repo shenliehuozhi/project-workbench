@@ -105,6 +105,7 @@ function cleanup() {
       return {
         cols: document.querySelectorAll('.ops-table thead th').length,
         pill1: pill1 ? { tag: pill1.tagName, text: pill1.textContent.trim(), svg: !!pill1.querySelector('svg'),
+          action: pill1.dataset.action, pid: pill1.dataset.project, cursor: cs.cursor,
           radius: cs.borderRadius, size: cs.fontSize, weight: cs.fontWeight } : null,
         /* 省略发生在里层 .td-proj-name 上（胶囊自己是 max-width:100%） */
         pill2Clipped: pill2 && pill2.querySelector('.td-proj-name')
@@ -116,8 +117,10 @@ function cleanup() {
       };
     })()`);
     check(list.cols === 6, '先确认还在 6 列表格：' + list.cols);
-    check(!!list.pill1 && list.pill1.tag === 'SPAN' && list.pill1.svg && /演示项目甲/.test(list.pill1.text),
-      '关联项目是带文件夹图标的胶囊：' + JSON.stringify(list.pill1));
+    check(!!list.pill1 && list.pill1.tag === 'BUTTON' && list.pill1.svg && /演示项目甲/.test(list.pill1.text),
+      '关联项目是带文件夹图标的胶囊按钮（可点）：' + JSON.stringify(list.pill1));
+    check(list.pill1 && list.pill1.action === 'proj-peek' && list.pill1.pid === 'p1' && list.pill1.cursor === 'pointer',
+      '胶囊挂着「看项目档案」的点击行为，光标明确可点：' + JSON.stringify([list.pill1 && list.pill1.action, list.pill1 && list.pill1.cursor]));
     check(list.pill1 && list.pill1.radius === '999px' && parseFloat(list.pill1.size) <= 12.5,
       '胶囊是圆角胶囊、字号小于标题一档：' + (list.pill1 && (list.pill1.radius + ' / ' + list.pill1.size)));
     check(list.pill2Clipped && /演示项目乙/.test(list.pill2Title),
@@ -135,6 +138,37 @@ function cleanup() {
       return { open: !!f, title: modalTitle.trim().slice(0, 20), hasProj: !!sel };
     })()`);
     check(opened.open && opened.hasProj, '点「未关联项目」直接进编辑表单，能选项目：' + JSON.stringify(opened));
+    await ev(`closeModal()`);
+    await settle(250);
+
+    /* ---------- 点已关联的项目胶囊：叠一层只读档案弹窗，不离开列表 ---------- */
+    const peek = await ev(`(async () => {
+      const rows = Array.from(document.querySelectorAll('.ops-table tbody tr'));
+      const tr = rows.find(r => ((r.querySelector('.issue-link') || {}).textContent || '') === '核心交换机告警反复出现');
+      tr.querySelector('.td-proj').click();
+      await new Promise(r => setTimeout(r, 350));
+      const m = document.getElementById('modal');
+      const body = m.querySelector('.modal-body');
+      return {
+        open: !document.getElementById('modalLayer').hidden && !!body,
+        title: (m.querySelector('.modal-title') || {}).textContent || '',
+        sub: (m.querySelector('.modal-sub') || {}).textContent || '',
+        body: body ? body.textContent : '',
+        full: !!m.querySelector('[data-action="proj-peek-full"]'),
+        layer: m.querySelectorAll('.modal-body').length,
+        stillList: !!document.querySelector('.ops-table')
+      };
+    })()`);
+    check(peek.open && /项目档案/.test(peek.title) && /演示项目甲/.test(peek.title),
+      '点项目胶囊弹出只读项目档案（标题带项目名）：' + JSON.stringify(peek.title));
+    check(/DEMO-001/.test(peek.sub) && /项目编号/.test(peek.body) && peek.full,
+      '弹窗里有编号 / 档案字段，并留「打开完整档案」：' + JSON.stringify([peek.sub.slice(0, 60), /项目编号/.test(peek.body), peek.body.slice(0, 80)]));
+    check(peek.stillList && peek.layer === 1,
+      '档案是叠在列表上的一层，列表没被换掉：' + JSON.stringify([peek.stillList, peek.layer]));
+    await ev(`closeModal()`);
+    await settle(250);
+    check(await ev(`document.getElementById('modalLayer').hidden && !!document.querySelector('.ops-table')`),
+      '关掉档案弹窗原样回到问题列表');
 
     /* ---------- 列表：跟进情况两行 ---------- */
     const follow = await ev(`(() => {

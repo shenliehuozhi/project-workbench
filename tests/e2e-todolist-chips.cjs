@@ -108,11 +108,14 @@ function cleanup() {
       const el = tr.querySelector('.td-proj');
       const name = el.querySelector('.td-proj-name');
       return { tag: el.tagName, text: el.textContent.trim(), hasName: !!name, isNone: el.classList.contains('is-none'),
+        action: el.dataset.action, pid: el.dataset.project, cursor: getComputedStyle(el).cursor,
         font: getComputedStyle(el).fontSize, weight: getComputedStyle(el).fontWeight,
         radius: getComputedStyle(el).borderTopLeftRadius, bg: getComputedStyle(el).backgroundColor };
     })()`);
-    check(linked.tag === 'SPAN' && linked.text === '演示项目甲' && linked.hasName && !linked.isNone,
-      '有项目：胶囊标签显示项目名（非按钮）：' + JSON.stringify(linked));
+    check(linked.tag === 'BUTTON' && linked.text === '演示项目甲' && linked.hasName && !linked.isNone,
+      '有项目：胶囊显示项目名（可点按钮）：' + JSON.stringify(linked));
+    check(linked.action === 'proj-peek' && linked.pid === 'p1' && linked.cursor === 'pointer',
+      '胶囊点了能看项目档案，光标明确可点：' + JSON.stringify([linked.action, linked.cursor]));
     check(parseFloat(linked.radius) >= 10 && /color|rgb/.test(linked.bg),
       '有项目：胶囊是圆角 + 浅色底，不再是纯灰字：' + JSON.stringify([linked.radius, linked.bg]));
 
@@ -138,8 +141,57 @@ function cleanup() {
       return { open: !!f && !layer.hidden, editId: f ? f.dataset.editId : '' };
     })()`);
     check(opened.open && opened.editId === 'b', '点虚线胶囊打开编辑表单并能改项目：' + JSON.stringify(opened));
-    await ev(`(() => { const b = document.querySelector('#modalLayer [data-action="modal-close"], #modalLayer .modal-close'); if (b) b.click(); else document.getElementById('modalLayer').hidden = true; })()`);
+    /* 彻底关到底（hard）：不留 #modal 里的残内容，否则下一次 openModalAbove 会把它压栈，
+       关档案弹窗时又「返回上一层」到这张旧表单 */
+    await ev(`closeModal({ hard: true })`);
     await settle();
+    check(await ev(`document.getElementById('modalLayer').hidden && !document.getElementById('modal').firstChild`),
+      '编辑表单关到底，没有残层留给下一步');
+
+    /* ---------------- 3b. 点已关联的项目胶囊：弹窗看项目档案，列表原地不动 ---------------- */
+    const peek = await ev(`(async () => {
+      const tr = Array.from(document.querySelectorAll('.issue-table tbody tr')).find(r => /有项目的待办/.test(r.textContent));
+      tr.querySelector('.td-proj').click();
+      await new Promise(r => setTimeout(r, 350));
+      const m = document.getElementById('modal');
+      const body = m.querySelector('.modal-body');
+      return {
+        open: !document.getElementById('modalLayer').hidden && !!body,
+        title: (m.querySelector('.modal-title') || {}).textContent || '',
+        hasName: body ? /演示项目甲/.test(body.textContent) : false,
+        hasChips: body ? body.querySelectorAll('.detail-chips .chip').length : 0,
+        full: !!m.querySelector('[data-action="proj-peek-full"]'),
+        stillList: !!document.querySelector('.issue-table')
+      };
+    })()`);
+    check(peek.open && /项目档案/.test(peek.title) && /演示项目甲/.test(peek.title),
+      '点胶囊弹出「项目档案 · 项目名」只读弹窗：' + JSON.stringify(peek.title));
+    check(peek.hasName && peek.hasChips >= 4 && peek.full,
+      '弹窗里是档案正文（信息条 + 打开完整档案），不是空壳：' + JSON.stringify([peek.hasName, peek.hasChips, peek.full]));
+    check(peek.stillList, '档案弹窗叠在待办列表上，列表没被切走：' + peek.stillList);
+
+    /* ---------------- 3c. 档案里「最近的安排」点一行：叠一层只读详情，关掉回档案 ---------------- */
+    const sched = await ev(`(async () => {
+      const row = document.querySelector('#modal .peek-row[data-action="open-sched-plan"]');
+      const before = (document.querySelector('#modal .modal-title') || {}).textContent || '';
+      if (row) row.click();
+      await new Promise(r => setTimeout(r, 450));
+      const ro = document.querySelector('#modal .modal-body[data-ro-plan]');
+      return { exists: !!row, tag: row ? row.tagName : '', before: before,
+        ro: !!ro, roId: ro ? ro.dataset.roPlan : '',
+        back: !!document.querySelector('#modal .modal-body[data-ro-plan]') };
+    })()`);
+    check(sched.exists && sched.tag === 'BUTTON', '「最近的安排」每行是可点按钮，不是纯文字：' + JSON.stringify([sched.exists, sched.tag]));
+    check(sched.ro && sched.roId === 'pl1', '点一行打开那条安排的只读详情：' + JSON.stringify([sched.ro, sched.roId]));
+    await ev(`closeModal()`);
+    await settle(300);
+    check(await ev(`!!document.querySelector('#modal [data-action="proj-peek-full"]')`),
+      '关掉安排详情回到项目档案（不是一路退回列表）');
+
+    await ev(`closeModal()`);
+    await settle(250);
+    check(await ev(`document.getElementById('modalLayer').hidden && !!document.querySelector('.issue-table')`),
+      '再关一次才回到待办列表');
 
     /* ---------------- 4. 「以后再说」胶囊 + 标题层级 ---------------- */
     const look = await ev(`(() => {

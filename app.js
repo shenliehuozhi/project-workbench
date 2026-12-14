@@ -11112,8 +11112,9 @@ function todoBody() {
           /* 项目并进标题前当胶囊标签：有项目是浅蓝胶囊，没项目是虚线橙胶囊且自身可点去关联，
              比原来一行灰字清楚，也不再用一个孤零零的「+」让人猜是加项目还是加任务 */
           (p
-            ? '<span class="td-proj" title="所属项目：' + esc(p.name) + '">' + icon('folder') +
-              '<span class="td-proj-name">' + esc(p.name) + '</span></span>'
+            ? '<button type="button" class="td-proj is-proj" data-action="proj-peek" data-project="' + esc(p.id) +
+              '" title="点开看项目档案：' + esc(p.name) + '">' + icon('folder') +
+              '<span class="td-proj-name">' + esc(p.name) + '</span></button>'
             : '<button type="button" class="td-proj is-none" data-action="edit-log" data-id="' + esc(l.id) +
               '" title="还没挂项目，点这里关联">' + icon('folder') +
               '<span class="td-proj-name">未关联项目</span><i class="td-proj-plus">+</i></button>') +
@@ -13690,8 +13691,9 @@ function issueListBody() {
       (last && last.text ? lastUpdateLine(last, esc(tlClip(mdText(last.text), 120))) : '') +
       (l.solution ? '<div class="solution-box">最终结论：' + esc(tlClip(mdText(l.solution), 120)) + '</div>' : '') + '</td>' +
       '<td style="width:132px">' + (p
-        ? '<span class="td-proj" title="关联项目：' + esc(p.name) + '">' + icon('folder') +
-          '<span class="td-proj-name">' + esc(p.name) + '</span></span>'
+        ? '<button type="button" class="td-proj is-proj" data-action="proj-peek" data-project="' + esc(p.id) +
+          '" title="点开看项目档案：' + esc(p.name) + '">' + icon('folder') +
+          '<span class="td-proj-name">' + esc(p.name) + '</span></button>'
         : '<button type="button" class="td-proj is-none" data-action="edit-log" data-id="' + esc(l.id) +
           '" title="还没关联项目，点开补上"><span class="td-proj-name">未关联项目</span><i class="td-proj-plus">+</i></button>') + '</td>' +
       '<td style="width:82px">' + logStatusTag(l) + '</td>' +
@@ -16540,11 +16542,13 @@ function openProjectPeekModal(id) {
   const recentHtml = recent.length
     ? '<div class="peek-list">' + recent.map(x => {
         const xs = PLAN_STATUS[x.status] || PLAN_STATUS.todo;
-        return '<div class="peek-row">' +
+        /* 这一行本来就是「点开看安排」的入口（副标题也这么写），之前是纯 div、点不动 */
+        return '<button type="button" class="peek-row" data-action="open-sched-plan" data-id="' + esc(x.id) + '"' +
+          ' title="打开这条安排的详情（叠一层，关掉回到档案）">' +
           '<span class="peek-date">' + esc(fmtCN(x.date)) + '</span>' +
           '<span class="tag ' + PLAN_PERIOD[periodOf(x)].cls + '">' + PLAN_PERIOD[periodOf(x)].label + '</span>' +
           '<span class="peek-tx">' + esc(x.title) + '</span>' +
-          '<span class="tag ' + xs.cls + '">' + xs.label + '</span></div>';
+          '<span class="tag ' + xs.cls + '">' + xs.label + '</span></button>';
       }).join('') + '</div>'
     : '<div class="muted" style="font-size:12px">还没有为这个项目排过安排</div>';
   const html = modalHead('项目档案 · ' + esc(p.name),
@@ -16566,7 +16570,7 @@ function openProjectPeekModal(id) {
       '<div class="info-grid">' + rows + '</div>' +
       (p.note ? '<div class="info-note"><b>项目备注：</b>' + nl(p.note) + '</div>' : '') +
       '<div class="divider"></div>' +
-      '<div class="sub-head">最近的安排 <span class="sub-note">点一行可以直接打开那条安排（会先离开当前表单）</span></div>' +
+      '<div class="sub-head">最近的安排 <span class="sub-note">点一行看那条安排的详情，看的是叠在上面的一层，关掉就回到这里</span></div>' +
       recentHtml +
     '</div>' +
     '<div class="modal-foot">' +

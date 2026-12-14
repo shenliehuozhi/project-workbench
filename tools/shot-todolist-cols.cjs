@@ -94,11 +94,13 @@ async function waitFor(fn, label, ms = 30000) {
       const rows = Array.from(document.querySelectorAll('.issue-table tbody tr'));
       return rows.map(tr => {
         const proj = tr.querySelector('.td-proj');
+        const name = proj && proj.querySelector('.td-proj-name');
         const link = tr.querySelector('.issue-link');
         return {
           proj: proj ? proj.textContent : '',
           title: link ? link.textContent : '',
-          clipped: proj ? proj.scrollWidth > proj.clientWidth + 1 : false
+          /* 胶囊是 button，省略发生在里层 .td-proj-name */
+          clipped: name ? name.scrollWidth > name.clientWidth + 1 : false
         };
       });
     })()`);
@@ -125,6 +127,35 @@ async function waitFor(fn, label, ms = 30000) {
     r = await send('Page.captureScreenshot', { format: 'png', clip: clip });
     fs.writeFileSync(path.join(SHOTS, 'todo-list-table-' + THEME + '.png'), Buffer.from(r.result.data, 'base64'));
     console.log('已存图：todo-list-table-' + THEME + '.png');
+
+    /* 胶囊悬停：确认「可点」看得出来（底色加深 + 图标提亮），不是死标签 */
+    const pill = await ev(`(() => {
+      const el = document.querySelector('.issue-table tbody tr .td-proj.is-proj');
+      const r = el.getBoundingClientRect();
+      return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2),
+        bx: r.x, by: r.y + window.scrollY, bw: r.width, bh: r.height, cursor: getComputedStyle(el).cursor };
+    })()`);
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pill.x, y: pill.y, button: 'none' });
+    await sleep(320);
+    r = await send('Page.captureScreenshot', { format: 'png', clip: {
+      x: Math.max(0, pill.bx - 40), y: Math.max(0, pill.by - scrollY - 10), width: Math.min(pill.bw + 90, 900), height: pill.bh + 20, scale: 2 } });
+    fs.writeFileSync(path.join(SHOTS, 'todo-proj-hover-' + THEME + '.png'), Buffer.from(r.result.data, 'base64'));
+    console.log('已存图：todo-proj-hover-' + THEME + '.png（cursor=' + pill.cursor + '）');
+
+    /* 点胶囊：只读档案弹窗叠在列表上 */
+    await ev(`(() => { const el = document.querySelector('.issue-table tbody tr .td-proj.is-proj'); el.click(); })()`);
+    await sleep(450);
+    const mbox = await ev(`(() => {
+      const m = document.getElementById('modal');
+      const r = m.getBoundingClientRect();
+      return { title: (m.querySelector('.modal-title') || {}).textContent || '',
+        x: r.x, y: r.y, width: r.width, height: r.height, sub: (m.querySelector('.modal-sub') || {}).textContent || '' };
+    })()`);
+    r = await send('Page.captureScreenshot', { format: 'png', clip: {
+      x: Math.max(0, mbox.x - 8), y: Math.max(0, mbox.y - 8),
+      width: Math.min(mbox.width + 16, 1572), height: Math.min(mbox.height + 16, 940), scale: 1 } });
+    fs.writeFileSync(path.join(SHOTS, 'todo-proj-peek-' + THEME + '.png'), Buffer.from(r.result.data, 'base64'));
+    console.log('已存图：todo-proj-peek-' + THEME + '.png（' + mbox.title + '）');
   } catch (e) {
     console.error('ERR', e.stack || e.message);
     process.exitCode = 1;

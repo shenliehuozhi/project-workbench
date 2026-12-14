@@ -2123,6 +2123,17 @@ html[data-tone="dark"] .combo-opt-none .grow small { color: color-mix(in srgb, v
   padding: 6px 8px; border-radius: 7px; font-size: 12.5px;
 }
 .peek-row:nth-child(odd) { background: var(--surface-2); }
+/* 档案弹窗里「最近的安排」一行改成了按钮：清掉 button 默认边框 / 字体，保留整行底色与悬停反馈 */
+button.peek-row {
+  width: 100%; border: 0; background: transparent; color: inherit;
+  font: inherit; text-align: left; cursor: pointer;
+}
+button.peek-row:nth-child(odd) { background: var(--surface-2); }
+button.peek-row:hover { background: color-mix(in srgb, var(--primary) 10%, transparent); }
+button.peek-row:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--primary) 70%, transparent);
+  outline-offset: -2px;
+}
 .peek-date { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .peek-tx { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -6399,6 +6410,20 @@ button.fb-mini:hover { border-color: var(--primary); color: var(--primary); }
 }
 .td-proj svg { flex: 0 0 11px; width: 11px; height: 11px; opacity: .8; }
 .td-proj-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 已挂项目：胶囊本身就点得开 —— 叠一层只读档案弹窗（openProjectPeekModal），
+   不切视图、不丢当前列表位置；关掉就回到原处，所以给足悬停反馈让人敢点。 */
+.td-proj.is-proj { cursor: pointer; }
+.td-proj.is-proj:hover {
+  background: color-mix(in srgb, var(--primary) 24%, transparent);
+  border-color: color-mix(in srgb, var(--primary) 34%, transparent);
+  color: color-mix(in srgb, var(--primary) 62%, var(--text));
+}
+.td-proj.is-proj:hover svg { opacity: 1; }
+.td-proj.is-proj:active { transform: translateY(1px); }
+.td-proj.is-proj:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--primary) 70%, transparent);
+  outline-offset: 1px;
+}
 /* 没挂项目：虚线橙胶囊，本身就是「去关联」入口（点开编辑表单选项目） */
 .td-proj.is-none {
   border-style: dashed; border-color: color-mix(in srgb, var(--orange) 52%, transparent);
