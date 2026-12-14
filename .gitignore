@@ -27,3 +27,11 @@ tools/tmp-*.cjs
 
 # 代码备份快照（可达数十 MB，不进仓库）
 .backup/
+
+# 本机真实票据夹具 / 截图脚本：含真实姓名、票面数据与本地路径，只留本机
+tests/e2e-expense-pdf.cjs
+tests/e2e-expense-invoices.cjs
+tests/e2e-expense-trip.cjs
+tests/e2e-invoice-formats.cjs
+tools/shot-expense.cjs
+tools/shot-attpvw.cjs
