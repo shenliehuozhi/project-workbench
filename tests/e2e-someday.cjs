@@ -269,19 +269,22 @@ function cleanup() {
     check(!!woke.due && woke.someday === false && !/以后再说/.test(woke.dateText),
       '补上截止日期即唤醒、恢复排序：' + JSON.stringify(woke));
 
-    /* ---------------- 8. 列表完成按钮低调 + 关联项目列宽 ---------------- */
+    /* ---------------- 8. 列表完成按钮低调 + 项目并进标题列 ---------------- */
     const ui = await ev(`(() => {
       const row = document.querySelector('.issue-table tbody tr');
-      const foot = row.children[5];
-      const proj = row.children[2];
+      const foot = row.children[4];
+      const proj = row.querySelector('.td-proj');
+      const heads = Array.from(document.querySelectorAll('.issue-table thead th')).map(t => t.textContent.trim());
       return {
         primary: !!foot.querySelector('.btn-primary'),
         completeIcon: !!foot.querySelector('[data-action="resolve-log"].icon-btn'),
-        projWidth: parseInt(proj.style.width, 10)
+        heads: heads.join(','), hasProj: !!proj,
+        projMax: proj ? getComputedStyle(proj).maxWidth : ''
       };
     })()`);
     check(!ui.primary && ui.completeIcon, '列表完成按钮改为低调图标');
-    check(ui.projWidth >= 280, '关联项目列加宽到 280px：' + ui.projWidth);
+    check(ui.heads === '截止日期,项目 · 待办,优先级,状态,操作' && ui.hasProj,
+      '关联项目并进标题列（5 列、项目是胶囊标签）：' + JSON.stringify([ui.heads, ui.projMax]));
 
     /* ---------------- 9. 看板三列（无「待确认」） ---------------- */
     const board = await ev(`(() => {

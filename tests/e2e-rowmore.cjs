@@ -137,7 +137,7 @@ function cleanup() {
       };
     })()`);
     check(!!menu, '点⋯后弹出菜单');
-    check(menu && menu.labels.join('|') === '排到工作安排|沉淀为知识|转外部支持单|编辑原始记录|删除',
+    check(menu && menu.labels.join('|') === '排到工作安排|沉淀为知识|转为外部支持单|编辑原始记录|删除',
       '问题菜单是「排期 / 沉淀知识 / 转支持单 / 编辑 / 删除」，两个产出型动作带上来源：' + (menu && menu.labels.join(' / ')));
     check(menu && /广州期货交易所特征不高亮问题/.test(menu.head), '菜单头写明是哪条记录：' + (menu && menu.head));
     check(menu && menu.inView, '菜单整体在视口内，不会被表格容器裁掉：top=' + (menu && menu.top) + ' h=' + (menu && menu.height));
@@ -225,7 +225,7 @@ function cleanup() {
       const m = document.querySelector('.row-more-menu');
       return m ? Array.from(m.querySelectorAll('.row-more-item')).map(b => b.querySelector('.row-more-text').firstChild.textContent.trim()) : null;
     })()`);
-    check(JSON.stringify(headMenu) === JSON.stringify(['沉淀为知识', '转外部支持单']),
+    check(JSON.stringify(headMenu) === JSON.stringify(['沉淀为知识', '转为外部支持单']),
       '标题栏⋯只有这两个产出型动作，不重复底部已有的按钮：' + (headMenu && headMenu.join(' / ')));
     await ev(`closeRowMore(); true`);
     check(!/生成工单报告|登记外部支持单/.test(foot.txt),

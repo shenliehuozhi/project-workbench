@@ -125,9 +125,9 @@ function cleanup() {
       const row = document.querySelector('.issue-table tbody tr');
       const cells = Array.from(row.children).map(c => c.textContent.trim());
       const badge = row.querySelector('.st-badge');
-      return { heads, cells, badge: badge ? badge.textContent.trim() : '', prioCell: row.children[3].innerHTML };
+      return { heads, cells, badge: badge ? badge.textContent.trim() : '', prioCell: row.children[2].innerHTML };
     })()`);
-    check(list.heads.join(',') === '截止日期,待办,关联项目,优先级,状态,操作', '表头含独立「优先级」列：' + list.heads.join(','));
+    check(list.heads.join(',') === '截止日期,项目 · 待办,优先级,状态,操作', '表头 5 列、优先级独立成列（关联项目已并入标题）：' + list.heads.join(','));
     check(/重要紧急/.test(list.prioCell), '优先级标签落在自己的列里');
     check(!/重要紧急/.test(list.cells[1]), '待办标题列不再混排优先级标签');
     check(/1\/2/.test(list.badge), '列表显示子任务进度 1/2：' + list.badge);

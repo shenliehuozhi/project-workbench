@@ -174,13 +174,16 @@ function cleanup() {
     })()`);
     check(/lu-time/.test(left) && /今天/.test(left), '每日反馈弹窗里的事项行也带时间');
 
+    /* 外部支持单已并进问题（logs[].ticket），不再有独立的 pfTicketRowHtml，
+       走的是同一个 pfLeftRowHtml —— 这里直接验证带 ticket 的问题行也带时间。 */
     const tk = await ev(`(() => {
       const p = { id: 'px' };
-      const t = { id: 't1', no: 'SR-2026-001', title: '原厂工单', status: 'doing',
-        updates: [{ id: 'u1', at: Date.now() - 2 * 86400000, status: 'doing', text: '原厂已受理' }] };
-      return pfTicketRowHtml(p, t);
+      const l = { id: 'l3', kind: 'issue', title: '原厂工单待回复', status: 'doing', detail: '',
+        ticket: { no: 'SR-2026-001', vendor: '厂商 A', type: 'fault' },
+        updates: [{ id: 'u1', at: Date.now() - 2 * 86400000, text: '原厂已受理' }] };
+      return pfLeftRowHtml(p, l, false);
     })()`);
-    check(/lu-time/.test(tk), '支持单行同样带时间');
+    check(/lu-time/.test(tk), '外部支持单（已并入问题）同样带时间');
 
     /* ---------------- 6. 没有进展时不画空行 ---------------- */
     const empty = await ev(`(() => {

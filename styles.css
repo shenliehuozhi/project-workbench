@@ -1558,7 +1558,7 @@ html[data-tone="dark"] #wecomProjectSyncTime { color-scheme: dark; }
 .seg button.active { background: var(--primary); color: #fff; font-weight: 600; }
 .seg button svg { width: 13px; height: 13px; vertical-align: -2px; margin-right: 3px; }
 .issue-table { width: 100%; border-collapse: collapse; }
-.issue-table th { text-align: left; font-size: 11.5px; color: var(--muted); font-weight: 600; padding: 11px 14px; border-bottom: 1px solid var(--border); background: var(--surface-2); }
+.issue-table th { text-align: left; font-size: 11.5px; color: var(--text-2); font-weight: 600; padding: 11px 14px; border-bottom: 1px solid var(--border); background: var(--surface-2); }
 .issue-table td { padding: 12px 14px; border-bottom: 1px solid var(--border); font-size: 12.5px; vertical-align: top; }
 .issue-table tr:last-child td { border-bottom: 0; }
 .issue-table tr:hover td { background: var(--surface-2); }
@@ -1573,7 +1573,8 @@ html[data-tone="dark"] #wecomProjectSyncTime { color-scheme: dark; }
 }
 .sched-head svg { width: 13px; height: 13px; color: var(--muted); }
 .sched-head b { color: var(--text); font-size: 12px; }
-.sched-head .muted { font-size: 11.5px; }
+/* 说明句降一档：条数加粗唱主角，解释只作补充，别和数字抢注意力 */
+.sched-sub { flex: 1 1 auto; min-width: 0; font-size: 11px; color: var(--muted); }
 .sched-list { padding: 2px 0; }
 .sched-row {
   display: flex; align-items: center; gap: 10px;
@@ -1593,7 +1594,7 @@ html[data-tone="dark"] #wecomProjectSyncTime { color-scheme: dark; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2);
 }
 .sched-proj {
-  flex: 0 0 160px; max-width: 160px; font-size: 11.5px; color: var(--muted);
+  flex: 0 0 160px; max-width: 160px; font-size: 11.5px; color: var(--text-2);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .sched-row .btn { flex: 0 0 auto; }
@@ -1629,8 +1630,8 @@ html[data-tone="dark"] #wecomProjectSyncTime { color-scheme: dark; }
 .tl-plan-hint .link-btn { margin-left: 4px; }
 
 .issue-title { font-weight: 600; }
-.issue-detail { color: var(--muted); font-size: 11.5px; margin-top: 4px; line-height: 1.6; max-width: 420px; }
-.solution-box { background: var(--green-soft); color: var(--green-ink); border-radius: 6px; padding: 6px 9px; font-size: 11.5px; margin-top: 6px; max-width: 420px; }
+.issue-detail { color: var(--text-2); font-size: 12px; margin-top: 4px; line-height: 1.6; max-width: 420px; }
+.solution-box { background: var(--green-soft); color: color-mix(in srgb, var(--green-ink) 88%, #000); border-radius: 6px; padding: 6px 9px; font-size: 11.5px; margin-top: 6px; max-width: 420px; }
 
 /* ---------- Data page ---------- */
 /* 数据管理：按分组铺满整页宽度。列数跟随窗口自适应（宽屏 3 列 / 窄屏 1 列），
@@ -2215,7 +2216,33 @@ html[data-tone="dark"] .combo-opt-none .grow small { color: color-mix(in srgb, v
   font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 .follow-cell { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
-.follow-badge { font-size: 11px; color: var(--muted); white-space: nowrap; }
+/* 问题列表的「跟进情况」：次数胶囊 + 时间副信息，久未跟进才转红。
+   两行都 nowrap，列不会被「责任人」三个字挤成两行把行高撑开。 */
+.follow-line { display: inline-flex; align-items: center; gap: 4px; flex-wrap: nowrap; }
+.follow-count {
+  display: inline-flex; align-items: center; padding: 0 7px; border-radius: 999px;
+  background: var(--chip-bg); color: var(--text-2);
+  font-family: inherit; font-size: 11px; font-weight: 500; line-height: 1.75; white-space: nowrap;
+}
+.follow-count.is-alert {
+  background: color-mix(in srgb, var(--red) 12%, transparent);
+  color: color-mix(in srgb, var(--red) 55%, var(--text));
+}
+.follow-when { font-size: 11px; color: var(--text-2); white-space: nowrap; }
+/* 关联项目列复用待办的项目胶囊；td-proj 自带的 max-width:34% 是按待办那一列算的，
+   在 132px 的窄格里会缩水，这里放开，交给列宽 + 省略号。 */
+/* 问题列表：列宽固定，项目名在列内省略而不是把「状态 / 操作」挤到右边去
+   （auto 布局里 td 的 width 只是建议，长项目名会把整列撑宽 —— 待办那张表靠 34% 兜住，这里靠固定列宽）。
+   第 2 列不给宽度，吃掉剩余空间。 */
+.ops-table { table-layout: fixed; }
+.ops-table th:nth-child(1) { width: 88px; }
+.ops-table th:nth-child(3) { width: 132px; }
+.ops-table th:nth-child(4) { width: 82px; }
+.ops-table th:nth-child(5) { width: 150px; }
+.ops-table th:nth-child(6) { width: 134px; }
+.ops-table .td-proj { max-width: 100%; }
+.ops-table .cell-sub, .ops-table .follow-when { line-height: 1.5; }
+.follow-badge { font-size: 11px; color: var(--text-2); white-space: nowrap; }
 .follow-badge.text-red { color: var(--red); font-weight: 600; }
 .log-item-foot { display: flex; align-items: center; gap: 8px; margin-top: 7px; }
 .issue-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
@@ -2316,6 +2343,19 @@ html[data-tone="dark"] .combo-opt-none .grow small { color: color-mix(in srgb, v
 .filter-select:focus, .search-input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
 .search-input { width: 230px; }
 .hint-bar { margin-top: 12px; font-size: 12px; color: var(--muted); line-height: 1.7; padding: 0 2px; }
+/* 长规则别一屏铺满：留一句「现在能做什么」，其余折叠起来，需要时再展开 */
+.hint-more { margin-top: 3px; }
+.hint-more > summary {
+  cursor: pointer; list-style: none; font-size: 11.5px; color: var(--text-2);
+  display: inline-flex; align-items: center; gap: 4px; width: fit-content;
+}
+.hint-more > summary::-webkit-details-marker { display: none; }
+.hint-more > summary::before { content: '›'; font-size: 12px; line-height: 1; transform: translateY(-.5px); opacity: .75; }
+.hint-more[open] > summary::before { content: '⌄'; transform: translateY(-1.5px); }
+.hint-more > summary:hover { color: var(--text); }
+.hint-more p { margin: 5px 0 0; }
+/* 问题看板的提示条缩成一句操作说明后就是正文了，别再压在 muted 上（浅色下只有 3:1） */
+.hint-bar.hint-ops { color: var(--text-2); }
 .asset-table { min-width: 1160px; }
 .asset-table td { vertical-align: middle; }
 /* 批量勾选列：跟表格其它列一样窄、居中，不因 checkbox 把表头撑高 */
@@ -4265,10 +4305,22 @@ html[data-tone="dark"] .lic-feat-todo {
 .ik-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
 /* 标签一律不被压缩：项目名可以省略号，标签挤窄了字就缺一块（「已排期」挨着「未分类」时最明显） */
 .ik-top > .tag, .ik-top > .link-badge { flex: 0 0 auto; }
+/* 项目归属做成胶囊：色点仍用项目自己的颜色，字色从项目色混回正文色（至少 55% 正文色），
+   长项目名自己省略，不把标题和标签挤成两行。--pc 由卡片内联给，缺省退回主色。 */
 .ik-proj {
-  display: inline-flex; align-items: center; gap: 5px; min-width: 0;
-  font-size: 11.5px; color: var(--text-2);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 5px;
+  flex: 0 1 auto; min-width: 0; max-width: 100%;
+  padding: 1px 8px 1px 6px; border-radius: 999px; border: 1px solid transparent;
+  background: color-mix(in srgb, var(--pc, var(--primary)) 14%, transparent);
+  color: color-mix(in srgb, var(--pc, var(--primary)) 45%, var(--text));
+  font-size: 11.5px; font-weight: 500; line-height: 1.6; white-space: nowrap;
+}
+.ik-proj .dot { width: 6px; height: 6px; background: var(--pc, var(--primary)); }
+.ik-proj-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 没挂项目：中性虚线，只表示「还没归位」，看板上不可点，别做成按钮样 */
+.ik-proj.is-none {
+  border-style: dashed; border-color: var(--border-strong);
+  background: var(--surface-2); color: var(--text-2); font-weight: 400;
 }
 .ik-title {
   display: block; width: 100%; text-align: left; background: none; border: 0; padding: 0;
@@ -4276,7 +4328,7 @@ html[data-tone="dark"] .lic-feat-todo {
 }
 .ik-title:hover { color: var(--primary); text-decoration: underline; }
 .ik-detail {
-  font-size: 12px; color: var(--muted); margin-top: 4px;
+  font-size: 12px; color: var(--text-2); margin-top: 4px;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 .ik-last {
@@ -4284,7 +4336,7 @@ html[data-tone="dark"] .lic-feat-todo {
   background: var(--surface-2); border-radius: 6px;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
-.ik-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 7px; font-size: 11.5px; color: var(--muted); }
+.ik-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 7px; font-size: 11.5px; color: var(--text-2); }
 .ik-foot {
   display: flex; align-items: center; gap: 6px; margin-top: 8px; padding-top: 7px;
   border-top: 1px dashed var(--border);
@@ -6313,16 +6365,54 @@ button.fb-mini:hover { border-color: var(--primary); color: var(--primary); }
 .st-badge b { font-weight: 700; }
 .st-badge.st-all-done { color: var(--green); background: var(--green-soft); }
 
-/* 列表里的「+ 快速加子任务」：标题右侧一枚低调的小圆点按钮，点开就地输入，回车即存 */
-.td-title { display: flex; align-items: center; gap: 7px; min-width: 0; }
+/* 列表里的「+ 快速加子任务」：标题右侧一枚低调的小圆点按钮，点开就地输入，回车即存。
+   默认透明，行悬停或键盘聚焦时才现身——一行一个灰圆圈太容易被当成「加项目」。 */
+.td-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .td-title .issue-link { flex: 0 1 auto; min-width: 0; }
+/* 待办表把「关联项目」并进标题列：项目名做成胶囊标签。
+   原来是一串 --muted 灰字，浅色底对比只有 3:1、深色底配 11.5px 更是糊，
+   现在浅蓝胶囊 + 加深文字，两种基调都读得清，又仍弱于加粗的待办标题。 */
+.td-proj {
+  flex: 0 1 auto; max-width: 34%; min-width: 0;
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 1px 8px 1px 6px; border-radius: 999px; border: 1px solid transparent;
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  color: color-mix(in srgb, var(--primary) 45%, var(--text));
+  font-family: inherit; font-size: 12px; font-weight: 500; line-height: 1.6;
+  text-align: left; white-space: nowrap;
+}
+.td-proj svg { flex: 0 0 11px; width: 11px; height: 11px; opacity: .8; }
+.td-proj-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 没挂项目：虚线橙胶囊，本身就是「去关联」入口（点开编辑表单选项目） */
+.td-proj.is-none {
+  border-style: dashed; border-color: color-mix(in srgb, var(--orange) 52%, transparent);
+  background: color-mix(in srgb, var(--orange) 9%, transparent);
+  color: color-mix(in srgb, var(--orange) 52%, var(--text));
+  cursor: pointer;
+}
+.td-proj.is-none:hover {
+  background: color-mix(in srgb, var(--orange) 17%, transparent);
+  border-color: color-mix(in srgb, var(--orange) 78%, transparent);
+}
+.td-proj-plus { font-style: normal; font-weight: 700; margin-left: 1px; opacity: .85; }
+/* 「以后再说」= 没填截止日期：给它一个小胶囊，别和正文灰字混成一片 */
+.due-chip {
+  display: inline-block; padding: 1px 8px; border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  color: var(--text-2); font-size: 11.5px; font-weight: 500;
+}
 .st-quick-btn {
   flex: 0 0 18px; width: 18px; height: 18px; padding: 0;
   display: inline-flex; align-items: center; justify-content: center;
   border: 1px solid var(--border-strong); border-radius: 50%;
   background: var(--surface); color: var(--text-2); cursor: pointer;
-  transition: .15s;
+  opacity: 0; transition: opacity .15s, border-color .15s, color .15s, background .15s;
 }
+.issue-table tr:hover .st-quick-btn,
+.td-title:focus-within .st-quick-btn,
+.st-quick-btn:focus-visible { opacity: 1; }
+/* 触屏没有 hover，别把入口藏没了 */
+@media (hover: none) { .st-quick-btn { opacity: 1; } }
 .st-quick-btn svg { width: 11px; height: 11px; }
 .st-quick-btn:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
 .st-quick-form { display: flex; align-items: center; gap: 6px; margin: 6px 0 2px; max-width: 520px; }

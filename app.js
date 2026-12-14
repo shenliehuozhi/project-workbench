@@ -11081,7 +11081,11 @@ function todoBody() {
     /* 标了「以后再说」的暂不推进，排到同类后面；没截止日期的沉底 */
     const ya = isSomeday(a) ? 1 : 0, yb = isSomeday(b) ? 1 : 0;
     if (ya !== yb) return ya - yb;
-    return String(dueDateOf(a) || '9999').localeCompare(String(dueDateOf(b) || '9999'));
+    const dda = dueDateOf(a), ddb = dueDateOf(b);
+    if (dda !== ddb) return !dda ? 1 : !ddb ? -1 : (dda < ddb ? -1 : 1);
+    /* 同一天、或都没填日期：后登记的排前面。以前这里比的是同一个 '9999'，
+       全都相等就退回 DATA.logs 的追加顺序，最新加的那条反而沉到最底。 */
+    return (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0);
   });
   const today = todayKey();
   /* 暂缓事项没有确定的推进日，不催办：不计入逾期 / 今天统计 */
@@ -11102,9 +11106,17 @@ function todoBody() {
     const sm = isSomeday(l);
     const due = dueDateOf(l);
     const late = !sm && logOpen(l) && !!due && due < today;
-    return '<tr><td style="width:110px" class="' + (late ? 'text-red' : '') + '">' + (due ? fmtCN(due) : '<span class="muted" title="没填截止日期，视为以后再说">以后再说</span>') +
+    return '<tr><td style="width:110px" class="' + (late ? 'text-red' : '') + '">' + (due ? fmtCN(due) : '<span class="due-chip" title="没填截止日期，视为以后再说">以后再说</span>') +
         (late ? '<div class="cell-sub">已逾期</div>' : '') + '</td>' +
       '<td><div class="td-title">' +
+          /* 项目并进标题前当胶囊标签：有项目是浅蓝胶囊，没项目是虚线橙胶囊且自身可点去关联，
+             比原来一行灰字清楚，也不再用一个孤零零的「+」让人猜是加项目还是加任务 */
+          (p
+            ? '<span class="td-proj" title="所属项目：' + esc(p.name) + '">' + icon('folder') +
+              '<span class="td-proj-name">' + esc(p.name) + '</span></span>'
+            : '<button type="button" class="td-proj is-none" data-action="edit-log" data-id="' + esc(l.id) +
+              '" title="还没挂项目，点这里关联">' + icon('folder') +
+              '<span class="td-proj-name">未关联项目</span><i class="td-proj-plus">+</i></button>') +
           '<button class="issue-link" data-action="open-issue" data-id="' + esc(l.id) + '">' + esc(l.title) + '</button>' +
           (logOpen(l)
             ? '<button type="button" class="st-quick-btn" data-action="subtask-quick" data-id="' + esc(l.id) +
@@ -11116,7 +11128,6 @@ function todoBody() {
         subtaskChipHtml(l) +
         nextActionHtml(l, { compact: true }) +
         (l.detail ? '<div class="issue-detail">' + leftoverRegDetailHtml(l, { clip: 160 }) + '</div>' : '') + '</td>' +
-      '<td style="width:280px" title="' + esc(p ? p.name : '未关联项目') + '">' + esc(p ? p.name : '未关联项目') + '</td>' +
       '<td style="width:104px">' + priorityTagHtml(l, '四象限优先级') + '</td>' +
       '<td style="width:82px">' + (logOpen(l)
           ? '<span class="tag tag-orange">未完成</span>'
@@ -11134,7 +11145,7 @@ function todoBody() {
             '<button class="icon-btn" data-action="reopen-log" data-id="' + esc(l.id) + '" title="重新打开">' + icon('left') + '</button>') +
         '<button class="icon-btn row-more-btn" data-action="row-more" data-id="' + esc(l.id) +
           '" title="更多：排到工作安排、转为问题、编辑、删除">' + icon('more') + '</button></td></tr>';
-  }).join('') : '<tr><td colspan="6">' + emptyBox(
+  }).join('') : '<tr><td colspan="5">' + emptyBox(
       f === 'done' ? '还没有完成的待办' : '还没有待办',
       '待办是「某天要做的一件事」；上面的输入框加一条，或点右上角「快记」选择待办。' +
       (sched.length
@@ -11184,7 +11195,7 @@ function todoBody() {
   const schedBox = (state.todoView !== 'board' && f !== 'done' && schedShown.length)
     ? '<div class="card sched-box">' +
         '<div class="sched-head">' + icon('calendar') + '<b>已排期 ' + schedShown.length + ' 条</b>' +
-        '<span class="muted">已交给工作安排，完成情况在「安排」里交代；删掉那条安排就会自动回到待办</span></div>' +
+        '<span class="sched-sub">完成情况在「安排」里交代 · 删掉那条安排会自动回到待办</span></div>' +
         '<div class="sched-list">' + schedRows + '</div></div>'
     : '';
   /* 「未完成」空了但还有已排期的：主表连空态都不出，直接看成已排期那块，
@@ -11192,7 +11203,7 @@ function todoBody() {
   const skipEmptyTable = f === 'open' && !list.length && schedShown.length > 0;
   const tableHtml = skipEmptyTable ? '' :
     '<div class="card" style="overflow-x:auto"><table class="issue-table"><thead><tr>' +
-      '<th>截止日期</th><th>待办</th><th>关联项目</th><th>优先级</th><th>状态</th><th>操作</th>' +
+      '<th>截止日期</th><th>项目 · 待办</th><th>优先级</th><th>状态</th><th>操作</th>' +
       '</tr></thead><tbody>' + rows + '</tbody></table></div>';
   const body = state.todoView === 'board'
     ? todoBoardHtml(boardList)
@@ -13563,8 +13574,9 @@ function issueCardHtml(l) {
   return '<div class="ik-card' + (issueStaleOf(l) && !tk ? ' ik-card-alert' : '') + (tk ? ' ik-card-ticket' : '') +
       '" draggable="true" data-issue-card="' + esc(l.id) + '">' +
     '<div class="ik-top">' +
-      (p ? '<span class="ik-proj"><i class="dot" style="background:' + esc(p.color) + '"></i>' + esc(p.name) + '</span>'
-        : '<span class="ik-proj muted">未关联项目</span>') + topTag + '</div>' +
+      (p ? '<span class="ik-proj" style="--pc:' + esc(p.color || 'var(--primary)') + '" title="关联项目：' + esc(p.name) + '">' +
+            '<i class="dot"></i><span class="ik-proj-name">' + esc(p.name) + '</span></span>'
+        : '<span class="ik-proj is-none" title="这条问题还没挂到项目上，需要时在详情里补">未关联项目</span>') + topTag + '</div>' +
     '<button class="ik-title" data-action="open-issue" data-id="' + esc(l.id) + '">' +
       (tk ? icon('clipboard') : '') + esc(l.title) + '</button>' +
     (tk
@@ -13616,12 +13628,26 @@ function issueBoardBody() {
     '<div class="stat-card"><div class="stat-top"><span>累计跟进</span><span class="stat-ico bg-green">' + icon('check') + '</span></div>' +
       '<div class="stat-value">' + list.reduce((n, l) => n + followCount(l), 0) + '</div><div class="stat-foot">每条问题都按时间留痕</div></div></div>';
   return kpi + issueToolbarHtml() + issueBoardHtml(list) +
-    '<div class="hint-bar">拖动卡片到其他列，或点卡片右下角的圆点，就能改变问题状态并自动追加一条跟进流水；' +
-      '拖到「已解决」会先让你写一句最终结论——关掉一个问题必须有交代，不能靠一次拖拽静默关闭。' +
-      '「待确认」表示处理完或方案已给出，等客户 / 责任人点头；确认 OK 后再移到「已解决」，它本身不算解决。' +
-      '下一步逾期，或超过 ' + STALE_DAYS + ' 天没有新进展会标红；追加跟进时可以给下一步定截止日，到期前与逾期都会主动推送企业微信。解决后仍可重新打开继续跟进。' +
-      (handoffN ? '卡上标着「外部支持单」的 ' + handoffN + ' 条按厂商单状态参与统计：未关闭就是未解决问题，关闭后才算解决；点标题打开的仍是同一条问题详情。' : '') +
-      '外部工单号与厂商跟进直接记在这条问题里，和自己的处理记录共用一条时间线。</div>';
+    '<div class="hint-bar hint-ops">拖动卡片（或点卡片右下角的圆点）就能改状态，并自动留一条跟进流水；关掉问题必须先写一句结论，拖拽不能静默关闭。' +
+    '<details class="hint-more"><summary>看板规则</summary>' +
+      '<p>「待确认」表示处理完或方案已给出，等客户 / 责任人点头；确认 OK 后再移到「已解决」，它本身不算解决。</p>' +
+      '<p>下一步逾期，或超过 ' + STALE_DAYS + ' 天没有新进展会标红；追加跟进时可以给下一步定截止日，到期前与逾期都会主动推送企业微信。解决后仍可重新打开继续跟进。</p>' +
+      (handoffN ? '<p>卡上标着「外部支持单」的 ' + handoffN + ' 条按厂商单状态参与统计：未关闭就是未解决问题，关闭后才算解决；点标题打开的仍是同一条问题详情。</p>' : '') +
+      '<p>外部工单号与厂商跟进直接记在这条问题里，和自己的处理记录共用一条时间线。</p>' +
+    '</details></div>';
+}
+/* 跟进情况列：一行看「催了几次」和「多久没动」。
+   次数做成胶囊（一眼扫到投入了多少轮），时间降为副信息；只有久未跟进才转红并挂「待催办」，
+   不该整格红字喊——那是要人现在动手的信号，不是常态。 */
+function issueFollowCellHtml(l) {
+  const n = followCount(l), d = staleDaysOf(l), stale = issueStaleOf(l), own = ownerLabel(l);
+  return '<div class="follow-cell">' +
+    '<span class="follow-line">' +
+      '<span class="follow-count' + (stale ? ' is-alert' : '') + '">' + (n ? '跟进 ' + n + ' 次' : '尚未跟进') + '</span>' +
+      (stale ? '<span class="tag tag-red" title="下一步逾期或超过 ' + STALE_DAYS + ' 天没有新进展">待催办</span>' : '') +
+    '</span>' +
+    '<span class="follow-when">' + (d === 0 ? '今天更新' : d + ' 天前更新') +
+      (own ? ' · 责任人 ' + esc(own) : '') + '</span></div>';
 }
 function issueListBody() {
   const base = issueBoardFiltered();
@@ -13663,11 +13689,13 @@ function issueListBody() {
       (l.detail ? '<div class="issue-detail">' + leftoverRegDetailHtml(l, { clip: 160 }) + '</div>' : '') +
       (last && last.text ? lastUpdateLine(last, esc(tlClip(mdText(last.text), 120))) : '') +
       (l.solution ? '<div class="solution-box">最终结论：' + esc(tlClip(mdText(l.solution), 120)) + '</div>' : '') + '</td>' +
-      '<td style="width:150px">' + esc(p ? p.name : '未关联项目') + '</td>' +
+      '<td style="width:132px">' + (p
+        ? '<span class="td-proj" title="关联项目：' + esc(p.name) + '">' + icon('folder') +
+          '<span class="td-proj-name">' + esc(p.name) + '</span></span>'
+        : '<button type="button" class="td-proj is-none" data-action="edit-log" data-id="' + esc(l.id) +
+          '" title="还没关联项目，点开补上"><span class="td-proj-name">未关联项目</span><i class="td-proj-plus">+</i></button>') + '</td>' +
       '<td style="width:82px">' + logStatusTag(l) + '</td>' +
-      '<td style="width:136px"><div class="follow-cell">' + followBadge(l) +
-        (ownerLabel(l) ? '<span class="cell-sub">责任人 ' + esc(ownerLabel(l)) + '</span>' : '') +
-        (issueStaleOf(l) ? '<span class="tag tag-red">待催办</span>' : '') + '</div></td>' +
+      '<td style="width:150px">' + issueFollowCellHtml(l) + '</td>' +
       '<td style="width:132px;white-space:nowrap">' +
         '<button class="btn btn-sm" data-action="open-issue" data-id="' + esc(l.id) + '"' + (logOpen(l) ? ' data-follow="1"' : '') + '>' + logActLabel(l) + '</button>' +
         (logOpen(l) ? '<button class="icon-btn" data-action="resolve-log" data-id="' + esc(l.id) + '" title="关闭并写结论">' + icon('check') + '</button>' : '') +
@@ -13676,7 +13704,7 @@ function issueListBody() {
           '" title="更多：排到工作安排、编辑原始记录、删除">' + icon('more') + '</button></td></tr>';
   }).join('') : '<tr><td colspan="6">' + emptyBox('暂无符合条件的问题', '有新的问题登记后会出现在这里；需要厂商跟进的，在问题详情里把形态改成「外部支持单」即可') + '</td></tr>';
   return issueToolbarHtml(seg) +
-    '<div class="card" style="overflow-x:auto"><table class="issue-table"><thead><tr>' +
+    '<div class="card" style="overflow-x:auto"><table class="issue-table ops-table"><thead><tr>' +
       '<th>登记日期</th><th>问题 / 最近进展</th><th>关联项目</th><th>状态</th><th>跟进情况</th><th>操作</th>' +
       '</tr></thead><tbody>' + rows + '</tbody></table></div>';
 }

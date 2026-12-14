@@ -376,9 +376,17 @@ function cleanup() {
     check(back.status === 'open' && back.cta && back.upload, '重新打开后跟进入口与上传入口恢复：' + JSON.stringify(back));
 
     /* 归档页的按钮也不再承诺「追加」 */
-    await ev(`closeModal(); state.view = 'issues'; state.issueTab = 'archive'; render()`);
+    /* 归档页已并到「问题跟进 → 问题归档」，按钮容器是 .archive-acts（旧断言还在找 .archive-foot）。
+       上一步把 d1 重新打开了，归档只收已解决的，这里先关回去再验按钮文案。 */
+    await ev(`closeModal(); state.view = 'ops'; state.opsTab = 'archive';
+      /* 造一条独立的已解决问题：别把正在跟的那条改成已解决，后面的「进行中」断言还要用 */
+      const any = DATA.logs.find(x => isIssue(x));
+      if (any) DATA.logs.push(Object.assign({}, any, { id: 'archcopy', title: '归档入口文案', status: 'resolved',
+        solution: '测试关闭', resolvedAt: Date.now(), updates: [], planIds: [] }));
+      state.archiveProject = 'all'; state.archiveYear = 'all'; state.archiveKeyword = '';
+      render()`);
     const arch = await ev(`(() => {
-      const btn = Array.from(document.querySelectorAll('.archive-foot [data-action="open-issue"]')).map(b => b.textContent.trim());
+      const btn = Array.from(document.querySelectorAll('.archive-acts [data-action="open-issue"]')).map(b => b.textContent.trim());
       return btn;
     })()`);
     check(arch.length > 0 && arch.every(t => t === '查看留档'), '归档页入口写「查看留档」而不是「查看 / 追加留档」：' + JSON.stringify(arch));
