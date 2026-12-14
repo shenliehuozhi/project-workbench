@@ -1,0 +1,650 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="daylight">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>项目档案 · 常驻主从原型</title>
+<style>
+:root{
+  color-scheme:light;
+  --sidebar-bg:#EEF2F8;
+  --bg:color-mix(in srgb,var(--sidebar-bg) 42%,#fff);
+  --surface:#fff;
+  --surface-2:color-mix(in srgb,var(--sidebar-bg) 36%,#fff);
+  --border:color-mix(in srgb,var(--sidebar-bg) 42%,#dfe4ec);
+  --border-strong:color-mix(in srgb,var(--sidebar-bg) 30%,#cdd5e2);
+  --text:#1b2537; --text-2:#4a566b; --muted:#8792a6;
+  --primary:#2D7FF9; --primary-dark:color-mix(in srgb,var(--primary) 82%,#000);
+  --primary-soft:color-mix(in srgb,var(--primary) 13%,#fff);
+  --nav-hover:color-mix(in srgb,var(--primary) 7%,transparent);
+  --green:#169c63; --green-soft:color-mix(in srgb,var(--green) 12%,#fff);
+  --orange:#e79420; --orange-soft:color-mix(in srgb,var(--orange) 14%,#fff);
+  --orange-ink:color-mix(in srgb,var(--orange) 74%,#000);
+  --red:#e05252; --red-soft:color-mix(in srgb,var(--red) 11%,#fff);
+  --purple:#7a5ad9; --purple-soft:color-mix(in srgb,var(--purple) 12%,#fff);
+  --chip-bg:#eef1f6; --chip-ink:#6b778c;
+  --shadow-sm:0 1px 2px rgba(24,39,75,.05),0 2px 8px rgba(24,39,75,.04);
+  --radius:12px;
+}
+html[data-theme="midnight"]{
+  color-scheme:dark;
+  --sidebar-bg:#131c2e;
+  --bg:#0b1120;
+  --surface:#162033;
+  --surface-2:#1b263b;
+  --border:#24304a; --border-strong:#2f3c59;
+  --text:#e6edf7; --text-2:#b6c2d6; --muted:#7d8ba5;
+  --primary:#4d95ff; --primary-dark:#6aa8ff;
+  --primary-soft:#1b2b47;
+  --nav-hover:rgba(77,149,255,.12);
+  --green:#2ec98a; --green-soft:#13362a;
+  --orange:#f0a63c; --orange-soft:#3a2b13; --orange-ink:#f5bd70;
+  --red:#f06a6a; --red-soft:#3a1c1c;
+  --purple:#a48bff; --purple-soft:#251f45;
+  --chip-bg:#1e2940; --chip-ink:#9aa8c0;
+  --shadow-sm:0 1px 3px rgba(0,0,0,.3);
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--text);font-size:13.5px;line-height:1.55;
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;
+  -webkit-font-smoothing:antialiased;overflow:hidden}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:transparent}
+input{font:inherit;color:inherit}
+h1,p{margin:0}
+svg{width:15px;height:15px;flex:0 0 auto}
+:focus-visible{outline:2px solid color-mix(in srgb,var(--primary) 55%,transparent);outline-offset:2px}
+
+/* ===== 原型控制条（非产品 UI） ===== */
+.ctrl{height:48px;display:flex;align-items:center;gap:16px;padding:0 16px;overflow-x:auto;
+  background:#10192b;color:#c7d3e6;font-size:12px;border-bottom:1px solid #22304a;white-space:nowrap}
+.ctrl b{color:#fff;font-weight:600}
+.ctrl .grp{display:flex;align-items:center;gap:6px}
+.ctrl .grp>span{opacity:.55}
+.seg{display:inline-flex;border:1px solid #2b3b58;border-radius:8px;overflow:hidden}
+.seg button{color:#a9bad4;padding:4px 10px;font-size:12px}
+.seg button+button{border-left:1px solid #2b3b58}
+.seg button.on{background:#2D7FF9;color:#fff}
+.ctrl .mini{height:26px;padding:0 9px;border:1px solid #2b3b58;border-radius:7px;color:#a9bad4;font-size:12px}
+.ctrl .mini:hover{border-color:#2D7FF9;color:#fff}
+.ctrl .hint{margin-left:auto;opacity:.5;font-size:11px}
+
+/* ===== 外壳 ===== */
+.app{display:grid;grid-template-columns:224px minmax(0,1fr);height:calc(100vh - 48px);overflow:hidden}
+.sidebar{background:var(--sidebar-bg);border-right:1px solid var(--border);
+  display:flex;flex-direction:column;padding:18px 14px 14px;overflow-y:auto}
+.brand{display:flex;align-items:center;gap:11px;padding:2px 8px 18px}
+.brand-mark{width:34px;height:34px;border-radius:10px;overflow:hidden;flex:0 0 auto;background:#12101a;
+  box-shadow:0 3px 10px rgba(10,8,20,.35),inset 0 0 0 1px rgba(255,255,255,.07)}
+.brand-mark img{display:block;width:100%;height:100%;object-fit:contain}
+.brand-name{font-size:14.5px;font-weight:700;letter-spacing:.2px}
+.brand-sub{font-size:10.5px;color:var(--muted);letter-spacing:.6px}
+.nav{display:flex;flex-direction:column;gap:2px}
+.nav-item{display:flex;align-items:center;gap:10px;width:100%;padding:9px 11px;border-radius:9px;
+  color:var(--text-2);text-align:left;transition:.15s}
+.nav-item:hover{background:var(--nav-hover);color:var(--text)}
+.nav-item.active{background:var(--primary-soft);color:var(--primary-dark);font-weight:600}
+.nav-item .ico{display:inline-flex;color:currentColor;opacity:.85}
+.nav-badge{margin-left:auto;min-width:17px;height:17px;padding:0 5px;border-radius:9px;background:var(--red);
+  color:#fff;font-size:10.5px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;line-height:1}
+.sidebar-foot{margin-top:auto;padding-top:16px}
+.theme-entry{display:flex;align-items:center;gap:9px;width:100%;padding:9px 11px;border-radius:9px;color:var(--text-2)}
+.theme-entry:hover{background:var(--nav-hover);color:var(--text)}
+.te-dots{margin-left:auto;display:flex;gap:3px}
+.te-dots i{width:8px;height:8px;border-radius:50%;display:block}
+.side-card{margin-top:12px;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius);padding:11px 12px}
+.side-card-title{font-size:11.5px;font-weight:700;color:var(--text-2);margin-bottom:7px}
+.side-stat{display:flex;justify-content:space-between;align-items:baseline;font-size:11.5px;color:var(--muted);padding:2px 0}
+.side-stat b{font-size:14px;color:var(--text);font-weight:700}
+.side-bar{height:5px;border-radius:4px;background:var(--border);overflow:hidden;margin:8px 0 2px}
+.side-bar>i{display:block;height:100%;background:var(--primary);border-radius:4px}
+
+.main{display:flex;flex-direction:column;min-width:0;overflow:hidden}
+.topbar{min-height:72px;flex:0 0 auto;background:var(--surface);border-bottom:1px solid var(--border);
+  display:flex;align-items:center;justify-content:space-between;padding:8px 24px;gap:18px}
+.topbar h1{font-size:18px;font-weight:700;letter-spacing:.2px}
+.topbar p{font-size:11.5px;color:var(--muted);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.top-actions{display:flex;align-items:center;gap:6px;flex:0 1 auto;min-width:0;flex-wrap:wrap;justify-content:flex-end}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 12px;border-radius:8px;
+  border:1px solid var(--border-strong);background:var(--surface);color:var(--text-2);font-weight:500;transition:.15s;white-space:nowrap}
+.btn:hover{border-color:var(--primary);color:var(--primary);background:var(--primary-soft)}
+.btn svg{width:14px;height:14px}
+.btn-primary{background:var(--primary);border-color:var(--primary);color:#fff;box-shadow:0 3px 9px color-mix(in srgb,var(--primary) 28%,transparent)}
+.btn-primary:hover{background:var(--primary-dark);border-color:var(--primary-dark);color:#fff}
+.btn-sm{height:28px;padding:0 10px;font-size:12px;border-radius:7px}
+.btn-sm svg{width:13px;height:13px}
+
+.content{flex:1;min-height:0;padding:16px 20px 0;display:flex;flex-direction:column;overflow:hidden}
+.content-inner{flex:1;min-height:0;width:100%;margin:0 auto;display:flex;flex-direction:column;transition:max-width .22s ease}
+
+/* ===== 项目页：常驻主从 ===== */
+.project-layout{flex:1;min-height:0;display:grid;
+  grid-template-columns:var(--pw-user,300px) 7px minmax(0,1fr);align-items:stretch}
+.project-layout.is-collapsed{grid-template-columns:56px 7px minmax(0,1fr)}
+.project-layout.legacy{grid-template-columns:minmax(0,1fr)}
+.project-layout.legacy .pl-resizer{display:none}
+.project-layout.legacy .pl-collapse{display:none}
+.project-layout.legacy.show-list .pl-detail{display:none}
+.project-layout.legacy.show-detail .project-list{display:none}
+.project-layout.legacy .pl-items{padding:0 12px 12px}
+.pl-item-note{display:none;padding:0 12px 9px;font-size:11px;color:var(--muted)}
+.project-layout.legacy .pl-item-note{display:block}
+.legacy-back{display:none;margin-bottom:12px}
+.project-layout.legacy.show-detail .legacy-back{display:flex}
+
+.project-list{min-height:0;display:flex;flex-direction:column;background:var(--surface);
+  border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow-sm);overflow:hidden}
+.pl-head{flex:0 0 auto;display:flex;align-items:center;gap:6px;padding:10px 10px 8px}
+.pl-search{flex:1;min-width:0;height:30px;border:1px solid var(--border);border-radius:8px;background:var(--surface-2);
+  padding:0 9px;font-size:12px;color:var(--text)}
+.pl-search::placeholder{color:var(--muted)}
+.pl-search:focus{outline:none;border-color:var(--primary);background:var(--surface);box-shadow:0 0 0 3px color-mix(in srgb,var(--primary) 12%,transparent)}
+.pl-collapse{width:28px;height:30px;flex:0 0 auto;border:1px solid var(--border);border-radius:7px;
+  display:inline-flex;align-items:center;justify-content:center;color:var(--muted);background:var(--surface)}
+.pl-collapse:hover{color:var(--primary);border-color:var(--primary);background:var(--primary-soft)}
+.pl-filters{flex:0 0 auto;display:flex;gap:5px;padding:0 10px 9px;flex-wrap:wrap}
+.pl-chip{height:23px;padding:0 9px;border-radius:999px;border:1px solid var(--border);color:var(--muted);
+  font-size:11.5px;background:transparent}
+.pl-chip:hover{border-color:var(--border-strong);color:var(--text-2)}
+.pl-chip.on{border-color:var(--primary);background:var(--primary-soft);color:var(--primary-dark);font-weight:600}
+.pl-items{flex:1;min-height:0;overflow-y:auto;padding:0 8px 8px;display:flex;flex-direction:column;gap:6px}
+.pl-foot{flex:0 0 auto;border-top:1px solid var(--border);padding:7px 12px;font-size:11px;color:var(--muted)}
+.pl-empty{padding:28px 12px;text-align:center;color:var(--muted);font-size:12px}
+
+.proj-item{border:1px solid var(--border);border-radius:9px;padding:10px 11px;background:var(--surface);
+  cursor:pointer;transition:.15s;text-align:left;width:100%}
+.proj-item:hover{border-color:var(--border-strong);background:var(--surface-2)}
+.proj-item.active{border-color:var(--primary);background:var(--primary-soft);box-shadow:0 0 0 2px color-mix(in srgb,var(--primary) 14%,transparent)}
+.proj-item-top{display:flex;align-items:center;gap:7px}
+.dot{width:7px;height:7px;border-radius:50%;display:inline-block;flex:0 0 auto}
+.proj-item-name{font-size:13px;font-weight:700;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.proj-item-code{font-size:11px;color:var(--text-2);margin-top:5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.proj-item-client{font-size:11px;color:var(--muted);margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.proj-item-foot{display:flex;align-items:center;gap:7px;margin-top:8px}
+.mini-track{flex:1;height:5px;background:var(--chip-bg);border-radius:4px;overflow:hidden}
+.mini-track>i{display:block;height:100%;border-radius:4px}
+.proj-item-pct{font-size:10.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+
+.project-layout.is-collapsed .pl-head{padding:10px 0;justify-content:center}
+.project-layout.is-collapsed .pl-search,
+.project-layout.is-collapsed .pl-filters,
+.project-layout.is-collapsed .pl-foot{display:none}
+.project-layout.is-collapsed .pl-items{padding:0 6px 8px;gap:6px;align-items:center}
+.project-layout.is-collapsed .proj-item{width:38px;height:38px;padding:0;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.project-layout.is-collapsed .proj-item-top{gap:0;justify-content:center;min-width:0}
+.project-layout.is-collapsed .proj-item .dot{width:12px;height:12px}
+.project-layout.is-collapsed .proj-item-name,
+.project-layout.is-collapsed .proj-item .tag,
+.project-layout.is-collapsed .proj-item-code,
+.project-layout.is-collapsed .proj-item-client,
+.project-layout.is-collapsed .proj-item-foot{display:none}
+
+.pl-resizer{position:relative;cursor:col-resize;touch-action:none}
+.pl-resizer::before{content:"";position:absolute;left:3px;top:6px;bottom:6px;width:2px;border-radius:2px;
+  background:var(--border);transition:background .15s}
+.pl-resizer:hover::before,.pl-resizer.dragging::before{background:var(--primary)}
+.pl-resizer:focus-visible::before{background:var(--primary)}
+body.resizing{cursor:col-resize;user-select:none}
+
+.pl-detail{min-height:0;overflow-y:auto;padding:0 2px 20px;container-type:inline-size}
+
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow-sm)}
+.panel{padding:16px 18px}
+.panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
+.panel-title{font-size:14px;font-weight:700}
+.section-desc{font-size:11.5px;color:var(--muted)}
+.tag{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap}
+.tag-blue{background:var(--primary-soft);color:var(--primary-dark)}
+.tag-green{background:var(--green-soft);color:var(--green)}
+.tag-orange{background:var(--orange-soft);color:var(--orange-ink)}
+.tag-gray{background:var(--chip-bg);color:var(--chip-ink)}
+.tag-purple{background:var(--purple-soft);color:var(--purple)}
+
+.detail-head{padding:18px 20px;margin-bottom:14px}
+.detail-title-row{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.detail-name{font-size:19px;font-weight:700;display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.detail-name .dot{width:10px;height:10px}
+.detail-code{font-size:11.5px;color:var(--muted);margin-top:5px}
+.detail-actions{display:flex;gap:6px;flex-wrap:wrap}
+.detail-progress{margin-top:16px}
+.progress-meta{display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted);margin-bottom:6px}
+.progress-meta b{color:var(--text);font-weight:700;font-variant-numeric:tabular-nums}
+.progress-line{height:9px;background:var(--chip-bg);border-radius:6px;overflow:hidden}
+.progress-line>i{display:block;height:100%;border-radius:6px;transition:width .3s}
+
+.pd-grid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(280px,.85fr);gap:14px;align-items:start}
+.pd-side{display:flex;flex-direction:column;gap:14px;min-width:0}
+.info-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 22px}
+.info-item{display:flex;gap:10px;padding:9px 0;border-bottom:1px solid var(--border);font-size:12.5px;min-width:0}
+.info-item:nth-last-child(2){border-bottom:0}
+.info-label{color:var(--muted);flex:0 0 74px}
+.info-value{color:var(--text);word-break:break-word;flex:1;min-width:0}
+.info-full{grid-column:1/-1}
+.muted{color:var(--muted)}
+
+.member{display:flex;align-items:center;gap:9px;padding:7px 0;border-bottom:1px solid var(--border)}
+.member:last-child{border-bottom:0}
+.avatar{width:28px;height:28px;border-radius:9px;flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;
+  background:var(--primary-soft);color:var(--primary-dark);font-size:12px;font-weight:700}
+.member-main{flex:1;min-width:0}
+.member-name{font-size:12.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.member-role{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kpi-row{display:flex;align-items:baseline;justify-content:space-between;padding:6px 0;font-size:12.5px;color:var(--text-2)}
+.kpi-row b{font-size:16px;font-weight:700;color:var(--text);font-variant-numeric:tabular-nums}
+.kpi-row.warn b{color:var(--orange-ink)}
+
+.pd-timeline{margin-top:14px}
+.tl-row{display:flex;gap:11px;padding:9px 0;border-bottom:1px solid var(--border);font-size:12.5px;align-items:flex-start}
+.tl-row:last-child{border-bottom:0}
+.tl-date{flex:0 0 62px;color:var(--muted);font-variant-numeric:tabular-nums;font-size:11.5px;padding-top:1px}
+.tl-tag{flex:0 0 auto}
+.tl-text{flex:1;min-width:0;color:var(--text-2)}
+
+@container (max-width:820px){
+  .pd-grid{grid-template-columns:1fr}
+  .detail-actions .btn{flex:1 1 auto}
+}
+@container (max-width:560px){
+  .info-grid{grid-template-columns:1fr}
+  .info-item:nth-last-child(2){border-bottom:1px solid var(--border)}
+}
+</style>
+</head>
+<body>
+
+<div class="ctrl">
+  <span><b>项目档案 · 常驻主从原型</b></span>
+  <div class="grp"><span>布局</span>
+    <div class="seg" id="segL">
+      <button data-l="master" class="on">常驻主从</button>
+      <button data-l="legacy">现在的两段式</button>
+    </div>
+  </div>
+  <div class="grp"><span>内容宽度</span>
+    <div class="seg" id="segW">
+      <button data-w="900">窄 900</button>
+      <button data-w="1180" class="on">定宽 1180</button>
+      <button data-w="0">满宽</button>
+    </div>
+  </div>
+  <div class="grp"><span>左栏</span>
+    <span id="pwLabel" style="opacity:1;color:#fff;font-variant-numeric:tabular-nums">300px</span>
+    <button class="mini" id="btnCollapse">折叠</button>
+    <button class="mini" id="btnReset">复位 300</button>
+  </div>
+  <div class="grp"><span>主题</span>
+    <div class="seg" id="segT">
+      <button data-t="daylight" class="on">日光</button>
+      <button data-t="midnight">午夜</button>
+    </div>
+  </div>
+  <span class="hint">拖中间分隔条改宽度 · 双击复位 · 聚焦后 ←→ 微调 24px · 宽度会记住</span>
+</div>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-grid" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></g></symbol>
+  <symbol id="i-cal" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3.5" y="5" width="17" height="16" rx="2.5"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/></g></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h3.6l2 2h7.4a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="9.5" cy="8.5" r="3.2"/><path d="M3.5 20c0-3.2 2.7-5.8 6-5.8s6 2.6 6 5.8"/><circle cx="17.5" cy="9" r="2.4"/><path d="M20.5 19.6c0-2.3-1.3-4.2-3.2-5"/></g></symbol>
+  <symbol id="i-box" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 3.2l8.3 4.6v8.4L12 20.8 3.7 16.2V7.8z"/><path d="M3.7 7.8L12 12.4l8.3-4.6M12 12.4v8.4"/></g></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="8.4"/><path d="M8.2 12.4l2.6 2.6 5-5.2"/></g></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 4.2l8.6 15.2H3.4z"/><path d="M12 9.6v4.6"/><circle cx="12" cy="17" r=".9" fill="currentColor" stroke="none"/></g></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 5.4A2.4 2.4 0 0 1 6.4 3H20v18H6.4A2.4 2.4 0 0 1 4 18.6z"/><path d="M8 3v18"/></g></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6"><path d="M10.4 13.6a3.6 3.6 0 0 0 5.1 0l2.4-2.4a3.6 3.6 0 0 0-5.1-5.1l-1.2 1.2"/><path d="M13.6 10.4a3.6 3.6 0 0 0-5.1 0l-2.4 2.4a3.6 3.6 0 0 0 5.1 5.1l1.2-1.2"/></g></symbol>
+  <symbol id="i-receipt" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 3.4h12v17l-2.4-1.6-1.8 1.6-1.8-1.6-1.8 1.6-1.8-1.6L6 20.4z"/><path d="M9.4 8.4h5.2M9.4 12.4h5.2"/></g></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6.4 3.4h7.4l3.8 3.8v13.4H6.4z"/><path d="M13.6 3.4v4.2h4"/></g></symbol>
+  <symbol id="i-db" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6"><ellipse cx="12" cy="6.2" rx="7.6" ry="2.9"/><path d="M4.4 6.2v11.6c0 1.6 3.4 2.9 7.6 2.9s7.6-1.3 7.6-2.9V6.2"/><path d="M4.4 12c0 1.6 3.4 2.9 7.6 2.9s7.6-1.3 7.6-2.9"/></g></symbol>
+  <symbol id="i-palette" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 20.5a8.5 8.5 0 1 1 8.5-8.5c0 2-1.6 3.2-3.4 3.2h-1.6a2 2 0 0 0-1.4 3.4c.5.6.5 1.9-2.1 1.9z"/><circle cx="8.4" cy="9.4" r="1"/><circle cx="12" cy="7.4" r="1"/><circle cx="15.6" cy="9.4" r="1"/></g></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10.8" cy="10.8" r="6.4"/><path d="M15.6 15.6l4 4"/></g></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5.5v13M5.5 12h13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6"><rect x="8.4" y="8.4" width="11.2" height="11.2" rx="2"/><path d="M15.6 5.4H6.4a2 2 0 0 0-2 2v9.2"/></g></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4.4 19.6h3.2l9.6-9.6-3.2-3.2-9.6 9.6z"/><path d="M14 6.8l3.2 3.2"/></g></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="M14.5 6.5L9 12l5.5 5.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="M9.5 6.5L15 12l-5.5 5.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+</svg>
+
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark"><img src="../favicon.svg" alt=""></div>
+      <div>
+        <div class="brand-name">项目工作台</div>
+        <div class="brand-sub">PROJECT WORKBENCH</div>
+      </div>
+    </div>
+    <nav class="nav">
+      <button class="nav-item"><span class="ico"><svg><use href="#i-grid"/></svg></span><span>工作概览</span></button>
+      <button class="nav-item"><span class="ico"><svg><use href="#i-cal"/></svg></span><span>工作安排</span></button>
+      <button class="nav-item active"><span class="ico"><svg><use href="#i-folder"/></svg></span><span>项目档案</span></button>
+      <button class="nav-item"><span class="ico"><svg><use href="#i-users"/></svg></span><span>人员档案</span></button>
+      <button class="nav-item"><span class="ico"><svg><use href="#i-box"/></svg></span><span>资产台账</span><span class="nav-badge">3</span></button>
+      <button class="nav-item"><span class="ico"><svg><use href="#i-check"/></svg></span><span>待办备忘</span><span class="nav-badge">5</span></button>
+      <button class="nav-item"><span class="ico"><svg><use href="#i-alert"/></svg></span><span>问题跟进</span><span class="nav-badge">2</span></button>
+      <button class="nav-item"><span class="ico"><svg><use href="#i-book"/></svg></span><span>知识库</span></button>
+      <button class="nav-item"><span class="ico"><svg><use href="#i-link"/></svg></span><span>常用资源</span></button>
+      <button class="nav-item"><span class="ico"><svg><use href="#i-receipt"/></svg></span><span>报销跟踪</span></button>
+      <button class="nav-item"><span class="ico"><svg><use href="#i-file"/></svg></span><span>文件中心</span></button>
+      <button class="nav-item"><span class="ico"><svg><use href="#i-db"/></svg></span><span>数据管理</span></button>
+    </nav>
+    <div class="sidebar-foot">
+      <button class="theme-entry"><span class="ico"><svg><use href="#i-palette"/></svg></span><span>外观主题</span>
+        <span class="te-dots"><i style="background:#0B1120"></i><i style="background:#2D7FF9"></i><i style="background:#19C083"></i></span>
+      </button>
+      <div class="side-card">
+        <div class="side-card-title">本周节奏</div>
+        <div class="side-stat"><span>已安排</span><b>18</b></div>
+        <div class="side-stat"><span>已完成</span><b>11</b></div>
+        <div class="side-bar"><i style="width:61%"></i></div>
+      </div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="topbar-left">
+        <h1>项目档案</h1>
+        <p id="pageSub">客户 · 编号 · 人员 · 进度，一屏看过</p>
+      </div>
+      <div class="top-actions">
+        <button class="btn btn-sm"><svg><use href="#i-search"/></svg>切换项目</button>
+        <button class="btn btn-sm" id="btnBack"><svg><use href="#i-left"/></svg>返回表格</button>
+        <button class="btn btn-sm btn-primary"><svg><use href="#i-plus"/></svg>新建项目档案</button>
+      </div>
+    </header>
+
+    <section class="content">
+      <div class="content-inner" id="inner">
+        <div class="project-layout" id="pl">
+          <aside class="project-list">
+            <div class="pl-head">
+              <input class="pl-search" id="plSearch" type="search" placeholder="搜索名称 / 编号 / 经理 / 客户" aria-label="搜索项目">
+              <button class="pl-collapse" id="btnC" title="收起项目栏（保留图标条）" aria-label="收起项目栏"><svg><use href="#i-left"/></svg></button>
+            </div>
+            <div class="pl-filters" id="plFilters">
+              <button class="pl-chip on" data-f="all">全部</button>
+              <button class="pl-chip" data-f="实施中">实施中</button>
+              <button class="pl-chip" data-f="维保中">维保中</button>
+              <button class="pl-chip" data-f="已完工">已完工</button>
+            </div>
+            <div class="pl-item-note">点一条进入详情，列表会被整页替换</div>
+            <div class="pl-items" id="plItems"></div>
+            <div class="pl-foot" id="plFoot"></div>
+          </aside>
+          <div class="pl-resizer" id="plResizer" role="separator" aria-orientation="vertical"
+               aria-label="调整项目栏宽度" aria-valuemin="240" aria-valuemax="520" tabindex="0" title="拖动调宽，双击复位"></div>
+          <section class="pl-detail" id="plDetail" aria-label="项目详情"></section>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script>
+const PROJECTS = [
+  { id:'p1', name:'广州地铁 3 号线闸机改造', code:'GZ-MT-2026-018', mgr:'陈志强', client:'广州地铁集团',
+    status:'实施中', color:'#2D7FF9', progress:62, done:9, total:14,
+    addr:'广州市天河区体育西路站至番禺广场站，共 12 个站点', start:'2026-03-04', due:'2026-09-30',
+    service:'2026-10-01 → 2027-09-30',
+    members:[['陈志强','项目经理'],['李慧','现场实施'],['周文斌','硬件工程师'],['黄敏','资料员']],
+    kpi:[['工作安排',14],['待办问题',2],['关联设备',3],['即将到期',1]],
+    tl:[['12-06','安排','番禺广场站闸机组网联调完成，回传数据正常'],
+        ['12-03','问题','3 号口闸机读卡偶发超时，已替换读头，观察中'],
+        ['11-28','交付物','站点施工记录表已上传，共 12 份']] },
+  { id:'p2', name:'白云机场 T2 行李系统维保', code:'BY-AP-2025-104', mgr:'李慧', client:'白云国际机场股份',
+    status:'维保中', color:'#19C083', progress:88, done:22, total:25,
+    addr:'广州市花都区机场 T2 航站楼行李分拣区', start:'2025-06-12', due:'2026-12-31',
+    service:'2026-01-01 → 2026-12-31',
+    members:[['李慧','项目经理'],['陈志强','技术支持'],['吴健','驻场工程师']],
+    kpi:[['维保工单',25],['待办问题',1],['关联设备',18],['即将到期',2]],
+    tl:[['12-08','安排','本月第二次例行巡检，皮带张紧度全部合格'],
+        ['12-02','设备','B 区 3 号分拣机更换光电传感器，已恢复正常'],
+        ['11-25','维保','年度维保报告初稿完成，待客户确认']] },
+  { id:'p3', name:'深圳北站 客流分析平台', code:'SZ-NZ-2026-007', mgr:'周文斌', client:'深圳地铁运营',
+    status:'实施中', color:'#7C6BFF', progress:35, done:5, total:14,
+    addr:'深圳市龙华区深圳北站东广场指挥中心', start:'2026-04-18', due:'2026-11-15',
+    service:'未设置',
+    members:[['周文斌','项目经理'],['黄敏','数据分析'],['林嘉','前端开发']],
+    kpi:[['工作安排',14],['待办问题',4],['关联设备',2],['即将到期',0]],
+    tl:[['12-07','安排','客流热力图接口联调，等待客户开放数据权限'],
+        ['12-01','问题','历史数据缺失 3 个月，需客户补传'],
+        ['11-20','文档','平台概要设计通过评审']] },
+  { id:'p4', name:'佛山顺德 政务大厅叫号系统', code:'FS-SD-2025-233', mgr:'黄敏', client:'顺德区政数局',
+    status:'已完工', color:'#e79420', progress:100, done:11, total:11,
+    addr:'佛山市顺德区行政服务中心 A 座 1-3 层', start:'2025-08-06', due:'2026-01-20',
+    service:'2026-02-01 → 2027-01-31',
+    members:[['黄敏','项目经理'],['吴健','实施工程师']],
+    kpi:[['工作安排',11],['待办问题',0],['关联设备',9],['即将到期',0]],
+    tl:[['12-05','交付','终验报告双方签字，项目转入维保期'],
+        ['11-30','文档','竣工资料归档完成'],
+        ['11-18','安排','三层叫号屏点位调整并复测']] },
+  { id:'p5', name:'东莞松山湖 园区一卡通', code:'DG-SSH-2026-041', mgr:'陈志强', client:'松山湖管委会',
+    status:'实施中', color:'#e05252', progress:18, done:2, total:11,
+    addr:'东莞市松山湖园区管委会办公楼及 6 个分中心', start:'2026-09-02', due:'2027-03-31',
+    service:'未设置',
+    members:[['陈志强','项目经理'],['林嘉','售前支持']],
+    kpi:[['工作安排',11],['待办问题',3],['关联设备',0],['即将到期',1]],
+    tl:[['12-04','安排','完成 6 个分中心现场勘点，出点位图'],
+        ['11-26','问题','一卡通与考勤系统对接协议未敲定'],
+        ['11-15','文档','需求确认书已发客户待签']] },
+  { id:'p6', name:'珠海横琴 口岸自助通关', code:'ZH-HQ-2025-076', mgr:'李慧', client:'横琴口岸公司',
+    status:'维保中', color:'#0f8fa0', progress:74, done:17, total:23,
+    addr:'珠海市横琴新区口岸一楼出入境大厅', start:'2025-11-11', due:'2026-10-20',
+    service:'2025-12-01 → 2026-05-31',
+    members:[['李慧','项目经理'],['周文斌','驻场工程师'],['黄敏','资料员']],
+    kpi:[['工作安排',23],['待办问题',2],['关联设备',12],['即将到期',1]],
+    tl:[['12-09','安排','自助通道 4 台设备季度保养完成'],
+        ['12-02','问题','2 号通道指纹模块识别率偏低，已报修'],
+        ['11-22','设备','新增 2 台自助申报终端并完成联网']] }
+];
+const TONE = { '实施中':'tag-blue', '维保中':'tag-green', '已完工':'tag-gray', '立项中':'tag-orange' };
+
+const $ = (s) => document.querySelector(s);
+const pl = $('#pl'), inner = $('#inner'), items = $('#plItems'), detail = $('#plDetail'),
+      foot = $('#plFoot'), resizer = $('#plResizer'), pwLabel = $('#pwLabel');
+
+const saved = {
+  pw: Number(localStorage.getItem('proto.plw')) || 300,
+  collapsed: localStorage.getItem('proto.plc') === '1',
+  w: Number(localStorage.getItem('proto.cw')) || 1180,
+  theme: localStorage.getItem('proto.theme') || 'daylight'
+};
+let pid = 'p1';
+let kw = '';
+let filter = 'all';
+let mode = localStorage.getItem('proto.mode') || 'master';
+let legacyDetail = false;
+
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function visible(){
+  return PROJECTS.filter(p =>
+    (filter === 'all' || p.status === filter) &&
+    (!kw || [p.name, p.code, p.mgr, p.client].join(' ').toLowerCase().includes(kw.toLowerCase())));
+}
+function renderList(){
+  const list = visible();
+  items.innerHTML = list.length ? list.map(p => `
+    <button class="proj-item${p.id === pid ? ' active' : ''}" data-id="${p.id}" title="${esc(p.name)}">
+      <div class="proj-item-top"><span class="dot" style="background:${p.color}"></span>
+        <span class="proj-item-name">${esc(p.name)}</span>
+        <span class="tag ${TONE[p.status]}">${p.status}</span></div>
+      <div class="proj-item-code">${esc(p.code)} · 经理 ${esc(p.mgr)}</div>
+      <div class="proj-item-client">${esc(p.client)} · 成员 ${p.members.length} 人</div>
+      <div class="proj-item-foot"><div class="mini-track"><i style="width:${p.progress}%;background:${p.color}"></i></div>
+        <span class="proj-item-pct">${p.progress}%</span></div>
+    </button>`).join('')
+    : '<div class="pl-empty">没有匹配的项目<br>换个关键词或筛选项试试</div>';
+  foot.textContent = mode === 'legacy'
+    ? '共 ' + list.length + ' 个 · 点一条进入详情'
+    : '共 ' + list.length + ' 个 · 切换不跳页';
+  if (saved.collapsed) items.querySelectorAll('.proj-item').forEach(b => b.title = PROJECTS.find(p => p.id === b.dataset.id).name);
+}
+function renderDetail(){
+  const p = PROJECTS.find(x => x.id === pid);
+  if (!p) { detail.innerHTML = '<div class="card panel muted" style="padding:36px;text-align:center">左侧选择一个项目档案</div>'; return; }
+  const done = p.kpi[0][1];
+  const info = [
+    ['项目名称', esc(p.name)], ['项目编号', p.code], ['项目经理', esc(p.mgr)], ['客户名称', esc(p.client)],
+    ['项目地址', esc(p.addr)], ['项目状态', `<span class="tag ${TONE[p.status]}">${p.status}</span>`],
+    ['开始日期', p.start], ['预计完成', p.due], ['维保服务期', p.service === '未设置' ? '<span class="muted">未设置</span>' : p.service],
+    ['资料文件夹', '<span class="muted">D:\\项目\\' + esc(p.code) + '</span>']
+  ].map(([k, v]) => `<div class="info-item${k === '项目地址' || k === '资料文件夹' ? ' info-full' : ''}">
+      <span class="info-label">${k}</span><span class="info-value">${v}</span></div>`).join('');
+  detail.innerHTML = `
+    <button class="btn btn-sm legacy-back" id="btnBack2"><svg><use href="#i-left"/></svg>返回表格</button>
+    <div class="card detail-head">
+      <div class="detail-title-row">
+        <div style="min-width:0">
+          <div class="detail-name"><span class="dot" style="background:${p.color}"></span>${esc(p.name)}
+            <span class="tag ${TONE[p.status]}">${p.status}</span></div>
+          <div class="detail-code">${esc(p.code)} · 项目经理 ${esc(p.mgr)} · 客户 ${esc(p.client)}</div>
+        </div>
+        <div class="detail-actions">
+          <button class="btn btn-sm"><svg><use href="#i-copy"/></svg>复制这一条</button>
+          <button class="btn btn-sm"><svg><use href="#i-edit"/></svg>编辑</button>
+          <button class="btn btn-sm btn-primary"><svg><use href="#i-plus"/></svg>加安排</button>
+        </div>
+      </div>
+      <div class="detail-progress">
+        <div class="progress-meta"><span>整体进度（按已完成安排计算）</span>
+          <b>${p.progress}% · ${p.done}/${p.total} 项</b></div>
+        <div class="progress-line"><i style="width:${p.progress}%;background:${p.color}"></i></div>
+      </div>
+    </div>
+    <div class="pd-grid">
+      <div class="card panel">
+        <div class="panel-head"><div class="panel-title">项目档案信息</div>
+          <span class="section-desc">直接点字段可复制</span></div>
+        <div class="info-grid">${info}</div>
+      </div>
+      <div class="pd-side">
+        <div class="card panel">
+          <div class="panel-head"><div class="panel-title">参与人员</div>
+            <span class="section-desc">自动关联 · ${p.members.length} 人</span></div>
+          ${p.members.map(([n, r]) => `<div class="member"><span class="avatar">${n.slice(0,1)}</span>
+            <div class="member-main"><div class="member-name">${n}</div><div class="member-role">${r}</div></div>
+            <span class="tag tag-blue">${r === '项目经理' ? '经理' : '成员'}</span></div>`).join('')}
+        </div>
+        <div class="card panel">
+          <div class="panel-head"><div class="panel-title">关键计数</div></div>
+          ${p.kpi.map(([k, v], i) => `<div class="kpi-row${i === 3 && v > 0 ? ' warn' : ''}"><span>${k}</span><b>${v}</b></div>`).join('')}
+        </div>
+      </div>
+    </div>
+    <div class="card panel pd-timeline">
+      <div class="panel-head"><div class="panel-title">项目时间线</div>
+        <span class="section-desc">安排 · 问题 · 设备 · 交付物</span></div>
+      ${p.tl.map(([d, t, x]) => `<div class="tl-row"><span class="tl-date">${d}</span>
+        <span class="tag tag-gray tl-tag">${t}</span><span class="tl-text">${esc(x)}</span></div>`).join('')}
+    </div>`;
+  $('#pageSub').textContent = '当前：' + p.name + ' · 共 ' + PROJECTS.length + ' 个档案';
+  const b2 = document.getElementById('btnBack2');
+  if (b2) b2.addEventListener('click', backToList);
+}
+
+function applyW(){
+  inner.style.maxWidth = saved.w ? saved.w + 'px' : 'none';
+  document.querySelectorAll('#segW button').forEach(b => b.classList.toggle('on', Number(b.dataset.w) === saved.w));
+}
+function applyPw(){
+  pl.style.setProperty('--pw-user', saved.pw + 'px');
+  pwLabel.textContent = saved.pw + 'px';
+  resizer.setAttribute('aria-valuenow', saved.pw);
+  localStorage.setItem('proto.plw', saved.pw);
+}
+function applyCollapsed(){
+  pl.classList.toggle('is-collapsed', saved.collapsed);
+  $('#btnC').innerHTML = '<svg><use href="#i-' + (saved.collapsed ? 'right' : 'left') + '"/></svg>';
+  $('#btnC').title = saved.collapsed ? '展开项目栏' : '收起项目栏（保留图标条）';
+  $('#btnCollapse').textContent = saved.collapsed ? '展开' : '折叠';
+  localStorage.setItem('proto.plc', saved.collapsed ? '1' : '0');
+}
+
+items.addEventListener('click', e => {
+  const b = e.target.closest('.proj-item');
+  if (!b) return;
+  pid = b.dataset.id;
+  if (mode === 'legacy') legacyDetail = true;
+  renderList();
+  renderDetail();
+  applyMode();
+  detail.scrollTop = 0;
+});
+$('#plSearch').addEventListener('input', e => { kw = e.target.value.trim(); renderList(); });
+$('#plFilters').addEventListener('click', e => {
+  const b = e.target.closest('.pl-chip');
+  if (!b) return;
+  filter = b.dataset.f;
+  document.querySelectorAll('.pl-chip').forEach(x => x.classList.toggle('on', x === b));
+  renderList();
+});
+
+$('#btnC').addEventListener('click', () => { saved.collapsed = !saved.collapsed; applyCollapsed(); });
+$('#btnCollapse').addEventListener('click', () => { saved.collapsed = !saved.collapsed; applyCollapsed(); });
+$('#btnReset').addEventListener('click', () => { saved.pw = 300; applyPw(); });
+
+let drag = null;
+resizer.addEventListener('pointerdown', e => {
+  if (saved.collapsed) return;
+  drag = { x: e.clientX, w: saved.pw };
+  resizer.classList.add('dragging');
+  document.body.classList.add('resizing');
+  resizer.setPointerCapture(e.pointerId);
+});
+resizer.addEventListener('pointermove', e => {
+  if (!drag) return;
+  saved.pw = Math.max(240, Math.min(520, Math.round(drag.w + e.clientX - drag.x)));
+  applyPw();
+});
+function endDrag(e){
+  if (!drag) return;
+  drag = null;
+  resizer.classList.remove('dragging');
+  document.body.classList.remove('resizing');
+  if (e && e.pointerId != null && resizer.hasPointerCapture(e.pointerId)) resizer.releasePointerCapture(e.pointerId);
+}
+resizer.addEventListener('pointerup', endDrag);
+resizer.addEventListener('pointercancel', endDrag);
+resizer.addEventListener('dblclick', () => { saved.pw = 300; applyPw(); });
+resizer.addEventListener('keydown', e => {
+  if (saved.collapsed) return;
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+  e.preventDefault();
+  saved.pw = Math.max(240, Math.min(520, saved.pw + (e.key === 'ArrowRight' ? 24 : -24)));
+  applyPw();
+});
+
+document.querySelectorAll('#segW button').forEach(b => b.addEventListener('click', () => {
+  saved.w = Number(b.dataset.w);
+  localStorage.setItem('proto.cw', saved.w);
+  applyW();
+}));
+document.querySelectorAll('#segT button').forEach(b => b.addEventListener('click', () => {
+  saved.theme = b.dataset.t;
+  document.documentElement.dataset.theme = saved.theme;
+  localStorage.setItem('proto.theme', saved.theme);
+  document.querySelectorAll('#segT button').forEach(x => x.classList.toggle('on', x === b));
+}));
+
+function applyMode(){
+  pl.classList.toggle('legacy', mode === 'legacy');
+  pl.classList.toggle('show-list', mode === 'legacy' && !legacyDetail);
+  pl.classList.toggle('show-detail', mode === 'legacy' && legacyDetail);
+  document.querySelectorAll('#segL button').forEach(b => b.classList.toggle('on', b.dataset.l === mode));
+  $('#btnCollapse').style.display = mode === 'legacy' ? 'none' : '';
+  $('#btnReset').style.display = mode === 'legacy' ? 'none' : '';
+  pwLabel.style.display = mode === 'legacy' ? 'none' : '';
+  localStorage.setItem('proto.mode', mode);
+  renderList();
+}
+function backToList(){ legacyDetail = false; applyMode(); }
+document.querySelectorAll('#segL button').forEach(b => b.addEventListener('click', () => {
+  mode = b.dataset.l; legacyDetail = false; applyMode(); renderDetail();
+}));
+$('#btnBack').addEventListener('click', backToList);
+
+document.documentElement.dataset.theme = saved.theme;
+document.querySelectorAll('#segT button').forEach(x => x.classList.toggle('on', x.dataset.t === saved.theme));
+applyW(); applyPw(); applyCollapsed(); applyMode(); renderDetail();
+</script>
+</body>
+</html>

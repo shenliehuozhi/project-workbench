@@ -522,19 +522,18 @@
           warns.push('明细合计 ' + expenseMoneySafe(itemsSum) + ' 与报销单 ' + expenseMoneySafe(docAmount) +
             ' 差 ' + expenseMoneySafe(Math.abs(itemsSum - docAmount)));
         }
+        /* 跨费用查重和「识别发票」清单共用一套口径，别让两条路给出不同答案 */
         const dupInv = [];
         (f.invoiceNos || []).forEach(code0 => {
           const code = String(code0 || '').trim();
           if (!code) return;
-          const owner = (DATA.expenses || []).find(x =>
-            E().expenseInvoices(x).some(y => String(y.no || '').trim() === code));
-          if (!owner) return;
-          const v = E().expenseInvoices(owner).find(y => String(y.no || '').trim() === code) || {};
-          dupInv.push({ no: code, amount: Number(v.amount) || 0, title: owner.title || '', date: owner.date || '' });
+          const d = typeof expenseInvDupOf === 'function' ? expenseInvDupOf(code, 0, '', '') : null;
+          if (d) dupInv.push({ no: code, amount: d.amount, title: d.title, date: d.date, reportNo: d.reportNo });
         });
         if (dupInv.length) {
           warns.push('有 ' + dupInv.length + ' 张发票的号码以前已经记过：' +
-            dupInv.slice(0, 3).map(d => d.no + '（' + expenseMoneySafe(d.amount) + (d.title ? ' · ' + d.title : '') + '）').join('、') +
+            dupInv.slice(0, 3).map(d => d.no + '（' + expenseMoneySafe(d.amount) +
+              (d.title ? ' · 已在费用「' + d.title + '」' : '') + '）').join('、') +
             (dupInv.length > 3 ? ' 等' : ''));
         }
         window.__expImportWarn = warns;

@@ -67,9 +67,48 @@
     knowledgeDelete(id); return;
   });
 
+  /* 分类筛选：__trash 是「回收站」这个特殊分类，和普通分类互斥 */
   def(['knowledge-cat'], async (__ctx) => {
     const { el } = __ctx;
-    state.knowledgeCat = el.dataset.value || 'all'; render(); return;
+    const v = el.dataset.value || 'all';
+    if (v === '__trash') { state.knowledgeTrash = true; state.knowledgeCat = 'all'; }
+    else { state.knowledgeTrash = false; state.knowledgeCat = v; }
+    state.knowledgeShown = 60;
+    clearTimeout(knowledgeListTimer);
+    render();
+    return;
+  });
+
+  /* 回收站：还原 / 彻底删除 / 清空，三条都只动知识这一块 */
+  def(['knowledge-restore'], async (__ctx) => {
+    const { id } = __ctx;
+    await knowledgeRestore(id); return;
+  });
+
+  def(['knowledge-purge'], async (__ctx) => {
+    const { id } = __ctx;
+    await knowledgePurge(id); return;
+  });
+
+  def(['knowledge-trash-empty'], async (__ctx) => {
+    await knowledgeEmptyTrash(); return;
+  });
+
+  /* 历史版本：看一眼旧版，或直接回滚 */
+  def(['knowledge-rev-open'], async (__ctx) => {
+    const { id } = __ctx;
+    openKnowledgeRevision(id); return;
+  });
+
+  def(['knowledge-rev-restore'], async (__ctx) => {
+    const { id } = __ctx;
+    await knowledgeRestoreRevision(id); return;
+  });
+
+  /* 列表「再显示 60 条」：只加长已展开的条数，不重新查库 */
+  def(['kn-more'], async (__ctx) => {
+    state.knowledgeShown = (Number(state.knowledgeShown) || 60) + 60;
+    refreshKnowledgeList(); return;
   });
 
   /* 已有标签候选：点一下并入输入框，再点一下移除；输入框手输也同步高亮 */
@@ -330,7 +369,7 @@
       updates: [], reopenCount: 0, createdAt: now, updatedAt: now, resolvedAt: null
     };
     DATA.logs.push(l);
-    p.status = 'cancel';                // cancel + cause=handoff，统计里算「已转待办」
+    setPlanStatus(p, 'cancel');         // cancel + cause=handoff 仍算「已转待办」；统一入口会回退「排期即结案」的待办
     p.carryTo = '';
     f.cause = 'handoff';
     f.causeNote = f.causeNote || '转成待办，等有空再排';
@@ -499,10 +538,7 @@
       const l = DATA.logs.find(x => x.id === id);
       const date = l ? l.date : null;
       const wasDaily = !document.getElementById('modalLayer').hidden && document.querySelector('#formLog');
-      DATA.logs = DATA.logs.filter(x => x.id !== id);
-      DATA.plans.forEach(p => {
-        if ((p.issueIds || []).indexOf(id) >= 0) p.issueIds = p.issueIds.filter(x => x !== id);
-      });
+      removeLogCleanup(id);   // 摘安排上的关联 / followIssueId / 附件链接，别留孤儿引用
       save();
       if (wasDaily && date) openDailyModal(date); else { closeModal(); render(); }
       toast('记录已删除');

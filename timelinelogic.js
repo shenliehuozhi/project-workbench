@@ -17,6 +17,15 @@
     const t = String(s || '').replace(/\s+/g, ' ').trim();
     return t.length > n ? t.slice(0, n) + '…' : t;
   };
+  /* 安排的「工作总结 / 现场情况」是 Markdown（截图、引用块、列表、加粗都用得上）。
+     时间线条目只留一行纯文本：图片与链接地址整段去掉，只保留读得懂的字。 */
+  const plainNote = s => String(s || '')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^\s{0,3}>\s?/gm, '')
+    .replace(/[*_`#]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
 
   function build(data, pid, env) {
     if (!pid) return [];
@@ -42,11 +51,16 @@
     const periodOf = p => L.planPeriod[p && p.period] ? p.period : 'allday';
 
     plansOf(pid).forEach(p => {
+      /* 时间线以前只给「标题 + 日期」，翻项目时看不出这条活最后干出了什么结果。
+         把工作总结（CASE / 现场情况）一并带上，和问题、知识的条目一样能直接读到产出。
+         老数据可能只填了 feedback.note，取第一次非空的那份。 */
+      const summary = plainNote(p.caseNote || (p.feedback && p.feedback.note) || p.resultNote || '');
       items.push({
         at: dayStamp(p.date, 9) || Number(p.createdAt) || 0, kind: 'plan',
         title: '工作安排：' + p.title,
         sub: F.cn(p.date) + ' ' + L.planPeriod[periodOf(p)].label + ' · ' + (L.planStatus[p.status] || L.planStatus.todo).label +
           (p.completedAt ? ' · 完成于 ' + F.time(p.completedAt) : ''),
+        note: summary ? tlClip(summary, 180) : '',
         refType: 'plan', refId: p.id
       });
     });
@@ -103,7 +117,7 @@
         refType: 'attach', refId: x.id
       });
     });
-    (data.knowledge || []).filter(k => k.projectId === pid).forEach(k => {
+    (data.knowledge || []).filter(k => k.projectId === pid && !(Number(k.trashAt) > 0)).forEach(k => {
       items.push({
         at: Number(k.updatedAt) || 0, kind: 'knowledge',
         title: '沉淀知识：' + k.title,

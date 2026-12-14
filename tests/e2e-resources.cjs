@@ -331,7 +331,10 @@ function cleanup() {
       await new Promise(r => setTimeout(r, 150));
       const f = document.getElementById('formResource');
       const out = { title: f.elements.title.value, kind: f.elements.kind.value,
-        url: f.elements.url.value, group: f.elements.group.value };
+        url: f.elements.url.value, group: f.elements.group.value,
+        listWrap: !!f.elements.group.closest('.list-input'),
+        arrow: !!f.querySelector('[data-action="list-pick"]'),
+        opts: Array.from(f.querySelectorAll('#resGroupList option')).map(o => o.value) };
       f.elements.title.value = '堡垒机（新版）';
       f.querySelector('button[type="submit"]').click();
       for (let i = 0; i < 120; i++) {
@@ -345,6 +348,9 @@ function cleanup() {
     check(edit.title === '堡垒机' && edit.kind === 'link' && edit.group === '内网系统',
       '编辑弹窗带出原来的内容');
     check(edit.saved && edit.count === 3, '改名后保存，不新增记录');
+    check(edit.listWrap && edit.arrow, '分组框带展开箭头，可从已有值里选（也可手输）');
+    check(edit.opts.indexOf('内网系统') >= 0 && edit.opts.indexOf('常用命令') >= 0,
+      '分组候选来自已有资源的真实分组：' + JSON.stringify(edit.opts));
 
     const del = await ev(`(async () => {
       const card = Array.from(document.querySelectorAll('.res-card')).find(c => /常用巡检命令/.test(c.textContent));

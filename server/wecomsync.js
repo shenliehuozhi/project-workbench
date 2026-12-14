@@ -229,6 +229,7 @@ function createWecomSync({ dataDir, store, wecom, log }) {
       periodOf: p => Settle.periodOf(p),
       planPeriod: PL_PERIOD,
       projectById, staffLabel, feedbackOf, logTitlesOfPlan,
+      managerLabel: x => personName(personById(x && x.managerId)) || String((x && x.manager) || ''),
       reviewStateOf, todoTextOf, plain,
       logs,
       WecomPush

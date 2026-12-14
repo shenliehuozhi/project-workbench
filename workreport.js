@@ -35,11 +35,19 @@ function wrClientName(name) {
     .replace(/(?:股份)?有限公司$/, '').replace(/有限责任公司$/, '')
     .replace(/\s+/g, ' ').trim();
 }
+/* 项目名原样保留：周报要能对上项目档案，年份前缀和尾部采购编号都是名称的一部分，
+   不再截断（截了就对不上档案，也没法在系统里搜到）。 */
 function wrProjName(name) {
-  let s = String(name || '').replace(/【[^】]*】/g, '').replace(/\s+/g, ' ').trim();
-  s = s.replace(/^\d{4}(?:\s*[-—~至]\s*\d{4})?\s*年?/, '').trim();   // 2026 / 2024-2026 前缀
-  s = s.replace(/[-—\s]*\d{4,}$/, '').trim();                        // 尾部采购编号
-  return s.length > 24 ? s.slice(0, 24) + '…' : s;
+  return String(name || '').replace(/【[^】]*】/g, '').replace(/\s+/g, ' ').trim();
+}
+/* 周报分组标题：项目名称 + 项目编号。按项目归并（不再是按客户），
+   同一个客户的多个项目才不会混成一段；项目名里已经带了编号就不重复写。 */
+function wrProjectLabel(proj) {
+  const name = wrProjName(proj && proj.name);
+  const code = String((proj && proj.code) || '').trim();
+  if (!name) return '';
+  if (!code || name.indexOf(code) >= 0) return name;
+  return name + '（' + code + '）';
 }
 /* 一条安排常写成「1. 2. 3.」多行，开头还可能挂着截图：
    剥掉 Markdown 图片 / 链接 / 序号，拆成可读的工作项。 */
@@ -53,31 +61,30 @@ function wrPlanLines(title) {
     .replace(/[；;。\s]+$/, '').trim())
     .filter(Boolean);
 }
-function wrClause(text, max) {
-  const s = String(text || '').replace(/\s+/g, ' ').trim();
-  return s.length > (max || 28) ? s.slice(0, max || 28) + '…' : s;
+/* 一条工作项：只压平空白，不截断——周报是要复制出去汇报的，
+   句子被切在「/tmp/c…」会让读的人以为没写完。 */
+function wrClause(text) {
+  return String(text || '').replace(/\s+/g, ' ').trim();
 }
 /* 现场情况 / 遗留问题 / 卡点说明都是编辑器的 Markdown：可能带截图、引用块、
    「2026-11-30 20:53 现场情况：」这种时间前缀，还常写成多行。
-   周报里只要正文，一行一件事；太长就截断，别让一句备注把整段周报撑爆。 */
-function wrNoteText(text, max) {
+   周报里只要正文，一行一件事；多行压成一行，但不删字——内容完整才好转述。 */
+function wrNoteText(text) {
   let s = String(text || '')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/<[^>]+>/g, ' ')
     .replace(/^\s*>\s?/gm, '');
   s = s.replace(/^\s*\d{4}[-/]\d{1,2}[-/]\d{1,2}\s+\d{1,2}:\d{2}\s*(?:现场情况)?\s*[：:]?\s*/, '');
-  const line = s.split(/\r?\n/)
+  return s.split(/\r?\n/)
     .map(x => x
       .replace(/^\s*(?:\d+\s*[.、,)：)]|\d+\s+|[-*•·]|[①②③④⑤⑥⑦⑧⑨⑩])\s*/, '')
-      .replace(/[；;。\s]+$/, '').trim())
+      .replace(/[，,、；;。\s]+$/, '').trim())
     .filter(Boolean).join('；');
-  const cap = max || 120;
-  return line.length > cap ? line.slice(0, cap) + '…' : line;
 }
 /* 一条安排的「现场情况」：新数据在 feedback.note（和 caseNote 同源），老数据只有 caseNote */
 function wrSiteNoteOf(p) {
-  return wrNoteText((p && p.caseNote) || (p && p.feedback && p.feedback.note) || '', 120);
+  return wrNoteText((p && p.caseNote) || (p && p.feedback && p.feedback.note) || '');
 }
 /* 安排标题自己常写「完成接口联调」「计划下周巡检」：
    句子里已经有动词了，再把标题原样接上去就变成「完成完成接口联调」。 */
@@ -104,11 +111,11 @@ function wrPlanAt(p) {
   const day = String((p && p.date) || '');
   return day ? day.slice(5) : '';
 }
-/* 客户名优先，没有客户就用项目名；小事 / 备忘可能不挂项目 → 日常事务 */
+/* 分组标题：项目名称 + 编号优先；项目信息没拿到时退回客户名；
+   都没挂就是「内部事务 / 未分类项目」 */
 function wrLabelOf(x) {
   const proj = projectById(x && x.projectId);
-  const label = wrClientName(proj && proj.client && proj.client.company) ||
-    wrProjName(proj && proj.name);
+  const label = wrProjectLabel(proj) || wrClientName(proj && proj.client && proj.client.company);
   if (label) return label;
   /* 内部事务（答辩 / 内部培训 / 部门会议）本来就不挂项目，单独归一组；
      项目信息还没拿到的项目工作归「未分类项目」，和内部事务分开，方便事后补挂 */
@@ -123,10 +130,13 @@ function wrPlanEntries(list, skipKeys, withDetail) {
     if (!lines.length) return;
     const item = {
       label: wrLabelOf(p),
+      /* 原来排了、后来取消的单照样是「本周没做完」，但措辞和待办不同：
+         待办写「待完成」，取消的写「未完成」，别混成还在排期里。 */
+      verb: p && p.status === 'cancel' ? '未完成' : '',
       at: wrPlanAt(p),
       note: withDetail ? wrSiteNoteOf(p) : '',
-      cause: withDetail ? wrNoteText(p.feedback && p.feedback.causeNote, 80) : '',
-      left: withDetail ? wrNoteText(p.leftover, 80) : ''
+      cause: withDetail ? wrNoteText(p.feedback && p.feedback.causeNote) : '',
+      left: withDetail ? wrNoteText(p.leftover) : ''
     };
     lines.forEach(t => {
       const key = t.replace(/\s+/g, '');
@@ -166,27 +176,31 @@ function workReportGroups(entries, verb, opts) {
   const withDetail = !(opts && opts.detail === false);
   const map = new Map();
   (entries || []).forEach(e => {
-    const label = e.label || '未关联项目';
-    if (!map.has(label)) map.set(label, []);
-    const arr = map.get(label);
+    /* 同一个项目里，待办和「已取消的原安排」分开成两段：一段叫「待完成」，
+       一段叫「未完成」，免得把取消的事写成还在排期里。 */
+    const v = e.verb || verb;
+    const gk = (e.label || '未关联项目') + '\u0000' + v;
+    if (!map.has(gk)) map.set(gk, []);
+    const arr = map.get(gk);
     const key = String(e.t || '').replace(/\s+/g, '');
     if (!key || arr.some(x => String(x.t).replace(/\s+/g, '') === key)) return;
     arr.push(e);
   });
   return Array.from(map.entries())
     .filter(pair => pair[1].length)
-    .slice(0, 12)
-    .map(([label, items], i) => {
-      const shown = items.slice(0, 6);
+    .map(([gk, items], i) => {
+      const cut = gk.indexOf('\u0000');
+      const label = gk.slice(0, cut);
+      const useVerb = gk.slice(cut + 1);
       /* 每条都标自己的日期：以前精确到时分时才做「同日只标一次」，
-         现在只写日期，同一天两条工作看起来也一样，省了这一处反而让人以为没日期。 */
-      const parts = shown.map(it => {
-        const text = wrClause(wrStripVerb(it.t, verb), 28);
+         现在只写日期，同一天两条工作看起来也一样，省了这一处反而让人以为没日期。
+         句子一律写全：周报要能直接复制给领导，不写「等 N 项」也不截断。 */
+      const parts = items.map(it => {
+        const text = wrClause(wrStripVerb(it.t, it.verb || useVerb));
         const stamp = it.at || '';
         return text + (stamp ? '（' + stamp + '）' : '');
       });
-      const head = (i + 1) + '、' + label + '，' + verb + parts.join('；') +
-        (items.length > 6 ? ' 等 ' + items.length + ' 项' : '') + '；';
+      const head = (i + 1) + '、' + label + '，' + useVerb + parts.join('；') + '；';
       /* 一行一条现场交代：同一条安排的多行标题共用一份现场情况，只写一次 */
       const seen = new Set();
       const detail = [];
@@ -209,10 +223,14 @@ function workReportDraft(weekStart) {
   const ns = toKey(addDays(ws, 7));
   const ne = toKey(addDays(ws, 13));
   const inWeek = (a, b, p) => String(p.date || '') >= a && String(p.date || '') <= b;
-  const all = (DATA.plans || []).filter(p => inWeek(weekStart, we, p) && !isLeave(p) && !isRetired(p));
+  const base = (DATA.plans || []).filter(p => inWeek(weekStart, we, p) && !isLeave(p));
+  const all = base.filter(p => !isRetired(p));
   const next = (DATA.plans || []).filter(p => inWeek(ns, ne, p) && !isLeave(p) && !isRetired(p));
   const done = all.filter(p => p.status === 'done');
   const open = all.filter(p => p.status !== 'done');
+  /* 原本排了、后来取消另作安排的，不算做过，得进「本周未完成」。
+     isRetired 把 cancel / carry 都挡掉了，这里只把取消的捞回来；顺延仍不算本周未完成。 */
+  const cancelled = base.filter(p => p.status === 'cancel');
   /* 同一条安排可能既有一行「已完成」又有一行「顺延」，别把做过的再算成未完成 */
   const doneKeys = new Set();
   done.forEach(p => wrPlanLines(p.title).forEach(t => doneKeys.add(t.replace(/\s+/g, ''))));
@@ -221,7 +239,7 @@ function workReportDraft(weekStart) {
     .concat(wrSmallEntries(weekStart, we));
   return {
     progress: workReportGroups(progress, done.length ? '完成' : '推进'),
-    unfinished: workReportGroups(wrPlanEntries(open, doneKeys, true), '待完成'),
+    unfinished: workReportGroups(wrPlanEntries(open.concat(cancelled), doneKeys, true), '待完成'),
     nextPlan: workReportGroups(wrPlanEntries(next, null, false), '计划', { detail: false })
   };
 }
@@ -237,7 +255,7 @@ function workReportHtml(weekStart) {
     '<div class="wrs-sec">' +
       '<div class="wrs-sec-head"><span class="wrs-sec-title">' + (req ? '<i class="req">*</i>' : '') + esc(label) + '</span>' +
         (hint ? '<span class="wrs-sec-hint">' + hint + '</span>' : '') + '</div>' +
-      '<textarea name="' + name + '" data-md data-md-kind="工作总结" data-md-title="' +
+      '<textarea name="' + name + '" data-md data-md-preview-first data-md-kind="工作总结" data-md-title="' +
         esc((title || '周报').slice(0, 16)) + '" data-md-field="' + esc(label) + '"' +
         ' style="min-height:' + h + 'px" placeholder="' + esc(placeholder || '请输入') + '">' +
         esc(value || '') + '</textarea>' +
@@ -308,7 +326,11 @@ function workReportAutoFill(weekStart) {
     n++;
   });
   if (st && n) st.textContent = '已按本周安排自动生成 · 尚未保存';
-  if (n) workReportGrowFields(form);
+  if (n) {
+    workReportGrowFields(form);
+    /* 自动填完的内容也按只读预览呈现，要改再点各段工具栏的「编辑」 */
+    if (typeof markdownPreviewFilled === 'function') markdownPreviewFilled(form);
+  }
   return n > 0;
 }
 /* 保存 / 删除后工具栏那枚小绿点立刻跟上，不用等整页重绘 */
@@ -400,7 +422,8 @@ async function workReportGenerate() {
   const st = form.querySelector('[data-wr-state]');
   if (st) st.textContent = '已按本周安排重新生成 · 尚未保存';
   workReportGrowFields(form);
-  toast('已按本周安排生成草稿，可以直接改');
+  if (typeof markdownPreviewFilled === 'function') markdownPreviewFilled(form);
+  toast('已按本周安排生成草稿，要看原文点各段「编辑」');
 }
 
 function workReportPlainText() {

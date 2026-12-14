@@ -136,6 +136,7 @@ function cleanup() {
       const f = document.getElementById('formAsset');
       f.elements.sn.value = 'SN-NEXT-001';
       f.elements.model.value = 'USG6000E';
+      f.elements.cpu.value = 'Intel Xeon Gold 6330';
       const btn = document.getElementById('assetSaveNext');
       const hasBtn = !!btn;
       btn.click();
@@ -146,16 +147,20 @@ function cleanup() {
         hasBtn: hasBtn,
         count: DATA.assets.length,
         saved: (DATA.assets[0] || {}).sn || '',
+        savedCpu: (DATA.assets[0] || {}).cpu || '',
         reopened: !!f2,
         projectId: sel2 ? sel2.value : '',
         snNow: f2 && f2.elements.sn ? f2.elements.sn.value : '',
-        modelNow: f2 && f2.elements.model ? f2.elements.model.value : ''
+        modelNow: f2 && f2.elements.model ? f2.elements.model.value : '',
+        cpuNow: f2 && f2.elements.cpu ? f2.elements.cpu.value : ''
       };
     })()`);
     check(again.hasBtn, '新资产表单有「保存并再登记一台」按钮');
     check(again.count === 1 && again.saved === 'SN-NEXT-001', '第一台已保存：' + JSON.stringify(again));
     check(again.reopened && again.projectId === flow.createdId, '存完自动再开一张，项目保持不变：' + JSON.stringify(again));
-    check(again.snNow === '' && again.modelNow === '', '新一张是干净的：SN / 型号已清空：' + JSON.stringify(again));
+    check(again.snNow === '' && again.modelNow === '' && again.cpuNow === '',
+      '新一张是干净的：SN / 型号 / CPU 已清空：' + JSON.stringify(again));
+    check(again.savedCpu === 'Intel Xeon Gold 6330', 'CPU 信息随设备一起落库：' + again.savedCpu);
 
     /* 4. 普通「保存设备」不再续开；编辑态没有「再登记一台」 */
     const normal = await ev(`(async () => {

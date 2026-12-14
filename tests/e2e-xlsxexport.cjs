@@ -248,9 +248,10 @@ const GRAB = `(async (fn) => {
         map: JSON.parse(JSON.stringify(aimpState.mapping)) };
     })()`);
     check(rt1 && rt1.map.hash === 1, '设备回导：HASH 列表头自动对上（第 2 列）');
-    check(rt1 && rt1.map.warrantyStart === 17 && rt1.map.warrantyEnd === 18,
+    /* 列号跟着导出表头走：设备表加了「CPU / 处理器」列后，验收日之后整体后移一位 */
+    check(rt1 && rt1.map.warrantyStart === 18 && rt1.map.warrantyEnd === 19,
       '设备回导：维保开始 / 维保到期 自动对上');
-    check(rt1 && rt1.map.acceptNo === 16 && rt1.map.owner === 23 && rt1.map.project === 22,
+    check(rt1 && rt1.map.acceptNo === 17 && rt1.map.owner === 24 && rt1.map.project === 23,
       '设备回导：验收单号 / 责任人 / 关联项目 自动对上');
     check(rt1 && /将新增 0 条/.test(rt1.stat) && /更新已有 1 条/.test(rt1.stat),
       '设备回导识别为更新而不是重复新增：' + (rt1 && rt1.stat.trim().slice(0, 40)));

@@ -174,6 +174,21 @@ function cleanup() {
     check(week.hasInternal && !week.hasOrphan, '周表项目列写「内部事务」：' + JSON.stringify(week.cells.slice(0, 4)));
     check(week.cells.some(t => t.indexOf('未分类项目') >= 0), '没挂项目的项目工作写「未分类项目」：' + JSON.stringify(week.cells.slice(0, 4)));
 
+    /* 5.5 复制到内部表：现场列不写「内部事务」，一律写「现场」 */
+    const cp = await ev(`(() => {
+      const p = DATA.plans.find(x => x.kind === 'internal');
+      const keys = Array.from(new Set([p.date].concat(weekKeys().slice(0, 5))));
+      const bad = [];
+      keys.forEach(k => weekPlanDayCells(k).forEach(x => { if (x[3] === '内部事务') bad.push(k + ':' + x[1]); }));
+      const site = (weekPlanDayCells(p.date).find(x => x[1].indexOf('内部事务') >= 0) || [])[3] || '';
+      const badWeek = weekPlanCopyText().split('\\n').some(line =>
+        line.split('\\t').some((c, i) => i % 4 === 3 && c.trim() === '内部事务'));
+      return { site: site, bad: bad, badWeek: badWeek };
+    })()`);
+    check(cp.site === '现场' && !cp.bad.length,
+      '复制时现场列写「现场」，不再写「内部事务」：' + JSON.stringify(cp));
+    check(!cp.badWeek, '整周复制的现场列也没有「内部事务」：' + JSON.stringify(cp.badWeek));
+
     /* 6. 复核 / 派单不收内部事务 */
     const scopes = await ev(`(() => {
       const p = DATA.plans.find(x => x.kind === 'internal');

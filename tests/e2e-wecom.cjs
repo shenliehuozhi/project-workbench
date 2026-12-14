@@ -233,6 +233,20 @@ function cleanup() {
     check(preview.count === 1 && !preview.works.some(w => /取消|顺延原记录/.test(w)),
       '取消与顺延原记录不推送（退场口径与日历/复制一致）');
 
+    /* 5a. 示例 JSON 里有「项目经理」列时，按人员档案姓名写入（不写括号账号） */
+    const mgrPreview = await ev(`(async () => {
+      const saved = wecomCfg.schema;
+      wecomCfg.schema = Object.assign({}, saved, { fMgr: { title:'项目经理', type:'user' } });
+      const proj = DATA.projects.find(p => p.id === 'p1');
+      proj.manager = '唐绍庆(账号)'; proj.managerId = 'pe1';
+      const g = wecomRecordsFor(weekKeys().slice(0,5));
+      const rec = g.result.records[0];
+      wecomCfg.schema = saved;
+      return { v: rec && rec.values.fMgr, source: !!WecomPush.SOURCE_KEYS.manager };
+    })()`);
+    check(Array.isArray(mgrPreview.v) && mgrPreview.v[0] === '唐绍庆' && mgrPreview.source,
+      '前端预览把项目经理列写成人员档案姓名：' + JSON.stringify(mgrPreview));
+
     /* 手动推送改走服务端预览：状态未更新(todo)时拒绝并列出 */
     const blocked = await ev(`(async () => {
       window.__prevCalled = false;
@@ -527,6 +541,37 @@ function cleanup() {
     })()`);
     check(projPush.body && projPush.body.projectIds[0] === 'pj1', '项目推送提交带 projectIds');
     check(/新建 1 \/ 更新 0/.test(projPush.toast), '项目推送成功提示回报新建/更新');
+
+    /* 5b. 漏推周提醒：最近 4 个已结束的周里，有可推安排却一条都没关联企微行才算漏 */
+    const gap = await ev(`(() => {
+      const mon = mondayOf(new Date());
+      const w = n => toKey(addDays(mon, -7 * n));
+      const mk = (id, date, status, extra) => Object.assign({ id: id, date: date, status: status,
+        title: '安排 ' + id, kind: 'work', projectId: '', staffIds: [] }, extra || {});
+      DATA.plans = [
+        mk('gapA1', w(1) + '-02', 'done'), mk('gapA2', w(1) + '-04', 'part'),   // 上周：两条可推、零关联 → 漏
+        mk('gapB1', w(2) + '-03', 'done', { wecomRecordId: 'rec-old' }),         // 两周前：已关联 → 不漏
+        mk('gapC1', w(3) + '-02', 'todo'),                                       // 三周前：全是未开始 → 不推也不催
+        mk('gapNow', toKey(mon) + '-01', 'done')                                 // 本周未结束 → 不催
+      ];
+      const gaps = wecomPushGaps();
+      const html = wecomPushGapHtml();
+      const card = wecomSyncCardHtml();
+      /* 给上周那条补上关联，提醒应立刻消失 */
+      DATA.plans.find(p => p.id === 'gapA1').wecomHash = 'h1';
+      const after = wecomPushGaps();
+      return { gaps: gaps, html: html, inCard: /wecom-gap-alert/.test(card),
+        after: after.length, today: todayKey() };
+    })()`);
+    const gapMon = new Date(gap.today + 'T12:00:00');
+    gapMon.setDate(gapMon.getDate() - ((gapMon.getDay() + 6) % 7) - 7);
+    const gapWeek = [gapMon.getFullYear(), String(gapMon.getMonth() + 1).padStart(2, '0'), String(gapMon.getDate()).padStart(2, '0')].join('-');
+    const gapShort = gapWeek.slice(5, 7).replace(/^0/, '') + '/' + gapWeek.slice(8, 10);
+    check(gap.gaps.length === 1 && gap.gaps[0].week === gapWeek && gap.gaps[0].total === 2,
+      '只认最近已结束且一条都没关联的周：' + JSON.stringify(gap.gaps) + ' / ' + gapWeek);
+    check(gap.html.indexOf(gapShort + ' 那周（2 条）') >= 0 && /data-action="goto-data"/.test(gap.html) && gap.inCard,
+      '提醒点名是哪一周 / 几条，带「去企微同步补推」直达，数据管理卡里也看得到：' + gap.html.slice(0, 200));
+    check(gap.after === 0, '补推一条关联后提醒立刻消失：' + JSON.stringify(gap.after));
 
     /* 6. 外部域名被 API 拒绝 */
     const rejected = await ev(`(async () => {

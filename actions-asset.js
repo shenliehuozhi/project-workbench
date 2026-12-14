@@ -319,6 +319,8 @@
 
   def(['new-account'], async (__ctx) => {
     const { el } = __ctx;
+    /* 设备详情里点的：记下设备 id，好让表单叠在抽屉上、存完回到抽屉刷账号面板 */
+    accountReturnAsset = (el.dataset.asset && modalStacked()) ? el.dataset.asset : '';
     openAccountModal(null, el.dataset.project, el.dataset.asset); return;
   });
 
@@ -372,6 +374,7 @@
     refreshAssetTable();
     refreshSearchResults();          // 搜索结果里也有同一条凭据，显示 / 隐藏要同步
     refreshProjectAssetResults();    // 项目资产弹窗同理
+    refreshAccountCredCell(id);      // 账号详情弹窗开着时，凭据那一格就地重画
     return;
   });
 

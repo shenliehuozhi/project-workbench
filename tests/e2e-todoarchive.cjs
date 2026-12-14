@@ -102,7 +102,9 @@ function cleanup() {
           status: 'resolved', createdAt: Date.now() - 7200000, resolvedAt: Date.now() - 3600000,
           updatedAt: Date.now() - 3600000, archivedAt: 0, updates: [] },
         { id: 'ta_open', kind: 'todo', title: '未完成待办丙-不要进归档', projectId: p1, date: '', status: 'open', createdAt: Date.now(), updates: [] },
-        { id: 'ta_issue', kind: 'issue', title: '已解决问题-不要进归档', projectId: p1, date: '2025-03-11', status: 'resolved', resolvedAt: Date.now(), createdAt: Date.now(), updates: [] },
+        { id: 'ta_issue', kind: 'issue', title: '已解决问题-不要进归档', projectId: p1, date: '2025-03-11', status: 'resolved', resolvedAt: Date.now(), createdAt: Date.now(),
+          solution: '最终结论：如果要具体确认前端抓包的话，目前我这边确认到的操作是这样，需要在 web 界面创建抓包任务并修改配置后再启动',
+          updates: [{ id: 'iu1', at: Date.now(), status: 'resolved', text: '第一轮排查：确认策略配置正常，抓包后再看反向探测包' }] },
         { id: 'ta_note', kind: 'note', title: '已归档备忘-不要进归档', projectId: p1, date: '2025-03-12', status: 'resolved', resolvedAt: Date.now(), createdAt: Date.now(), updates: [] }
       );
       save(); state.view = 'issues'; state.issueTab = 'todo'; render();
@@ -258,6 +260,36 @@ function cleanup() {
     check(unarchived.at === 0 && unarchived.status === 'resolved' &&
       unarchived.cards.indexOf('完成待办丁-先留在已完成') < 0 && unarchived.titles.indexOf('完成待办丁-先留在已完成') >= 0,
       '移回已完成：归档页消失、回到已完成、状态不变：' + JSON.stringify({ at: unarchived.at, status: unarchived.status }));
+
+    /* 问题归档卡片：展开时间线后不能被右侧图片撑成竖排 */
+    const issueLayout = await ev(`(() => {
+      state.view = 'ops'; state.opsTab = 'archive';
+      state.archiveYear = 'all'; state.archiveProject = 'all'; state.archiveKeyword = ''; render();
+      const card = Array.prototype.find.call(document.querySelectorAll('.archive-card'),
+        c => /已解决问题-不要进归档/.test(c.textContent || ''));
+      if (!card) return null;
+      const det = card.querySelector('.archive-details');
+      if (det) det.open = true;
+      const main = card.querySelector('.archive-main');
+      const acts = card.querySelector('.archive-acts');
+      const sol = card.querySelector('.solution-box');
+      const widths = Array.prototype.map.call(det.querySelectorAll('.tl-text'),
+        el => Math.round(el.getBoundingClientRect().width));
+      return {
+        children: Array.prototype.map.call(card.children, x => x.className),
+        mainW: main ? Math.round(main.getBoundingClientRect().width) : 0,
+        actsW: acts ? Math.round(acts.getBoundingClientRect().width) : 0,
+        solW: sol ? Math.round(sol.getBoundingClientRect().width) : 0,
+        detW: det ? Math.round(det.getBoundingClientRect().width) : 0,
+        widths: widths
+      };
+    })()`);
+    check(issueLayout && issueLayout.children.join(',') === 'archive-main,archive-acts',
+      '问题归档卡片补回 main/acts 两栏骨架：' + JSON.stringify(issueLayout && issueLayout.children));
+    check(issueLayout && issueLayout.solW > 300 && issueLayout.detW > 300,
+      '展开时间线后最终结论和时间线仍是正常宽度：' + JSON.stringify(issueLayout && { solW: issueLayout.solW, detW: issueLayout.detW }));
+    check(issueLayout && issueLayout.widths.length > 0 && issueLayout.widths.every(w => w > 200),
+      '跟进正文没有被压成竖排：' + JSON.stringify(issueLayout && issueLayout.widths));
 
     console.log('\n待办归档：通过 ' + pass + ' 项，失败 ' + fail + ' 项');
     process.exitCode = fail ? 1 : 0;

@@ -130,6 +130,7 @@ const AssetBatch = (function () {
       category: fieldVal('category') || categoryOf(newest && newest.parsed),
       brand: fieldVal('brand'),
       model: fieldVal('model'),
+      cpu: fieldVal('cpu'),
       quantity: fieldVal('quantity'),
       hash: hashNorm(manualVal('hash') || overVal('hash') || fingerprintOf(newest && newest.parsed)),
       location: fieldVal('location'),
@@ -180,7 +181,7 @@ const AssetBatch = (function () {
       const newLics = licenses.filter(l => !existingKeys[licenseKey(l)]);
       const patch = {};
       /* 人工值（含批量填写）直接改；证书带出的值只补空，不覆盖人工维护过的内容 */
-      ['stage', 'category', 'brand', 'model', 'quantity', 'hash', 'location', 'ip',
+      ['stage', 'category', 'brand', 'model', 'cpu', 'quantity', 'hash', 'location', 'ip',
         'firmware', 'swVersion', 'sigVersion', 'note'].forEach(k => {
         const v = row[k];
         if (!v) return;

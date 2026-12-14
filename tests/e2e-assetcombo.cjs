@@ -125,17 +125,23 @@ function cleanup() {
       openAssetModal();
       const f = document.getElementById('formAsset');
       const cat = f.elements.category, brand = f.elements.brand;
+      const model = f.elements.model, cpu = f.elements.cpu;
       const opts = id => Array.from(document.querySelectorAll('#' + id + ' option')).map(o => o.value);
       return {
         catList: cat.getAttribute('list'), brandList: brand.getAttribute('list'),
         catHist: cat.dataset.history, brandHist: brand.dataset.history,
+        modelList: model && model.getAttribute('list'), modelHist: model && model.dataset.history,
+        cpuList: cpu && cpu.getAttribute('list'), cpuHist: cpu && cpu.dataset.history,
         arrows: f.querySelectorAll('[data-action="list-pick"]').length,
         catOpts: opts('assetCatList'), brandOpts: opts('assetBrandList')
       };
     })()`);
     check(t2.catList === 'assetCatList' && t2.brandList === 'assetBrandList' &&
-      t2.catHist === 'category' && t2.brandHist === 'brand' && t2.arrows === 2,
-      '产品类别和品牌都可手填，各有独立的下拉候选与展开箭头');
+      t2.catHist === 'category' && t2.brandHist === 'brand' && t2.arrows === 4,
+      '类别 / 品牌 / 型号 / CPU 都可手填，各有独立的下拉候选与展开箭头');
+    check(t2.modelList === 'assetModelList' && t2.modelHist === 'model' &&
+      t2.cpuList === 'assetCpuList' && t2.cpuHist === 'cpu',
+      '设备型号与新增的 CPU 字段同样接入候选池：' + JSON.stringify(t2));
     check(t2.catOpts.indexOf('安全设备') >= 0 && t2.brandOpts.length === 0,
       '产品类别保留常用候选，品牌没有预设值也照样能开候选');
 
@@ -162,37 +168,51 @@ function cleanup() {
     const t4 = await ev(`(() => {
       const f = document.getElementById('formAsset');
       const cat = f.elements.category, brand = f.elements.brand;
+      const model = f.elements.model, cpu = f.elements.cpu;
       cat.value = 'ADS'; cat.dispatchEvent(new Event('change', { bubbles: true }));
       brand.value = '绿盟'; brand.dispatchEvent(new Event('change', { bubbles: true }));
+      model.value = 'NIPSNX3-HH320D'; model.dispatchEvent(new Event('change', { bubbles: true }));
+      cpu.value = 'Intel Xeon Silver 4314'; cpu.dispatchEvent(new Event('change', { bubbles: true }));
       let picked = 0;
       const orig = HTMLInputElement.prototype.showPicker;
       HTMLInputElement.prototype.showPicker = function () { picked++; };
       f.querySelector('[data-action="list-pick"]').click();
       HTMLInputElement.prototype.showPicker = orig;
       const saved = JSON.parse(localStorage.getItem('pwb_asset_field_history_v1') || '{}');
-      return { picked, cat: saved.category, brand: saved.brand };
+      return { picked, cat: saved.category, brand: saved.brand,
+        model: saved.model, cpu: saved.cpu };
     })()`);
     check(t4.picked === 1, '点候选箭头会展开 datalist（仍可直接手输）');
     check(t4.cat.indexOf('ADS') >= 0 && t4.brand.indexOf('绿盟') >= 0,
       '手输过的值去重记入本机候选池');
+    check((t4.model || []).indexOf('NIPSNX3-HH320D') >= 0 &&
+      (t4.cpu || []).indexOf('Intel Xeon Silver 4314') >= 0,
+      '设备型号与 CPU 的手输值同样进候选池');
 
     const t5 = await ev(`(() => {
       openAssetModal();
       const opts = id => Array.from(document.querySelectorAll('#' + id + ' option')).map(o => o.value);
-      return { cat: opts('assetCatList'), brand: opts('assetBrandList') };
+      return { cat: opts('assetCatList'), brand: opts('assetBrandList'),
+        model: opts('assetModelList'), cpu: opts('assetCpuList') };
     })()`);
     check(t5.cat.indexOf('ADS') >= 0 && t5.brand.indexOf('绿盟') >= 0,
       '重开资产表单，之前输入过的值直接出现在下拉候选里');
+    check(t5.model.indexOf('NIPSNX3-HH320D') >= 0 && t5.cpu.indexOf('Intel Xeon Silver 4314') >= 0,
+      '重开表单后型号 / CPU 也出现在下拉候选里');
 
     /* 5. 已建档设备的取值也进候选，不用重新手打 */
     const t6 = await ev(`(() => {
-      DATA.assets.push({ id: 'a1', projectId: 'p1', sn: 'SN-EX-1', category: 'COLLAPSAR', brand: '华三', quantity: 1 });
+      DATA.assets.push({ id: 'a1', projectId: 'p1', sn: 'SN-EX-1', category: 'COLLAPSAR', brand: '华三',
+        model: 'USG6525E', cpu: '飞腾 FT-2000', quantity: 1 });
       openAssetModal();
       const opts = id => Array.from(document.querySelectorAll('#' + id + ' option')).map(o => o.value);
-      return { cat: opts('assetCatList'), brand: opts('assetBrandList') };
+      return { cat: opts('assetCatList'), brand: opts('assetBrandList'),
+        model: opts('assetModelList'), cpu: opts('assetCpuList') };
     })()`);
     check(t6.cat.indexOf('COLLAPSAR') >= 0 && t6.brand.indexOf('华三') >= 0,
       '已有设备的类别 / 品牌自动成为候选项');
+    check(t6.model.indexOf('USG6525E') >= 0 && t6.cpu.indexOf('飞腾 FT-2000') >= 0,
+      '已有设备的型号 / CPU 也自动成为候选项');
 
     console.log('\n资产类别与候选框回归：通过 ' + pass + ' 项，失败 ' + fail + ' 项');
   } catch (e) {

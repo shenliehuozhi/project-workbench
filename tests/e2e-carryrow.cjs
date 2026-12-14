@@ -169,6 +169,31 @@ function cleanup() {
       '连续顺延备注逐条追加每次说明与时间：' + chain.note);
     check(chain.times === 2, '连续顺延保留两条独立说明，不覆盖');
 
+    /* 6. 角标口径必须跟表格一致：已经退场的原条不占行，也不能算进「本周 N 条」
+       （否则表里 2 条、角标写 4 条，看着像凭空多出两条） */
+    const count = await ev(`(() => {
+      state.view = 'calendar'; state.planRange = 'week'; state.weekView = 'table';
+      state.weekStart = mondayOf(new Date('2026-11-19'));
+      render();
+      const d = document.getElementById('planStatPick'); if (d) d.open = true;
+      const chip = document.querySelector('#planStatPick > summary');
+      const panel = document.querySelector('#planStatPick .wk-legend-panel');
+      return {
+        chip: chip.textContent.replace(/\\s+/g, ' ').trim(),
+        tip: chip.getAttribute('data-tip') || '',
+        text: panel ? panel.textContent.replace(/\\s+/g, ' ').trim() : '',
+        rows: Array.from(document.querySelectorAll('#weekTableWrap tbody tr')).filter(tr => tr.querySelector('.wk-work')).length,
+        period: (panel && panel.querySelector('.wk-legend-stats') ? panel.querySelector('.wk-legend-stats').textContent : '')
+      };
+    })()`);
+    check(/本周 2 条/.test(count.chip), '角标只数还在表里的 2 条，不含 2 条顺延原条：' + count.chip);
+    check(count.rows === 2, '表格里确实只有 2 条安排（全天各占两行）：' + count.rows);
+    check(/另有 2 条已取消 \/ 已顺延/.test(count.text), '面板里说明另有 2 条退场、不计入条数：' + count.text.slice(0, 90));
+    check(/另有 2 条/.test(count.tip), '悬停提示同样交代退场条数：' + count.tip);
+    check((count.period.match(/\d+/g) || []).reduce((n, x) => n + Number(x), 0) === 2,
+      '时段分布四项加起来也只数在表里的 2 条：' + count.period);
+    check(/占两行但仍算 1 条/.test(count.text), '面板写明全天在表格里占两行、仍算 1 条');
+
     console.log('\n顺延退场回归：通过 ' + pass + ' 项，失败 ' + fail + ' 项');
   } catch (e) {
     fail++;

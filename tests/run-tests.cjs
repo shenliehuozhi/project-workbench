@@ -46,6 +46,8 @@ const ProjectImport = require(path.join(ROOT, 'projectimport.js'));
 const PlanImport = require(path.join(ROOT, 'planimport.js'));
 const AssetImport = require(path.join(ROOT, 'assetimport.js'));
 const AssetBatch = require(path.join(ROOT, 'assetbatch.js'));
+const KnLogic = require(path.join(ROOT, 'knlogic.js'));
+const { planSync } = require(path.join(ROOT, 'server', 'knmdplan.js'));
 
 let pass = 0, fail = 0;
 const group = name => console.log('\n== ' + name + ' ==');
@@ -3125,6 +3127,21 @@ t('安排按标题 / 人员 / 备注 / caseNote 命中，sub 带期间与项目�
   assert.ok(r.plan[0].sub.indexOf('CN(2026-11-10) 上午 · 防火墙割接') === 0);
 });
 
+t('安排的「工作总结 / 现场情况」「遗留问题」单独成行，按这两处也能搜到', () => {
+  const d = searchData();
+  d.plans[0].caseNote = '> 2026-11-10 09:00 现场情况：\n**割接** 完成，业务回归通过\n![截图](/api/attach/x.png)';
+  d.plans[0].leftover = '遗留：下周复核阈值';
+  const e = searchEnv(d);
+  const r = SearchLogic.hits(d, '业务回归通过', e);
+  assert.equal(r.plan.length, 1, '按现场情况里的句子命中');
+  const kv = {};
+  r.plan[0].detail.forEach(x => { kv[x.k] = x.v; });
+  assert.ok(/业务回归通过/.test(kv['工作总结 / 现场情况'] || ''), '结果里列出工作总结');
+  assert.ok(!/[>*#]|!\[/.test(kv['工作总结 / 现场情况'] || ''), '展示时 Markdown 已压平');
+  assert.equal(kv['备注'], '含策略备份', '备注不再顶掉总结');
+  assert.equal(SearchLogic.hits(d, '下周复核阈值', e).plan.length, 1, '按遗留问题命中');
+});
+
 t('问题 / 待办 / 备忘按 kind 分桶', () => {
   const d = searchData();
   const e = searchEnv(d);
@@ -3170,7 +3187,7 @@ t('设备按 SN / IP / 授权文本命中，detail 带 SN 与 HASH', () => {
   const kv = Object.fromEntries((hit.detail || []).map(x => [x.k, x.v]));
   assert.equal(kv['序列号 SN'], 'XH-HW-001');
   assert.equal(kv['硬件 HASH'], 'H1');
-  assert.equal(kv['关联项目'], '防火墙割接');
+  assert.equal(kv['关联项目'], '防火墙割接 · FW-01', '关联项目带编号，同名项目才分得清');
 });
 
 t('账号 / 批次 / 知识（含标签）/ 交付物（含关联名）命中', () => {
@@ -3254,6 +3271,21 @@ t('各实体聚合为时间线条目，种类齐全（含关联变更）', () =>
     assert.ok(kinds.indexOf(k) >= 0, '缺少条目种类 ' + k));
   assert.equal(items.filter(x => x.kind === 'log').length, 2, '登记 + 跟进各一条');
   assert.equal(items.filter(x => x.kind === 'ticket').length, 2, '登记 + 支持单跟进各一条');
+});
+
+t('安排条目带上工作总结（CASE / 现场情况），Markdown 压成一行', () => {
+  const d = tlData();
+  d.plans[0].caseNote = '> 2026-11-10 09:00 现场情况：\n**割接完成**，业务回归通过\n![截图](/api/attach/x.png)';
+  const items = TimelineLogic.build(d, 'p1', tlEnv());
+  const plan = items.filter(x => x.kind === 'plan');
+  /* 没写总结的安排不生成空白行 */
+  const bare = plan.find(x => x.refId === 'pl2');
+  assert.ok(/割接完成/.test(plan[0].note || ''), '总结进了时间线条目');
+  assert.ok(!/[>*#]|!\[|\/api\/attach/.test(plan[0].note || ''), 'Markdown 与图片地址已去掉');
+  assert.ok(!bare, '测试数据只有一条安排');
+  d.plans.push({ id: 'pl2', projectId: 'p1', date: '2026-11-11', period: 'allday', status: 'todo', title: '无总结' });
+  const again = TimelineLogic.build(d, 'p1', tlEnv()).find(x => x.refId === 'pl2');
+  assert.equal(again.note, '', '没写总结时 note 为空串');
 });
 
 t('时间线筛选：默认全部不含变更，allFull 含全量', () => {
@@ -3727,6 +3759,107 @@ t('缓存命中不改变结果（同一段文字两次一致）', () => {
   /* 多音词按词读：商行 = shang hang，所以首字母是 gznsh 而不是 gznsx */
   assert.ok(a.includes('gznsh'), '广州农商行 → gznsh：' + a);
   assert.ok(PY.index('重庆分公司').includes('cqfgs'), '重庆 = chong qing，不是 zhong');
+});
+
+/* ================= 知识库治理：回收站 / 版本 / 同步判定 ================= */
+const KNBASE = {
+  id: 'k1', title: '防火墙 NAT 排障', category: 'case', tags: ['NAT'], summary: '摘要',
+  body: '正文', projectId: 'p1', assetIds: ['a1'], planIds: [], logId: '', source: 'manual',
+  createdAt: 1700000000000, updatedAt: 1700000000000
+};
+const DAY = 24 * 60 * 60 * 1000;
+
+t('回收站：30 天内可还原，剩 1 天时仍算在库，过期归零', () => {
+  const now = Date.now();
+  assert.equal(KnLogic.trashDaysLeft({ trashAt: now }, now), 30);
+  assert.equal(KnLogic.trashDaysLeft({ trashAt: now - 29 * DAY }, now), 1);
+  assert.equal(KnLogic.trashDaysLeft({ trashAt: now - 31 * DAY }, now), 0);
+  assert.equal(KnLogic.trashDaysLeft({}, now), 0, '不在回收站的条目没有剩余天数');
+});
+
+t('回收站清理只动超过 30 天的，正常条目与未到期条目都留着', () => {
+  const now = Date.now();
+  const list = [{ id: 'old', trashAt: now - 31 * DAY }, { id: 'new', trashAt: now - 2 * DAY },
+    { id: 'live' }, { id: 'k', trashAt: 0 }];
+  const r = KnLogic.purgeTrash(list, now);
+  assert.deepEqual(r.removed.map(k => k.id), ['old']);
+  assert.deepEqual(r.keep.map(k => k.id), ['new', 'live', 'k']);
+});
+
+t('版本：留最近 20 版，新的在前，第一条永远是上一版内容', () => {
+  let list = [];
+  for (let i = 0; i < 25; i++) {
+    const k = Object.assign({}, KNBASE, { body: 'v' + i });
+    list = KnLogic.pushRevision(list, k, { at: 1000 + i, id: 'r' + i });
+  }
+  const revs = KnLogic.revisionsOf(list, 'k1');
+  assert.equal(revs.length, 20, '只留 20 版');
+  assert.equal(revs[0].body, 'v24', '最新一版在最前');
+  assert.equal(revs[19].body, 'v5', '最早留下的是第 6 次');
+  assert.ok(revs.every(r => r.knowledgeId === 'k1'), '每版都带知识点 id');
+});
+
+t('版本：可以直接塞「保存前取好的快照」，不会把快照 id 当成知识点 id', () => {
+  const snap = KnLogic.snapshotOf(KNBASE, 2000, 'snap1');
+  const list = KnLogic.pushRevision([], snap, { id: 'rnew' });
+  assert.equal(list.length, 1);
+  assert.equal(list[0].id, 'rnew');
+  assert.equal(list[0].knowledgeId, 'k1');
+  assert.equal(list[0].body, '正文');
+});
+
+t('版本：没改内容不算一版，改标题 / 换标签 / 换设备都算', () => {
+  assert.equal(KnLogic.changed(KNBASE, Object.assign({}, KNBASE)), false);
+  assert.equal(KnLogic.changed(KNBASE, Object.assign({}, KNBASE, { title: '改了' })), true);
+  assert.equal(KnLogic.changed(KNBASE, Object.assign({}, KNBASE, { tags: ['NAT', 'HA'] })), true);
+  assert.equal(KnLogic.changed(KNBASE, Object.assign({}, KNBASE, { assetIds: [] })), true);
+});
+
+t('版本：彻底删除后只留活着的知识的历史', () => {
+  const list = [{ id: 'r1', knowledgeId: 'k1' }, { id: 'r2', knowledgeId: 'k2' }, { id: 'r3', knowledgeId: 'k1' }];
+  const out = KnLogic.pruneRevisions(list, ['k1']);
+  assert.deepEqual(out.map(r => r.id), ['r1', 'r3']);
+});
+
+t('列表筛选：回收站与正常条目互斥，分类与关键字同时生效', () => {
+  const list = [
+    Object.assign({}, KNBASE, { id: 'a', title: 'NAT 排查', category: 'case' }),
+    Object.assign({}, KNBASE, { id: 'b', title: 'NAT 手册', category: 'ops' }),
+    Object.assign({}, KNBASE, { id: 'c', title: 'NAT 旧文', category: 'case', trashAt: Date.now() })
+  ];
+  assert.deepEqual(KnLogic.filterEntries(list, { cat: 'all' }).map(k => k.id), ['a', 'b']);
+  assert.deepEqual(KnLogic.filterEntries(list, { cat: 'ops' }).map(k => k.id), ['b']);
+  assert.deepEqual(KnLogic.filterEntries(list, { cat: 'all', trash: true }).map(k => k.id), ['c']);
+  assert.deepEqual(KnLogic.filterEntries(list, { cat: 'all', keyword: '手册' }).map(k => k.id), ['b']);
+});
+
+t('分页：前 60 条 + 剩余条数，够用时不分页', () => {
+  const list = Array.from({ length: 70 }, (_, i) => ({ id: 'k' + i }));
+  const p1 = KnLogic.pageOf(list, 60);
+  assert.equal(p1.items.length, 60);
+  assert.equal(p1.rest, 10);
+  assert.equal(p1.total, 70);
+  const p2 = KnLogic.pageOf(list, 120);
+  assert.equal(p2.items.length, 70);
+  assert.equal(p2.rest, 0);
+});
+
+t('.md 同步判定：外部改过的不覆盖，改过的删除文件也不删', () => {
+  const plan = planSync(
+    [{ name: 'a.md', hash: 'new' }, { name: 'b.md', hash: 'same' }, { name: 'd.md', hash: 'x' }],
+    { 'a.md': 'edited', 'b.md': 'same', 'c.md': 'deleted-entry-edited', 'e.md': 'ours' },
+    { 'a.md': 'ours', 'b.md': 'same', 'c.md': 'ours-c', 'e.md': 'ours' }
+  );
+  assert.deepEqual(plan.pending.sort(), ['a.md', 'c.md'], '外部改过的写与删都跳过');
+  assert.deepEqual(plan.write, ['d.md'], '新增文件照写');
+  assert.deepEqual(plan.keep, ['b.md'], '内容一致的不重写');
+  assert.deepEqual(plan.remove, ['e.md'], '没人动过、条目又没了的才移出');
+});
+
+t('.md 同步判定：上次没有记录（老版本升级）时按自己的文件处理', () => {
+  const plan = planSync([{ name: 'a.md', hash: 'new' }], { 'a.md': 'old' }, {});
+  assert.deepEqual(plan.write, ['a.md']);
+  assert.equal(plan.pending.length, 0);
 });
 
 /* ================= 汇总 ================= */

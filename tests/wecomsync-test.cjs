@@ -163,6 +163,26 @@ const data = {
   } catch (e) { realErr = e.message; }
   check(realOk, 'preview 从真实 SQLite 快照读数据成功' + (realOk ? '' : '（' + realErr + '）'));
 
+  /* 内置任务表：示例 JSON 里有「项目经理」列时，按人员档案姓名写入 */
+  const mgrSchema = { fMgr: { title: '项目经理', type: 'user' } };
+  const syncMgr = createWecomSync({
+    dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'wb-sync-mgr-')),
+    store: storeStub,
+    wecom: Object.assign({}, wecomStub, { get: () => ({ configured: true, hasSchema: true, schema: mgrSchema }) }),
+    log: () => {}
+  });
+  const dataMgr = {
+    projects: [{ id: 'p1', code: 'GF-001', name: '广发WAF', manager: '徐子君(Mangmang)', managerId: 'pe1' }],
+    people: [{ id: 'pe1', name: '徐子君' }],
+    logs: [],
+    plans: [{ id: 'm1', projectId: 'p1', date: DAY, period: 'morning', title: '巡检', status: 'done' }]
+  };
+  const pm = await syncMgr.preview([DAY], { data: dataMgr });
+  check(pm.records.length === 1 && Array.isArray(pm.records[0].values.fMgr) &&
+    pm.records[0].values.fMgr[0] === '徐子君',
+    '定时任务表项目经理写人员档案姓名：' + JSON.stringify(pm.records[0] && pm.records[0].values.fMgr));
+  syncMgr.stop();
+
   /* 设置项 */
   const s = sync.setSettings({ enabled: true, time: '23:30', weekday: 0 });
   check(s.enabled === true && s.time === '23:30' && s.weekday === 0, '定时设置保存生效');

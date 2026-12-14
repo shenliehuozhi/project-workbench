@@ -190,6 +190,36 @@ function expenseInvoices(e) {
   }
   return [];
 }
+/* 跨费用发票查重：同一张票被记进两笔费用，月底对账才发现就晚了。
+   发票号是票的唯一标识，拿它当主键；金额和日期只用来标「完全同一张」和给人核对，
+   不参与命中判断 —— 同一张票在两笔里金额录得不一样，恰恰最该报出来。
+   只看别的费用：本笔费用内的号码重复由清单编辑器自己拦。 */
+function expenseInvDupOf(no, amount, date, excludeId) {
+  const code = String(no || '').trim();
+  if (!code || typeof DATA === 'undefined' || !Array.isArray(DATA.expenses)) return null;
+  for (const x of DATA.expenses) {
+    if (!x || x.id === excludeId) continue;
+    const v = expenseInvoices(x).find(z => String(z.no || '').trim() === code);
+    if (!v) continue;
+    return {
+      expenseId: x.id,
+      title: x.title || x.reportNo || '未命名费用',
+      reportNo: String(x.reportNo || ''),
+      amount: expRound(v.amount),
+      date: String(v.date || ''),
+      exact: expRound(v.amount) === expRound(amount) && String(v.date || '') === String(date || '')
+    };
+  }
+  return null;
+}
+/* 红条在识别清单和费用详情里长得一样，文案也只维护这一处 */
+function expInvDupHtml(dup) {
+  if (!dup) return '';
+  return '<div class="exp-inv-dup' + (dup.exact ? ' is-exact' : '') + '">' + icon('alert') +
+    '<span>发票号已在费用「' + esc(dup.title) + '」里（' + expenseMoney(dup.amount) +
+    (dup.date ? ' · ' + esc(dup.date) : '') + (dup.reportNo ? ' · ' + esc(dup.reportNo) : '') + '）' +
+    (dup.exact ? '，金额日期都一致' : '，号码相同但金额 / 日期有出入，请核对') + '</span></div>';
+}
 /* 发票合计：只算填了金额的；一张都没填（还在初记）就回落大概金额。
    行程单默认不进合计——滴滴/地铁的发票会另开一张，算两遍就重复报销了；
    只有标了 asInvoice 的（航空电子客票行程单这类唯一凭证）才计入。 */
@@ -653,10 +683,11 @@ const expDraftTripTotal = () => expRound((window.__expTripDraft || [])
 function expenseInvEditorRowHtml(it, i) {
   const first = i === 0;
   const src = EXP_INV_SRC[it.source] || '手工填写';
+  const dup = expenseInvDupOf(it.no, it.amount, it.date, window.__expInvDraftOwner);
   const idf = first ? ' id="ocrAmount"' : '';
   const idd = first ? ' id="ocrDate"' : '';
   const idn = first ? ' id="ocrNo"' : '';
-  return '<div class="exp-inv-edit" data-inv-row="' + esc(it.key) + '">' +
+  return '<div class="exp-inv-edit' + (dup ? ' is-dup' : '') + '" data-inv-row="' + esc(it.key) + '">' +
     '<div class="exp-inv-edit-top">' +
       '<span class="exp-inv-idx">' + (i + 1) + '</span>' +
       '<span class="exp-inv-cur">¥</span>' +
@@ -671,6 +702,7 @@ function expenseInvEditorRowHtml(it, i) {
       '<label><span>发票号码</span><input data-inv-field="no"' + idn + ' value="' + esc(it.no) +
         '" placeholder="20 位全电发票号 / 旧版 8 位"></label>' +
     '</div>' +
+    expInvDupHtml(dup) +
     '<div class="exp-inv-edit-meta">' +
       (it.fileName ? icon('clipboard') + '<span class="exp-inv-file" title="' + esc(it.fileName) + '">' + esc(it.fileName) + '</span>'
         : '<span class="exp-inv-file is-missing">未附原文件</span>') +
@@ -911,7 +943,7 @@ function bindInvoicePicker(e) {
           continue;
         }
 
-        /* 同一张票重复导入会把这笔钱算两遍，按发票号拦掉 */
+        /* 同一张票重复导入会把这笔钱算两遍，本笔清单内按发票号拦掉 */
         if (r.no && list.some(x => String(x.no) === String(r.no))) {
           if (status) status.textContent = '发票号 ' + r.no + ' 已在清单里，跳过重复的这张' + tag;
           continue;
@@ -926,11 +958,16 @@ function bindInvoicePicker(e) {
           trip: tripLeg ? { from: tripLeg.from || '', to: tripLeg.to || '', date: tripLeg.date || '',
             time: tripLeg.time || '', code: r.tripCode || '', codeType: tripLeg.codeType || '' } : null
         });
+        /* 跨费用重复不静默跳过：号码识别错的时候跳掉就是丢票，标红让人自己判断 */
+        const crossDup = expenseInvDupOf(r.no, r.amount, r.date, e.id);
         refreshInvoiceEditor(e);
         const src = EXP_INV_SRC[r.source] || '本地 OCR';
-        if (status) status.textContent = (r.fromFileName
-          ? src + '没读出清晰文字，金额取自文件名' + tag + '，请重点核对'
-          : src + '完成' + tag + '，已加到清单；可以继续选文件累加');
+        if (status) status.textContent = crossDup
+          ? '⚠ 发票号 ' + r.no + ' 已在费用「' + crossDup.title + '」里' + tag +
+            '，清单里已标红；确认重复就移出，是识别错了就改号码'
+          : (r.fromFileName
+            ? src + '没读出清晰文字，金额取自文件名' + tag + '，请重点核对'
+            : src + '完成' + tag + '，已加到清单；可以继续选文件累加');
       } catch (err) {
         if (status) status.textContent = '识别失败' + tag + '：' + (err && err.message ? err.message : '未知错误');
         toast('第 ' + (i + 1) + ' 个文件识别失败，可以手动补', 'warn');
@@ -960,6 +997,22 @@ async function saveInvoiceEditor(id) {
   const trips = expTripSync();
   const keep = list.filter(it => Number(it.amount) > 0);
   if (!keep.length && !trips.length) { toast('至少填一张发票的金额'); return; }
+  /* 保存前最后一道：跨费用重复要人明确点过头，别等月底财务退单才发现。
+     不静默拦掉——号码识别错的时候那其实是一张新票，让人看清楚再定。 */
+  const dupRows = [];
+  keep.forEach(it => {
+    const d = expenseInvDupOf(it.no, it.amount, it.date, e.id);
+    if (d) dupRows.push({ it: it, dup: d });
+  });
+  if (dupRows.length) {
+    const lines = dupRows.map(x =>
+      '· ' + (x.it.no || '（未填号码）') + ' → 「' + x.dup.title + '」' +
+      (x.dup.reportNo ? ' / ' + x.dup.reportNo : '') + ' ' + expenseMoney(x.dup.amount) +
+      (x.dup.date ? ' · ' + x.dup.date : ''));
+    if (typeof askConfirm === 'function' &&
+        !await askConfirm('有 ' + dupRows.length + ' 张发票的号码已在其它费用里：\n' + lines.join('\n') +
+          '\n\n同一张票报两次会被财务退单。仍要保存到这笔费用吗？')) return;
+  }
   const removed = (window.__expInvDraftRemoved || []).concat(window.__expTripDraftRemoved || []);
   const ctx = (typeof attContextOf === 'function') ? attContextOf('expense', e.id) : null;
   let uploaded = 0, failed = 0;
@@ -1188,6 +1241,7 @@ function expenseRowFlowHtml(e) {
 function expenseInvoiceCardHtml(e, inv) {
   const att = inv.attId ? (DATA.attachments || []).find(a => a.id === inv.attId) : null;
   const src = EXP_INV_SRC[inv.source] || '手工填写';
+  const dup = expenseInvDupOf(inv.no, inv.amount, inv.date, e.id);
   /* 提单之后发票锁定：卡片上不再给「移出」，免得点了才发现被拦 */
   const canInv = expenseCanDo(e, 'invoice').ok;
   return '<div class="exp-invv">' +
@@ -1203,6 +1257,7 @@ function expenseInvoiceCardHtml(e, inv) {
       '<span>' + esc(inv.date ? fmtCN(inv.date) : '未填开票日期') + '</span>' +
       (inv.seller ? '<span>' + esc(inv.seller) + '</span>' : '') +
     '</div>' +
+    expInvDupHtml(dup) +
     /* 票面自己写明的行程（通行费的进出口、铁路票的「广州南-明珠」） */
     (inv.trip && (inv.trip.from || inv.trip.to)
       ? '<div class="exp-invv-trip">' + icon('pin') +

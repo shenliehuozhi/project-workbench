@@ -90,6 +90,7 @@ function createWecomTable({ dataDir, store, wecom, log }) {
         evening: { label: '晚上' }, allday: { label: '全天' } },
       projectById,
       staffLabel,
+      managerLabel: x => personName(x && x.managerId) || String((x && x.manager) || ''),
       feedbackOf: p => (p && p.feedback && typeof p.feedback === 'object') ? p.feedback : null,
       logTitlesOfPlan: p => (p && Array.isArray(p.issueIds) ? p.issueIds : []).map(id => {
         const l = logs.find(x => x.id === id);

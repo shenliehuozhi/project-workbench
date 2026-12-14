@@ -84,6 +84,13 @@ function cleanup() {
 
     /* ---------- 造三条：我干的 / 别人干的 / 没填实施人员的 ---------- */
     const made = await ev(`(() => {
+      /* 未派单红条只在月底窗口出现：把用例里的「今天」固定在当月 28 日。
+         有参数的 Date 构造仍走真实实现，只改无参的 new Date()。 */
+      const RealDate = Date;
+      const endMs = RealDate.parse(todayKey().slice(0, 8) + '28T12:00:00');
+      window.Date = class extends RealDate {
+        constructor(...args) { if (!args.length) super(endMs); else super(...args); }
+      };
       const ppl = DATA.people.filter(p => p.type === 'internal').slice(0, 2);
       const me = ppl[0].id, other = ppl[1].id;
       localStorage.setItem('pwb_me_v1', me);
@@ -123,6 +130,15 @@ function cleanup() {
     })()`);
     check(timeAlert.dim === 'time' && timeAlert.n === '1' && /还有 1 条未派单/.test(timeAlert.text),
       '默认「按时间」页签也显示未派单提醒，不用先点进派单页：' + JSON.stringify(timeAlert));
+    /* 未派单：月底窗口内喊，月中不喊；待我审批则不受这个窗口限制（后面单独断言） */
+    const undoneWindow = await ev(`(() => {
+      const k = todayKey().slice(0, 8);
+      return { today: todayKey(), mid: dispatchUndoneAlertHtml(k + '12'),
+        end: dispatchUndoneAlertHtml(k + '28') };
+    })()`);
+    check(undoneWindow.mid === '' && /data-dispatch-alert="1"/.test(undoneWindow.end),
+      '未派单红条只在月底最后 7 天出现，月中不打扰：' +
+      JSON.stringify({ today: undoneWindow.today, midEmpty: undoneWindow.mid === '', endOn: !!undoneWindow.end }));
 
     /* ---------- 2. 按项目经理：同样摘掉 ---------- */
     await ev(`(() => { state.reviewDim = 'manager'; state.reviewFilter = 'all'; render(); })()`);
@@ -242,7 +258,40 @@ function cleanup() {
     check(/待我审批/.test(flip.stageText) && /不用等对方填打卡/.test(flip.stageText),
       '「待我审批」下面写明不用等对方填表：' + flip.stageText);
     const cleared = await ev(`({ bar: !!document.querySelector('[data-dispatch-alert]'), n: dispatchUndoneCount(state.settleMonth) })`);
-    check(!cleared.bar && cleared.n === 0, '派完单后提醒自动消失，不再喊一嗓子：' + JSON.stringify(cleared));
+    check(!cleared.bar && cleared.n === 0, '派完单后未派单红条自动消失，不再喊一嗓子：' + JSON.stringify(cleared));
+
+    /* 派完单就轮到审批：橙色「待我审批」提醒条必须顶上来，且不受月底门槛限制 */
+    const approveAlert = await ev(`(() => {
+      const bar = document.querySelector('[data-approve-alert]');
+      return { n: bar ? bar.dataset.approveAlert : '',
+        text: bar ? bar.textContent.replace(/\\s+/g, ' ').trim() : '',
+        chips: Array.from(document.querySelectorAll('[data-approve-alert] .gap-chip')).map(x => x.dataset.id),
+        gotoBtn: !!(bar && bar.querySelector('[data-action="goto"][data-review-filter="done"]')),
+        monthWindow: isMonthEndSettleWindow(todayKey().slice(0, 8) + '12'),
+        homeHtml: dispatchApproveAlertHtml() };
+    })()`);
+    check(approveAlert.n === '1' && /还有 1 条待我审批/.test(approveAlert.text),
+      '派完单后橙色提醒条点名「还有 1 条待我审批」：' + approveAlert.text);
+    check(approveAlert.chips.length === 1 && String(approveAlert.chips[0]).indexOf('dq_other~') === 0,
+      '审批提醒条列出是哪一条（按人拆行的 id）：' + JSON.stringify(approveAlert.chips));
+    check(approveAlert.gotoBtn && !approveAlert.monthWindow && /approve-alert/.test(approveAlert.homeHtml),
+      '月中（非月底窗口）也常驻显示，并带「去看待我审批」出口：' + JSON.stringify({ goto: approveAlert.gotoBtn, inMonthEnd: approveAlert.monthWindow }));
+
+    /* 点审批提醒里的条目：切到那条所在月份 + 落到「待我审批」一格并标出这一行 */
+    const approveGoto = await ev(`(async () => {
+      const chip = document.querySelector('[data-approve-alert] .gap-chip');
+      chip.click();
+      await new Promise(r => setTimeout(r, 350));
+      const out = { dim: state.reviewDim, filter: state.reviewFilter, month: state.settleMonth,
+        focus: document.querySelectorAll('.dispatch-table tbody tr.approve-focus').length,
+        rows: document.querySelectorAll('.dispatch-table tbody tr').length };
+      state.reviewFilter = 'all'; render();
+      await new Promise(r => setTimeout(r, 200));
+      return out;
+    })()`);
+    check(approveGoto.dim === 'dispatch' && approveGoto.filter === 'done' && approveGoto.rows === 1,
+      '点审批条目切到派单栏的「待我审批」一格：' + JSON.stringify(approveGoto));
+    check(approveGoto.focus === 1, '并把要批的那一行标出来：' + JSON.stringify(approveGoto.focus));
 
     const filtered = await ev(`(async () => {
       state.reviewFilter = 'undone'; render();
@@ -292,6 +341,26 @@ function cleanup() {
       '审批后筛选口径同步：' + JSON.stringify(approved.chips));
     check(/rv-yes/.test(approved.selCls) && approved.barText === '3/3',
       '走完第 3 步才转绿：派单下拉变成功色、进度写 3/3：' + JSON.stringify([approved.selCls, approved.barText]));
+    const approveCleared = await ev(`({ bar: !!document.querySelector('[data-approve-alert]'), n: dispatchApprovePlans().length })`);
+    check(!approveCleared.bar && approveCleared.n === 0,
+      '审批通过后橙色提醒条自动消失，不再催：' + JSON.stringify(approveCleared));
+
+    /* 用户问「更新了上方提醒会不会及时更新」：撤销 → 下拉重批，顶部条必须即时跟着变 */
+    await ev(`document.querySelector('.dispatch-table [data-action="dispatch-approve"][data-value="off"]').click()`);
+    await settle(300);
+    await ev(`document.querySelector('#confirmLayer [data-action="confirm-ok"]').click()`);
+    await settle(450);
+    const backOn = await ev(`({ n: document.querySelector('[data-approve-alert]') ? document.querySelector('[data-approve-alert]').dataset.approveAlert : '',
+      total: dispatchApprovePlans().length })`);
+    check(backOn.n === '1' && backOn.total === 1,
+      '撤销审批后顶部提醒条立刻回来：' + JSON.stringify(backOn));
+    await ev(`(() => { const s=document.querySelector('.dispatch-table select[data-dispatch-flow]'); s.value='approved'; void handleDispatchSelectChange(s, resolvePlanRef(s.dataset.review)); return true; })()`);
+    await settle(350);
+    await ev(`document.querySelector('#confirmLayer [data-action="confirm-ok"]').click()`);
+    await settle(450);
+    const goneAgain = await ev(`({ bar: !!document.querySelector('[data-approve-alert]'), total: dispatchApprovePlans().length })`);
+    check(!goneAgain.bar && goneAgain.total === 0,
+      '走派单下拉改成「已审批」后顶部提醒条也立刻消失（下拉路径同样即时刷新）：' + JSON.stringify(goneAgain));
 
     /* 审批只认我这边：对方后来改工时，也不该把我的审批撤销 */
     const revoked = await ev(`(() => {
@@ -302,8 +371,10 @@ function cleanup() {
       const btn = document.querySelector('.dispatch-table [data-action="dispatch-approve"]');
       return { rv: d.approveRv || '', at: !!d.approvedAt, text: btn.textContent.trim(), disabled: btn.disabled };
     })()`);
-    check(revoked.rv === 'yes' && revoked.at && revoked.text === '已审批',
-      '对方改工时不影响我已经批过的单：' + JSON.stringify(revoked));
+    /* 同段工时是共用的：数值一改，原安排与分人栏的审批都要作废重新审。
+       旧断言把「分人审批漏清」当成「不影响我已经批过的单」，那是 bug 不是口径。 */
+    check(revoked.rv === 'no' && !revoked.at && revoked.text === '待我审批',
+      '同段工时改动后分人审批同样作废、回到待我审批：' + JSON.stringify(revoked));
 
     /* ---------- 5. 复核侧的口径说明 + 待复核角标 ---------- */
     const aside = await ev(`(async () => {
@@ -318,6 +389,16 @@ function cleanup() {
     check(aside.scope.indexOf('dq_other') < 0, '复核数据源里确实没有它');
     check(!/dq_other/.test(aside.badge) && /待复核/.test(aside.badge), '右上角待复核角标照常统计自己那条：' + aside.badge);
 
+    /* 月底才提醒：月中概览不再顶着这条横幅；月底（28 日，任何月份都存在）照常出现。 */
+    const windowCheck = await ev(`(() => {
+      const k = todayKey(), endKey = k.slice(0, 8) + '28';
+      return { midEmpty: settleReminderHtml(k.slice(0, 8) + '12') === '',
+        endOn: isMonthEndSettleWindow(endKey),
+        endHtml: settleReminderHtml(endKey) };
+    })()`);
+    check(windowCheck.midEmpty && windowCheck.endOn && /settle-reminder/.test(windowCheck.endHtml),
+      '结算横幅只在月底最后 7 天出现，月中不打扰：' + JSON.stringify({ midEmpty: windowCheck.midEmpty, endOn: windowCheck.endOn }));
+
     /* ---------- 5b. 概览 / 侧栏也提醒，且「去派单」直接落到未派单一格 ---------- */
     const homeAlert = await ev(`(async () => {
       const p = DATA.plans.find(x => x.id === 'dq_other');
@@ -326,7 +407,7 @@ function cleanup() {
       /* 测试数据清过项目 / 客户，完整概览页会碰到无关字段；这里只挂横幅本身 */
       const wrap = document.createElement('div');
       wrap.id = '__dqHomeProbe';
-      wrap.innerHTML = settleReminderHtml();
+      wrap.innerHTML = settleReminderHtml(todayKey().slice(0, 8) + '28');
       document.body.appendChild(wrap);
       renderSideWeek();
       const bar = wrap.querySelector('.settle-reminder');
@@ -407,7 +488,7 @@ function cleanup() {
         rows: document.querySelectorAll('.dispatch-table tbody tr').length,
         modal: !!document.querySelector('#modal .modal-title') };
       if (typeof closeModal === 'function') closeModal();
-      const wrap = document.createElement('div'); wrap.innerHTML = settleReminderHtml();
+      const wrap = document.createElement('div'); wrap.innerHTML = settleReminderHtml(todayKey().slice(0, 8) + '28');
       const hb = wrap.querySelector('.settle-reminder');
       const hbtn = hb && hb.querySelector('[data-review-filter="undone"]');
       out.home = { text: hb ? hb.textContent.replace(/\\s+/g, ' ').trim() : '',
@@ -442,6 +523,29 @@ function cleanup() {
     check(cross.allMarked.n === 0 && !cross.allMarked.bar &&
       cross.allMarked.prev === 'yes' && cross.allMarked.cur === 'yes',
       '提醒条上的「标记已派单」跨月份一起派，派完红条消失：' + JSON.stringify(cross.allMarked));
+    /* 跨月审批提醒：再塞一条「上个月已派单、还没批」的活，12 月打开也要点名 */
+    const approveCross = await ev(`(() => {
+      const me = localStorage.getItem('pwb_me_v1');
+      const other = DATA.people.find(p => p.type === 'internal' && p.id !== me).id;
+      const prev = shiftMonth(todayKey().slice(0, 7), -1);
+      DATA.plans.push({ id: 'dq_prev_ap', projectId: 'dq_p1', title: '上个月派出去没批的活',
+        date: prev + '-06', period: 'morning', status: 'todo', staffIds: [other],
+        staff: personName(other), dispatch: 'yes', dispatchRv: 'yes',
+        checkin: 'yes', hoursRv: 'yes', createdAt: Date.now() });
+      save(); render();
+      const bar = document.querySelector('[data-approve-alert]');
+      const out = { n: bar ? bar.dataset.approveAlert : '', cross: bar ? bar.dataset.approveCross : '',
+        text: bar ? bar.textContent.replace(/\\s+/g, ' ').trim() : '',
+        chips: Array.from(document.querySelectorAll('[data-approve-alert] .gap-chip')).map(x => x.dataset.month),
+        prev: prev };
+      DATA.plans = DATA.plans.filter(x => x.id !== 'dq_prev_ap'); save(); render();
+      return out;
+    })()`);
+    check(approveCross.n === '2' && approveCross.cross === '1' &&
+      /所有月份合计/.test(approveCross.text) && approveCross.chips.indexOf(approveCross.prev) >= 0,
+      '审批提醒也跨月：12 月打开照样点名 11 月派出去还没批的单：' + JSON.stringify(approveCross));
+    check(/当前月[^\\)]*其它月|12月 1 条 · 其它月 1 条/.test(approveCross.text),
+      '跨月标题直接拆开当前月 / 其它月，不再和当前月 KPI 对不上而被当成没刷新：' + approveCross.text);
 
     const errors = await ev(`window.__dqErr || []`);
     check(!errors.length, '全程没有未捕获异常：' + JSON.stringify(errors));

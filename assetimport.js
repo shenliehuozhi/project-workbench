@@ -69,6 +69,7 @@ const AssetImport = (function () {
     { key: 'sn', label: '序列号 SN', hints: ['序列号sn（唯一）', '序列号sn', '序列号', 'sn', '机器序列号', 'serial'] },
     { key: 'hash', label: '设备指纹 HASH', hints: ['设备指纹hash', '设备指纹', '指纹', 'hash'] },
     { key: 'model', label: '设备型号', hints: ['设备型号', '型号', 'model'] },
+    { key: 'cpu', label: 'CPU / 处理器', hints: ['cpu / 处理器', 'cpu处理器', 'cpu', '处理器'] },
     { key: 'assetNo', label: '资产编号', hints: ['资产编号', '资产号', '资产编码', 'assetno'] },
     { key: 'category', label: '设备类别', hints: ['产品类别', '设备类别', '类别', '分类', '品类', 'category'] },
     { key: 'brand', label: '品牌 / 厂商', hints: ['品牌', '厂商', '厂家', 'brand', 'vendor'] },
@@ -185,7 +186,7 @@ const AssetImport = (function () {
   function newAsset(rec, pid) {
     return {
       id: '', projectId: pid, category: rec.category || '其他', brand: rec.brand, model: rec.model,
-      sn: rec.sn, assetNo: rec.assetNo, quantity: 1, stage: stageKey(rec.stage) || 'toArrive',
+      cpu: rec.cpu || '', sn: rec.sn, assetNo: rec.assetNo, quantity: 1, stage: stageKey(rec.stage) || 'toArrive',
       stageAt: '', arrivedAt: parseDate(rec.arrivedAt), mountedAt: parseDate(rec.mountedAt),
       liveAt: parseDate(rec.liveAt), acceptedAt: parseDate(rec.acceptedAt),
       acceptNo: rec.acceptNo || '',
@@ -238,6 +239,7 @@ const AssetImport = (function () {
       const rec = {
         project: take(row, mapping, 'project'), category: take(row, mapping, 'category'),
         brand: take(row, mapping, 'brand'), model: take(row, mapping, 'model'),
+        cpu: take(row, mapping, 'cpu'),
         sn: take(row, mapping, 'sn'), assetNo: take(row, mapping, 'assetNo'),
         hash: take(row, mapping, 'hash'),
         stage: take(row, mapping, 'stage'), location: take(row, mapping, 'location'),
@@ -267,7 +269,7 @@ const AssetImport = (function () {
         put('sn', rec.sn); put('assetNo', rec.assetNo); put('hash', rec.hash);
         put('acceptNo', rec.acceptNo);
         const sk = stageKey(rec.stage); if (sk) patch.stage = sk;
-        put('location', rec.location); put('firmware', rec.firmware); put('ip', rec.ip);
+        put('cpu', rec.cpu); put('location', rec.location); put('firmware', rec.firmware); put('ip', rec.ip);
         put('swVersion', rec.swVersion); put('sigVersion', rec.sigVersion);
         put('licType', rec.licType); put('svcLevel', rec.svcLevel);
         ['arrivedAt', 'mountedAt', 'liveAt', 'acceptedAt', 'warrantyStart', 'warrantyEnd'].forEach(k => {

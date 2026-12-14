@@ -211,7 +211,7 @@ test('legacy six-table schema is inspected without mutation and upgraded only by
   const data = db.inspectFile(legacy);
   assert.deepEqual(plain(data.tickets), []);
   const encoded = db.encodeData(data);
-  assert.equal(db.inspectFile(encoded).meta.schema_version, '17');
+  assert.equal(db.inspectFile(encoded).meta.schema_version, '18');
   assert.throws(() => db.inspectFile(mutate(legacy, 'DROP TABLE accounts')));
 });
 
@@ -230,7 +230,7 @@ test('v13 ticket table is read as legacy and re-encoded with the current support
   assert.equal(data.tickets.length, 1);
   assert.equal(data.tickets[0].no, 'WO-1');
   const encoded = db.encodeData(data);
-  assert.equal(db.inspectFile(encoded).meta.schema_version, '17');
+  assert.equal(db.inspectFile(encoded).meta.schema_version, '18');
   const checked = new SQL.Database(encoded);
   try {
     const stmt = checked.prepare('PRAGMA table_info(tickets)'), cols = [];
@@ -252,7 +252,7 @@ test('v14 database without the resources table opens, and the table appears on t
     pinned: true, useCount: 2, updatedAt: 1 }];
   const encoded = db.encodeData(data);
   const back = db.inspectFile(encoded);
-  assert.equal(back.meta.schema_version, '17');
+  assert.equal(back.meta.schema_version, '18');
   assert.equal(back.resources.length, 1);
   assert.equal(back.resources[0].title, '堡垒机');
   assert.equal(back.resources[0].group, '内网');

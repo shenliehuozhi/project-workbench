@@ -18,19 +18,34 @@
   const D = (k, v) => ({ k: k, v: v == null ? '' : String(v) });
   const label = (map, key) => ((map || {})[key] || {}).label || key || '';
   const short = v => String(v == null ? '' : v).replace(/\s+/g, ' ').slice(0, 90);
+  /* 搜索结果里把 Markdown 压平：截图地址、引用符号、加粗标记都是噪音，
+     一行里只留读得懂的字（匹配仍用原始文本，不受影响）。 */
+  const plain = v => String(v == null ? '' : v)
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^\s{0,3}>\s?/gm, '')
+    .replace(/[*_`#]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  /* 总结 / 现场情况动辄几行，90 字常把关键词截在省略号后面；
+     这类「命中原因」字段给到 220 字，命中才看得见上下文。 */
+  const long = v => plain(v).slice(0, 220);
+  /* 项目一律写成「名称 · 编号」：搜索里只给名称，同名 / 近似项目分不清；
+     编号同时进 detail.v，按编号搜时高亮才落在这一行上。 */
+  const projLabel = pr => pr ? [pr.name, pr.code].filter(Boolean).join(' · ') : '';
   function detailOf(kind, item, env) {
     const L = env.labels;
     if (kind === 'asset') {
       const pr = env.find.projectById(item.projectId);
       return [D('序列号 SN', item.sn), D('硬件 HASH', item.hash),
         D('型号 / 类别', [item.model, item.category, item.brand].filter(Boolean).join(' · ')),
-        D('关联项目', pr ? pr.name : ''), D('位置 / IP', [item.location, item.ip].filter(Boolean).join(' · ')),
+        D('CPU / 处理器', item.cpu), D('关联项目', projLabel(pr)), D('位置 / IP', [item.location, item.ip].filter(Boolean).join(' · ')),
         D('实施阶段', label(L.assetStage, item.stage)), D('维保到期', item.warrantyEnd)];
     }
     if (kind === 'account') {
       const pr = env.find.projectById(item.projectId), dev = env.find.assetById(item.assetId);
       return [D('平台 / 系统', item.platform), D('账号', item.username), D('类型', item.accountType),
-        D('关联项目', pr ? pr.name : ''), D('关联设备', dev ? (dev.sn || dev.model) : ''),
+        D('关联项目', projLabel(pr)), D('关联设备', dev ? (dev.sn || dev.model) : ''),
         D('权限', item.role), D('状态', label(L.accountStatus, item.status)),
         D('有效期', item.expireDate), D('登录地址', item.url)];
     }
@@ -54,11 +69,18 @@
           detail: [D('客户', p.client.company), D('编号', p.code), D('项目经理', p.manager || p.managerName), D('目录', p.docPath)] });
     });
     data.plans.forEach(p => {
-      if (has(p.title) || has(p.staff) || has(p.note) || has(p.caseNote)) {
+      /* 工作总结就是「CASE / 现场情况」：新数据在 caseNote，老数据只有 feedback.note。
+         以前命中后只显示「备注」（备注有值时还会把总结顶掉），搜到也看不出为什么命中，
+         所以这里把总结单独列为一行、并加大截断长度，按现场情况里的那句话能直接搜。 */
+      const fb = p.feedback || {};
+      const summary = String(p.caseNote || fb.note || p.resultNote || '');
+      const leftover = String(p.leftover || '');
+      if (has(p.title) || has(p.staff) || has(p.note) || has(summary) || has(leftover)) {
         const pr = env.find.projectById(p.projectId);
         out.plan.push({ id: p.id, sub: F.cn(p.date) + ' ' + L.planPeriod[env.periodOf(p)].label + ' · ' + (pr ? pr.name : '未关联项目'),
-          detail: [D('日期时段', F.cn(p.date) + ' ' + L.planPeriod[env.periodOf(p)].label), D('项目', pr ? pr.name : ''),
-            D('实施', p.staff), D('工作内容', short(p.title)), D('备注', short(p.note || p.caseNote))] });
+          detail: [D('日期时段', F.cn(p.date) + ' ' + L.planPeriod[env.periodOf(p)].label), D('项目', projLabel(pr)),
+            D('实施', p.staff), D('工作内容', short(p.title)),
+            D('工作总结 / 现场情况', long(summary)), D('遗留问题', long(leftover)), D('备注', long(p.note))] });
       }
     });
     data.logs.forEach(l => {
@@ -81,7 +103,7 @@
           detail: [D('工号', x.code), D('部门', x.department), D('岗位', x.role), D('电话', x.phone), D('邮箱', x.email)] });
     });
     data.assets.forEach(a => {
-      if (has(a.model) || has(a.sn) || has(a.hash) || has(a.assetNo) || has(a.location) || has(a.ip) || has(a.brand) ||
+      if (has(a.model) || has(a.cpu) || has(a.sn) || has(a.hash) || has(a.assetNo) || has(a.location) || has(a.ip) || has(a.brand) ||
           has(a.swVersion) || has(a.sigVersion) || has(a.licType) || has(a.svcLevel) || has(env.text.lic(a))) {
         out.asset.push({ id: a.id, sub: [a.sn, a.assetNo].filter(Boolean).join(' · '),
           detail: detailOf('asset', a, env) });
@@ -100,6 +122,8 @@
             D('状态', label(L.batchStatus, b.status))] });
     });
     (data.knowledge || []).forEach(k => {
+      /* 回收站里的条目不参与全局搜索：它已经「删了」，搜出来只会让人以为还在用 */
+      if (Number(k.trashAt) > 0) return;
       /* 涉及设备改成多台后，按 SN / 型号搜也要能把知识捞出来 */
       const devs = (Array.isArray(k.assetIds) && k.assetIds.length ? k.assetIds : (k.assetId ? [k.assetId] : []))
         .map(id => env.find.assetById(id)).filter(Boolean);

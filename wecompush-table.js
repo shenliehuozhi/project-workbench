@@ -72,7 +72,7 @@ function wecomSyncCardHtml() {
     autoStatus = '<div class="wecom-sync-status ' + am[1] + '"><b>' + esc(am[0]) + '</b>' +
       '<span>' + esc(at) + ' · ' + esc(lastAuto.detail || '') + '</span></div>';
   }
-  return '<div class="wecom-sync-block">' +
+  const html = '<div class="wecom-sync-block">' +
     '<div class="wecom-sync-head">' + icon('clock') + ' 每周日自动同步刚结束的本周' +
       '<label class="wecom-switch"><input type="checkbox" data-action="wecom-sync-toggle"' + (enabled ? ' checked' : '') + '><span></span></label>' +
     '</div>' +
@@ -100,6 +100,7 @@ function wecomSyncCardHtml() {
     '</div>' +
     autoStatus +
     '</div>';
+  return wecomPushGapHtml() + html;
 }
 
 function wecomCardHtml() {
@@ -173,6 +174,7 @@ function wecomCardHtml() {
       '<div class="wecom-row"><label>示例 JSON <span class="wecom-sub">「接收外部数据」→ 示例数据 → 整段复制</span></label>' +
         '<textarea id="wecomSchemaInput" rows="6" spellcheck="false" placeholder="把「接收外部数据 → 示例数据」整段 JSON 粘进来（形如 { &quot;schema&quot;: {...}, &quot;add_records&quot;: [...] }）"></textarea>' +
         (c.hasSchema ? '<div class="wecom-mask">' + icon('check') + ' 已识别 ' + fields.length + ' 个字段</div>' : '') +
+        '<div class="wecom-sub" style="margin-top:4px">企微表里新增了列（比如「项目经理」），要重新粘贴一次示例 JSON，工作台才会写这一列。</div>' +
       '</div>' +
     '</div>' +
     userRow +
@@ -536,6 +538,8 @@ function wecomRecordsFor(days) {
     schema: (wecomCfg && wecomCfg.schema) || null,
     periodOf: periodOf, planPeriod: PLAN_PERIOD,
     projectById: projectById, staffLabel: staffLabel,
+    /* 项目经理按工作台统一口径：managerId 优先取人员档案姓名，再回落项目上手填的经理 */
+    managerLabel: managerLabel,
     feedbackOf: feedbackOf, logTitlesOfPlan: logTitlesOfPlan,
     reviewStateOf: reviewStateOf,
     logs: DATA.logs || [],

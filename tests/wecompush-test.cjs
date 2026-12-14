@@ -48,8 +48,8 @@ const CTX = {
   reviewStateOf: (p, k) => (p.reviews || {})[k] === 'yes',
   todoTextOf: p => p.todo || '',
   logs: [
-    { id: 'lg1', title: '策略缺失' },
-    { id: 'lg2', title: '心跳抖动' }
+    { id: 'lg1', title: '策略缺失', ticket: { no: 'CASE-H3C-2026-0001' } },
+    { id: 'lg2', title: '心跳抖动', ticket: { no: 'QAX-2026-02051' } }
   ],
   tickets: [
     { id: 'tk1', logId: 'lg1', no: 'CASE-H3C-2026-0001' },
@@ -98,8 +98,7 @@ const viaLog = W.buildValues({
   id: 'a4', date: '2026-11-21', period: 'morning', title: '回连老数据',
   feedback: { note: 'ok' }, issueIds: []
 }, Object.assign({}, CTX, {
-  logs: [{ id: 'lg9', planIds: ['a4'] }],
-  tickets: [{ id: 'tk9', logId: 'lg9', no: 'CASE-OLD-0099' }]
+  logs: [{ id: 'lg9', planIds: ['a4'], ticket: { no: 'CASE-OLD-0099' } }]
 }));
 check(viaLog.values.fLM1EZ === 'CASE-OLD-0099', 'log.planIds 反向关联也能取到原厂工单号');
 check(one.values.fhaSAX[0].text === '是' && one.values.fdY0v8[0].text === '否', '打卡/派单按复核结论写是/否');
@@ -132,6 +131,31 @@ check(v2.values.fCode === 'GF-001', '项目编号写入文本列');
 check(v2.values.fClient === '广发银行', '客户名称写入文本列');
 check(v2.values.fAddr === '广州市天河区xx路', '项目地址写入文本列（取 client.addresses 第一条）');
 check(v2.values.fProjTxt === '广发银行WAF', '文本型项目名称只写项目名，不带编号');
+
+/* 项目经理列：以前没有识别规则，示例 JSON 里即使有「项目经理」也会落到通用的「项目」规则，
+   写成「编号 + 名称」或整列留空。现在按人员档案姓名写入，和项目表推送口径一致。 */
+const SCHEMA3 = Object.assign({}, SCHEMA, {
+  fMgr: { title: '项目经理', type: 'user' },
+  fMgrTxt: { title: '项目经理文本', type: 'text' }
+});
+const m3 = W.mapFields(SCHEMA3);
+check(m3.fMgr.key === 'manager' && m3.fMgrTxt.key === 'manager',
+  '「项目经理」列识别成 manager，不被当成实施人员或项目名');
+check(!!W.SOURCE_KEYS.manager, '列映射下拉里有「项目经理」来源');
+const CTX3 = Object.assign({}, CTX, {
+  schema: SCHEMA3,
+  projectById: id => ({ p1: { id: 'p1', code: 'GF-001', name: '广发银行WAF',
+    manager: '徐子君(Mangmang)', managerId: 'pe1' } })[id] || null,
+  managerLabel: x => (({ pe1: '徐子君' })[x && x.managerId] || String((x && x.manager) || ''))
+});
+const v3 = W.buildValues({ date: '2026-11-19', title: '盘点', projectId: 'p1' }, CTX3);
+check(Array.isArray(v3.values.fMgr) && v3.values.fMgr[0] === '徐子君' &&
+  v3.values.fMgrTxt === '徐子君',
+  '项目经理写入人员档案姓名（不写括号账号），文本列同样写姓名：' + JSON.stringify([v3.values.fMgr, v3.values.fMgrTxt]));
+const v3fb = W.buildValues({ date: '2026-11-19', title: '盘点', projectId: 'p1' },
+  Object.assign({}, CTX3, { managerLabel: null }));
+check(Array.isArray(v3fb.values.fMgr) && v3fb.values.fMgr[0] === '徐子君(Mangmang)',
+  '没有 managerLabel 上下文时回落到项目档案的手填经理');
 
 const batch = W.buildRecords([
   { date: '2026-11-19', title: '甲' },

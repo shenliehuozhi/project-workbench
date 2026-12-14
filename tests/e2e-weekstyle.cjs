@@ -237,6 +237,31 @@ function cleanup() {
       '不加粗分隔线，同一天多行共用同一底色：' + JSON.stringify(dayTint));
 
     /* 内容很多时仍可滚动：框高固定，表格比框高，行高回到自然高度不被压扁 */
+    /* 点日期 / 星期就看这一天的整天：和顶栏「看今天」同一个弹窗 */
+    const dateClick = await ev(`(async () => {
+      const td = document.querySelector('.week-table tbody td.wk-date');
+      if (!td) return null;
+      const top = td.querySelector('.wk-date-top');
+      const date = top.dataset.date || '';
+      const cs = getComputedStyle(top);
+      top.click();
+      await new Promise(r => setTimeout(r, 300));
+      const body = document.querySelector('#modal [data-daily], #modalLayer [data-daily]');
+      const head = document.querySelector('#modal .modal-head, #modalLayer .modal-head');
+      const out = { action: top.dataset.action, date, cursor: cs.cursor, title: top.title,
+        open: !document.getElementById('modalLayer').hidden,
+        modalDate: body ? body.dataset.daily : '',
+        headText: head ? head.textContent.replace(/\\s+/g, ' ').trim().slice(0, 40) : '' };
+      closeModal();
+      return out;
+    })()`);
+    check(dateClick && dateClick.action === 'daily' && dateClick.cursor === 'pointer',
+      '日期列整块（日期 + 星期）是可点的入口：' + JSON.stringify(dateClick && { action: dateClick.action, cursor: dateClick.cursor }));
+    check(dateClick && dateClick.open && dateClick.modalDate === dateClick.date,
+      '点日期 / 星期打开的就是这一天的整天小结：' + JSON.stringify(dateClick && { date: dateClick.date, modalDate: dateClick.modalDate, head: dateClick.headText }));
+    check(dateClick && /看 .* 整天/.test(dateClick.title || ''),
+      '悬停提示写清点它是看整天：' + (dateClick && dateClick.title));
+
     const many = await ev(`(() => {
       const wrap = document.getElementById('weekTableWrap');
       const tbody = wrap.querySelector('tbody');

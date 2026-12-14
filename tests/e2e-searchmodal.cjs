@@ -144,9 +144,12 @@ function cleanup() {
       const box = document.getElementById('searchResults');
       const text = box.textContent;
       return { opened: true, project: /项目档案（1）/.test(text), plan: /工作安排/.test(text) && /割接前检查/.test(text),
-        hl: box.querySelectorAll('mark.sr-hit').length };
+        hl: box.querySelectorAll('mark.sr-hit').length,
+        noRememberBtn: !document.querySelector('[data-action="search-remember"]') &&
+          !/记住这个词/.test(document.querySelector('.modal-foot, .modal-footer, #modal') ? document.querySelector('#modal').textContent : '') };
     })()`);
     check(sr.opened, '全局搜索弹窗打开');
+    check(sr.noRememberBtn, '底部不再有「记住这个词」按钮，靠回车 / 点结果自动保存');
     check(sr.project, '关键词「割接」命中项目分组');
     check(sr.plan, '关键词「割接」命中工作安排分组');
     check(sr.hl >= 2, '命中关键词高亮（mark.sr-hit 共 ' + sr.hl + ' 处）');
@@ -255,11 +258,26 @@ function cleanup() {
       let box = document.getElementById('searchResults');
       const kv = Array.from(box.querySelectorAll('.sr-kv')).map(x => x.textContent.trim());
       const detailRows = box.querySelectorAll('.sr-detail').length;
+      /* 关联项目要带项目编号：名称同名时才分得清是哪一个 */
+      const projKv = Array.from(box.querySelectorAll('.sr-kv')).find(x => /关联项目/.test(x.textContent));
+      const projText = projKv ? projKv.textContent.trim() : '';
+      const projCopy = projKv ? (projKv.querySelector('.sr-kv-copy') || { dataset: {} }).dataset.copy : '';
+      /* 搜到设备要顺带看到这台设备上的账号与密码：不用再点进设备抽屉 */
+      const accKv = Array.from(box.querySelectorAll('.sr-kv')).find(x => /^账号/.test(x.textContent));
+      const accKvText = accKv ? accKv.textContent.trim() : '';
+      const accKvCopy = accKv ? !!accKv.querySelector('[data-action="copy-account-cred"]') : false;
+      const accCopyBtn = accKv ? accKv.querySelector('[data-action="copy-account-cred"]') : null;
       /* 逐字段复制按钮：拦下 copyText 记录剪贴板内容，再点 HASH 那一项 */
       const btnInfo = Array.from(box.querySelectorAll('.sr-kv .cp-btn')).map(b => ({ k: b.title, v: b.dataset.copy }));
       const origCopy = window.copyText;
       window.__searchCopied = '';
       window.copyText = t => { window.__searchCopied = t; };
+      /* 设备上的账号行：点行尾复制要把「平台 / 账号 / 密码」整对抄走
+         （必须在改搜索词之前点：换词会重绘结果，手里这个按钮就脱离文档了） */
+      if (accCopyBtn) accCopyBtn.click();
+      await new Promise(r => setTimeout(r, 120));
+      const copiedAcc = window.__searchCopied;
+      window.__searchCopied = '';
       const hashBtn = Array.from(box.querySelectorAll('.sr-kv .cp-btn')).find(b => b.dataset.copy === 'ABC-DEF-123');
       if (hashBtn) hashBtn.click();
       await new Promise(r => setTimeout(r, 80));
@@ -282,11 +300,15 @@ function cleanup() {
       const shownText = document.getElementById('searchResults').textContent;
       const userBtn = Array.from(box.querySelectorAll('.sr-kv .cp-btn')).some(b => b.dataset.copy === 'admin');
       const credKv = Array.from(box.querySelectorAll('.sr-kv')).find(x => /凭据/.test(x.textContent));
+      /* 设备上的账号行：点行尾复制要把「平台 / 账号 / 密码」整对抄走
+         （必须在改搜索词之前点：换词会重绘结果，手里这个按钮就脱离文档了） */
       closeModal();
       return { kv, detailRows, btnInfo, copiedHash, copiedVal, userBtn,
         credHasCopy: !!(credKv && (credKv.querySelector('.cp-btn') || credKv.querySelector('.sr-kv-copy'))),
         hasUser: /admin/.test(accText), hasPlatform: /WAF 控制台/.test(accText),
-        maskedBefore, hasShow: !!showBtn, shown: /Pwd@2026/.test(shownText) };
+        maskedBefore, hasShow: !!showBtn, shown: /Pwd@2026/.test(shownText), projText, projCopy,
+        accProj: /防火墙割接[ ]*·[ ]*FW-01/.test(accText), accSnip: accText.replace(/\s+/g, ' ').slice(0, 260),
+        accKvText, accKvCopy, copiedAcc };
     })()`);
     check(sdet.detailRows >= 1 && sdet.kv.some(x => /序列号 SN\s*[:：]?\s*XH-1/.test(x)) &&
       sdet.kv.some(x => /硬件 HASH\s*[:：]?\s*ABC-DEF-123/.test(x)),
@@ -300,6 +322,15 @@ function cleanup() {
     check(sdet.hasUser && sdet.hasPlatform && sdet.maskedBefore && sdet.hasShow && sdet.shown,
       '账号结果显示平台 / 账号，密码默认掩码、点显示后明文：' + JSON.stringify(sdet));
     check(sdet.userBtn && !sdet.credHasCopy, '账号用户名可独立复制，凭据不给复制入口');
+    check(/防火墙割接\s*·\s*FW-01/.test(sdet.projText || '') && sdet.projCopy === '防火墙割接 · FW-01',
+      '搜索结果里的关联项目带上项目编号（名称 · 编号）：' + sdet.projText + ' / ' + sdet.projCopy);
+    check(sdet.accProj, '账号结果里的关联项目同样带编号：' + sdet.accSnip);
+    check(/WAF 控制台/.test(sdet.accKvText || '') && /admin/.test(sdet.accKvText || '') &&
+      /Pwd@2026/.test(sdet.accKvText || ''),
+      '搜到设备时把设备上的账号与密码一起摆出来：' + sdet.accKvText);
+    check(sdet.accKvCopy, '设备上的账号行带一键复制账号 / 密码');
+    check(/admin/.test(sdet.copiedAcc || '') && /Pwd@2026/.test(sdet.copiedAcc || ''),
+      '点它复制的是整对「账号 + 密码」：' + JSON.stringify(sdet.copiedAcc));
 
     /* 4. 项目页时间线聚合渲染 */
     const tl = await ev(`(() => {

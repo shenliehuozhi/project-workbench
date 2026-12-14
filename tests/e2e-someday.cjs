@@ -234,14 +234,14 @@ function cleanup() {
     check(blank.hint, '表单说明写清「留空 = 以后再说」，不再默认今天');
     check(blank.projFull, '关联项目独占整行，项目名不再挤在半栏');
 
-    /* 待办页顶部的「加待办」快捷输入框同样留空，否则连续录入会批量逾期 */
+    /* 待办页已经移除内联录入框，新增统一走页头按钮（弹窗里的默认值上面已验） */
     const quick = await ev(`(() => {
-      const f = document.querySelector('#formItemInline');
-      return f ? { date: f.querySelector('input[name="date"]').value, today: todayKey(),
-        kind: f.querySelector('input[name="kind"]').value } : null;
+      state.view = 'issues'; state.issueTab = 'todo'; render();
+      return { inline: !!document.querySelector('#formItemInline'),
+        addBtn: !!document.querySelector('#topActions [data-action="new-log"][data-kind="todo"]') };
     })()`);
-    check(!!quick && quick.kind === 'todo' && quick.date === '',
-      '待办页「加待办」默认不填截止日期：' + JSON.stringify(quick));
+    check(!quick.inline && quick.addBtn,
+      '待办页不再铺内联录入区，新增走页头按钮：' + JSON.stringify(quick));
 
     /* ---------------- 6. 详情无提示条与开关 ---------------- */
     const detail = await ev(`(() => {

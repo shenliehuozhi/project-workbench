@@ -82,6 +82,8 @@ const data = {
   check(p2.records.length === 0 && p2.unchanged === 2, '内容没变时二次预览全部跳过');
 
   /* 5. 只改一条 → 只有它进更新队列，带正确 record_id */
+  data.projects.find(p => p.id === 'p1').manager = '徐子君(Mangmang)';
+  data.projects.find(p => p.id === 'p1').managerId = 'u1';
   const data2 = JSON.parse(JSON.stringify(data));
   data2.plans[1].title = '上午巡检（补）';
   const p3 = await engine.preview('tblA', { data: data2 });
@@ -101,6 +103,14 @@ const data = {
   const rec = pMap.records.find(r => r.values.fNote);
   check(!!rec && /巡检|割接/.test(String(rec.values.fNote)), '手动映射的列按来源字段写入：' + (rec && rec.values.fNote));
   tables.tblA.map = {};
+
+  /* 7b. 自建表也有「项目经理」列时，按人员档案姓名写入（和内置任务表同一口径） */
+  TASK_SCHEMA.fMgr = { title: '项目经理', type: 'user' };
+  const pMgr = await engine.preview('tblA', { data: data2, force: true });
+  const mgrRec = pMgr.records.find(r => r.values.fMgr);
+  check(Array.isArray(mgrRec && mgrRec.values.fMgr) && mgrRec.values.fMgr[0] === '徐子君',
+    '自建表项目经理列写入人员档案姓名：' + JSON.stringify(mgrRec && mgrRec.values.fMgr));
+  delete TASK_SCHEMA.fMgr;
 
   /* 8. mapFields 覆盖：空串 = 这列不写；非法 key 回落自动识别 */
   const mapped = WecomPush.mapFields(TASK_SCHEMA, { fStaff: '', fNote: 'work', fWork: 'nope' });

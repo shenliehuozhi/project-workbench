@@ -182,8 +182,13 @@
     if (!allMonths && state.reviewDim !== 'dispatch') return;
     const scope = allMonths ? dispatchUndonePlans()
       : dispatchQueuePlans(state.settleMonth).filter(p => !dispatchOk(p));
-    const list = scope.filter(p => !reviewLocked(p));
-    const lockedN = scope.filter(p => reviewLocked(p)).length;
+    /* 虚拟派单行读的是原安排的复核结论：reviewLocked() 对 __personTask 一律放行，
+       直接拿它过滤会把「已复核确认」原安排的派单行也标成已派单，提示却说已跳过。 */
+    const batchLocked = p => p && p.__personTask
+      ? SettleCore.reviewLocked(DATA.plans.find(x => x.id === p.pid) || p)
+      : reviewLocked(p);
+    const list = scope.filter(p => !batchLocked(p));
+    const lockedN = scope.filter(batchLocked).length;
     if (!list.length) { toast(lockedN ? '这 ' + lockedN + ' 条已复核确认，派单已锁定；请先撤销复核确认' : '这一栏没有「未派单」的了'); return; }
     if (!await askConfirm('把这 ' + list.length + ' 条标成「已派单」？\n\n' +
       '只改这些人的派单状态：打卡 / 工时由各自核对，不会替他们签，也不会动我自己的复核。' +
@@ -207,6 +212,32 @@
     state.reviewFilter = 'undone';
     render();
     openReviewModal(planRefIdOf(p));
+    return;
+  });
+
+  /* 待我审批提醒条里点某一条：切到那条所在的月份、落到「待我审批」一格，
+     再把这一行标出来，让用户一眼看到要批的是哪条（审批按钮就在状态格里）。 */
+  def(['dispatch-approve-goto'], async (__ctx) => {
+    const { el, id } = __ctx;
+    const p = resolvePlanRef(id);
+    if (!p) { toast('这条安排已经不在了，刷新后再看'); return; }
+    const month = el.dataset.month || String(p.date).slice(0, 7);
+    state.view = 'review';
+    state.reviewDim = 'dispatch';
+    state.settleMonth = month;
+    state.reviewFilter = 'done';
+    render();
+    await new Promise(r => setTimeout(r, 120));
+    const row = Array.from(document.querySelectorAll('.dispatch-table tbody tr'))
+      .find(tr => {
+        const sel = tr.querySelector('[data-review]');
+        return sel && sel.dataset.review === p.id;
+      });
+    if (row) {
+      row.classList.add('approve-focus');
+      row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      setTimeout(() => row.classList.remove('approve-focus'), 2600);
+    }
     return;
   });
 

@@ -120,15 +120,15 @@ const mdFiles = () => {
     const status = await (await fetch('http://127.0.0.1:' + PORT + '/api/knmd/status')).json();
     check(status.ok && status.count === 1, 'status 接口返回 1 篇：' + JSON.stringify(status && { count: status.count, error: status.lastError }));
 
-    /* 删除同样走真实动作，.md 要跟着消失 */
+    /* 删除同样走真实动作：现在是进回收站（软删），.md 仍要跟着消失 */
     const del = await ev(`(async () => {
       window.__origConfirm = window.askConfirm; window.askConfirm = async () => true;
       await knowledgeDelete(DATA.knowledge[0].id);
       window.askConfirm = window.__origConfirm;
       await new Promise(r => setTimeout(r, 900));
-      return DATA.knowledge.length;
+      return { n: DATA.knowledge.length, trashed: knowledgeTrashList().length };
     })()`);
-    check(del === 0, '知识已删除');
+    check(del.n === 1 && del.trashed === 1, '知识进回收站（软删，可还原）：' + JSON.stringify(del));
     await waitFor(() => mdFiles().length === 0, '删除后 .md 被清理');
     check(mdFiles().length === 0, '删除知识后 .md 文件消失');
 

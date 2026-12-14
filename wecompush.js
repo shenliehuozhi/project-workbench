@@ -15,6 +15,8 @@ var WecomPush = (function () {
     { key: 'period', test: t => t === '单选' || /时段|上午下午/.test(t) },
     { key: 'date', test: t => /日期/.test(t) && !/结束/.test(t) },
     { key: 'endTime', test: t => /结束时间|结束日期/.test(t) },
+    /* 项目经理要在「实施人员 / 项目」之前认，否则会被当成实施人员或「项目编号 + 名称」写错列 */
+    { key: 'manager', test: t => /项目经理|项目负责人|实施负责人|经理/.test(t) },
     { key: 'staff', test: t => /实施人员|执行人|负责人|人员/.test(t) },
     { key: 'work', test: t => /工作内容|工作内容|任务内容/.test(t) },
     { key: 'summary', test: t => /工作总结|工作总结|完成总结/.test(t) },
@@ -39,7 +41,7 @@ var WecomPush = (function () {
   var SOURCE_KEYS = {
     date: '日期', period: '时段', endTime: '结束时间', staff: '实施人员', work: '工作内容',
     project: '项目（编号 + 名称）', projectCode: '项目编号', projectName: '项目名称',
-    client: '客户名称', projectAddr: '项目地址', summary: '工作总结',
+    manager: '项目经理', client: '客户名称', projectAddr: '项目地址', summary: '工作总结',
     issues: '问题', todo: '待办', case: 'CASE（关联原厂工单号）', dispatch: '派单', checkin: '打卡', hours: '工时'
   };
   /* 从 schema 建映射：{ fieldId: { title, type, key } }
@@ -119,6 +121,11 @@ var WecomPush = (function () {
     var period = c.periodOf ? c.periodOf(p) : (p && p.period) || 'allday';
     var proj = c.projectById ? c.projectById(p.projectId) : null;
     var staff = c.staffLabel ? c.staffLabel(p) : ((p && p.staff) || '');
+    /* 项目经理：优先取项目档案里的人员姓名（managerId → 人员档案），再回落手填文本。
+       没关联项目时也认安排上可能带的 managerId / manager，内部事务等没有就留空。 */
+    var managerOf = proj || p;
+    var manager = c.managerLabel ? c.managerLabel(managerOf)
+      : txt(managerOf && managerOf.manager);
     var f = c.feedbackOf ? c.feedbackOf(p) : (p && p.feedback);
     var issue = c.logTitlesOfPlan ? c.logTitlesOfPlan(p) : '';
     /* 复核状态真实返回 'yes'/'no'，也兼容布尔（测试或部分旧封装） */
@@ -150,6 +157,7 @@ var WecomPush = (function () {
       project: proj ? txt((proj.code ? proj.code + ' ' : '') + (proj.name || '')) : '',
       projectCode: proj ? txt(proj.code) : '',
       projectName: proj ? txt(proj.name) : '',
+      manager: txt(manager),
       client: proj && proj.client ? txt(proj.client.company || proj.client.name || '') : txt(p.clientName),
       /* 项目地址：多处地址取第一条（client.addresses[0].text），老数据只有 client.address */
       projectAddr: proj

@@ -101,16 +101,6 @@
     return;
   });
 
-  /* 底部「记住这个词」：把当前输入词存进最近搜索，下次空输入就能一键回填 */
-  def(['search-remember'], async (__ctx) => {
-    const input = document.getElementById('globalSearchInput');
-    const q = input ? String(input.value || '').trim() : '';
-    if (q.length < 2) { toast('先输入至少两个字再记住', 'warn'); return; }
-    searchRecentPush(q);
-    toast('已记住「' + q + '」，下次打开搜索可一键回填');
-    return;
-  });
-
   def(['follow-tab'], async (__ctx) => {
     const { el } = __ctx;
     state.followTab = el.dataset.value || 'all';

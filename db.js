@@ -13,7 +13,7 @@
  * 5. HTTP 探测 / 读取失败必须停止启动；只有 file:// 或明确的 health 404 使用本地存储。
  * 6. inspectFile / encodeData 是同步纯候选操作；restoreFile 排队持久恢复并抛出失败。
  * ============================================================ */
-const DB_SCHEMA_VERSION = 17;
+const DB_SCHEMA_VERSION = 18;
 const DB_FILE_NAME = 'project_workbench.sqlite';
 const DB_FILE_DB = 'project_workbench_sqlite';   // 存文件字节的 IndexedDB
 const DB_FILE_STORE = 'files';
@@ -90,10 +90,16 @@ const DB = (function () {
         ((o.links || []).find(l => l && l.type === 'project') || {}).id || '',
         o.uploadedAt ? String(o.uploadedAt) : '',
         Array.isArray(o.links) ? o.links.length : 0] },
-    /* 知识条目：从问题沉淀或手工编写，保留与项目 / 设备 / 问题的溯源关联 */
-    knowledge: { cols: ['title TEXT', 'category TEXT', 'project_id TEXT', 'asset_id TEXT', 'log_id TEXT', 'updated_at TEXT'],
+    /* 知识条目：从问题沉淀或手工编写，保留与项目 / 设备 / 问题的溯源关联。
+       trash_at 是软删除时间戳：删除先进回收站 30 天，可还原；0 / 空表示正常。 */
+    knowledge: { cols: ['title TEXT', 'category TEXT', 'project_id TEXT', 'asset_id TEXT', 'log_id TEXT',
+        'updated_at TEXT', 'trash_at TEXT'],
       pick: o => [o.title || '', o.category || '', o.projectId || '', o.assetId || '', o.logId || '',
-        o.updatedAt ? String(o.updatedAt) : ''] },
+        o.updatedAt ? String(o.updatedAt) : '',
+        Number(o.trashAt) > 0 ? String(o.trashAt) : ''] },
+    /* 知识修订：每次实质修改前留一版快照，回滚时按 id 取回；每条知识最多 20 版 */
+    krevisions: { cols: ['knowledge_id TEXT', 'at TEXT', 'title TEXT'],
+      pick: o => [o.knowledgeId || '', o.at ? String(o.at) : '', o.title || ''] },
     /* 交付模板：工作安排行与检查清单整体存在 data 列，列表页只需要名称 / 分类 / 更新时间 */
     templates: { cols: ['name TEXT', 'category TEXT', 'updated_at TEXT'],
       pick: o => [o.name || '', o.category || '', o.updatedAt ? String(o.updatedAt) : ''] },
@@ -141,6 +147,8 @@ const DB = (function () {
     'CREATE INDEX IF NOT EXISTS idx_attachments_uploaded ON attachments(uploaded_at)',
     'CREATE INDEX IF NOT EXISTS idx_knowledge_category ON knowledge(category)',
     'CREATE INDEX IF NOT EXISTS idx_knowledge_project ON knowledge(project_id)',
+    'CREATE INDEX IF NOT EXISTS idx_knowledge_trash ON knowledge(trash_at)',
+    'CREATE INDEX IF NOT EXISTS idx_krevisions_kn ON krevisions(knowledge_id, at)',
     'CREATE INDEX IF NOT EXISTS idx_templates_category ON templates(category)',
     'CREATE INDEX IF NOT EXISTS idx_resources_kind ON resources(kind)',
     'CREATE INDEX IF NOT EXISTS idx_resources_grp ON resources(grp)',

@@ -20,7 +20,7 @@ function filteredAssets() {
     const pj = x.projectId ? projectById(x.projectId) : null;
     const pjText = pj ? [pj.name, pj.code, (pj.client && pj.client.company) || ''].join(' ') : '';
     const hay = isAsset
-      ? [x.category, x.brand, x.model, x.sn, x.hash, x.assetNo, x.location, x.firmware,
+      ? [x.category, x.brand, x.model, x.cpu, x.sn, x.hash, x.assetNo, x.location, x.firmware,
          x.swVersion, x.sigVersion, x.licType, x.svcLevel, x.ip, x.owner, x.note, pjText, licSearchText(x)]
       : [x.platform, x.accountType, x.username, x.url, x.role, x.owner, x.note, pjText];
     return hay.join(' ').toLowerCase().indexOf(kw) >= 0;

@@ -111,7 +111,12 @@ function cleanup() {
           caseNote: '> 2026-12-07 09:30 现场情况：\\n接口联调通过，剩 2 个字段待客户确认\\n\\n![图片 1](file:abc123)',
           feedback: { at: at(0, 9, 30) }
         }),
-        plan('p2', 'pa', k(1), '整理验收材料', 'todo', { leftover: '客户验收材料未给齐' }),
+        plan('p2', 'pa', k(1), '整理验收材料', 'todo', { leftover: '客户验收材料未给齐',
+          caseNote: '排查过程：'.repeat(4) + '逐条核对ACL与NAT策略、抓包比对收发方向、确认授权到期时间与许可容量，'.repeat(3) + '结尾标记OK' }),
+        /* 原定工作取消、另排了别的：取消的原安排仍算「本周未完成」 */
+        plan('p5', 'pa', k(4), '原定客户培训', 'cancel', { caseNote: '取消后改做验收材料' }),
+        /* 同一客户的第二个项目：周报要按项目分开，不能混成一段 */
+        plan('p4', 'pb', k(2), '机房巡检复核', 'done', {}),
         /* 下周计划里也挂着现场情况 / 遗留问题：属于回顾内容，不能带进「下周工作计划」 */
         plan('p3', 'pb', k(7), '下周机房巡检', 'todo', {
           caseNote: '2026-12-07 10:00 现场情况：巡检工具还没装好', leftover: '待客户开远程'
@@ -126,7 +131,7 @@ function cleanup() {
         /* 备忘可以停在「待处理」；小事按设计一律已闭环，所以用备忘来验证未处理的不进周报 */
         log('l3', 'pb', 'note', '还没处理完的备忘', 'open', at(2, 11, 0))
       ];
-      DATA = normalize({ projects: [proj('pa', '核心网改造', '广发银行'), proj('pb', '机房巡检', '南方电网')],
+      DATA = normalize({ projects: [proj('pa', '核心网改造', '广发银行'), proj('pb', '机房巡检', '广发银行')],
         people: [person], plans: plans, logs: logs, assets: [], accounts: [], batches: [], slots: [],
         events: [], attachments: [], knowledge: [], templates: [], tickets: [], expenses: [], copies: [], workreports: [] });
       state.view = 'calendar'; state.weekView = 'table'; state.planRange = 'week'; state.weekStart = ws;
@@ -134,7 +139,7 @@ function cleanup() {
       return { week: toKey(ws), plans: DATA.plans.length, reports: DATA.workreports.length };
     })()`);
     await settle();
-    check(seeded.week && seeded.plans === 3 && seeded.reports === 0, '周报测试数据就位：' + JSON.stringify(seeded));
+    check(seeded.week && seeded.plans === 5 && seeded.reports === 0, '周报测试数据就位：' + JSON.stringify(seeded));
 
     /* 工具栏入口 + 模板结构 */
     const opened = await ev(`(() => {
@@ -170,8 +175,16 @@ function cleanup() {
       return { progress: v('progress'), unfinished: v('unfinished'), next: v('nextPlan'),
         state: (f.querySelector('[data-wr-state]') || {}).textContent || '' };
     })()`);
-    check(/1、广发银行，完成接口联调（\d{2}-\d{2}）；/.test(auto.progress),
+    check(/1、核心网改造（PA），完成接口联调（\d{2}-\d{2}）；/.test(auto.progress),
       '每条工作只标日期，不精确到时分：' + JSON.stringify(auto.progress));
+    check(/1、核心网改造（PA），完成接口联调/.test(auto.progress) &&
+      /2、机房巡检（PB），完成机房巡检复核/.test(auto.progress),
+      '分组标题带项目名称 + 项目编号，同一客户的两个项目分开成段：' + JSON.stringify(auto.progress));
+    check(auto.progress.indexOf('…') < 0 && auto.unfinished.indexOf('…') < 0 && auto.next.indexOf('…') < 0 &&
+      auto.progress.indexOf('等 ') < 0,
+      '所有段落都不再出现省略号 / 「等 N 项」：' + JSON.stringify(auto));
+    check(auto.unfinished.indexOf('结尾标记OK') >= 0,
+      '超长现场情况完整带出（不再按 120 字截断）：' + auto.unfinished.slice(-40));
     check(auto.progress.indexOf('回复客户关于授权续期的问题') >= 0 &&
       auto.progress.indexOf('核对 ADS 抓包命令') >= 0,
       '「小事」与已处理的「备忘」也写进本周进展：' + JSON.stringify(auto.progress));
@@ -186,14 +199,40 @@ function cleanup() {
     check(/现场情况：接口联调通过，剩 2 个字段待客户确认/.test(auto.progress) &&
       auto.progress.indexOf('![图片') < 0 && auto.progress.indexOf('2026-12-07 09:30') < 0,
       '现场情况一起带进周报，并剥掉引用块 / 时间前缀 / 截图：' + JSON.stringify(auto.progress));
-    check(/1、广发银行，待完成整理验收材料（[^）]+）；/.test(auto.unfinished) &&
+    check(/1、核心网改造（PA），待完成整理验收材料（[^）]+）；/.test(auto.unfinished) &&
       /遗留问题：客户验收材料未给齐/.test(auto.unfinished),
       '「本周未完成」带遗留问题：' + JSON.stringify(auto.unfinished));
-    check(/1、南方电网，计划下周机房巡检（[^）]+）；/.test(auto.next) && /自动生成/.test(auto.state),
+    check(/未完成原定客户培训（\d{2}-\d{2}）；/.test(auto.unfinished) &&
+      auto.progress.indexOf('原定客户培训') < 0,
+      '取消掉的原安排算进「本周未完成」，而且不写成待完成 / 不算进展：' + JSON.stringify(auto.unfinished));
+    check(/1、机房巡检（PB），计划下周机房巡检（[^）]+）；/.test(auto.next) && /自动生成/.test(auto.state),
       '自动生成「下周计划」，并标明是自动草稿：' + JSON.stringify(auto));
     check(auto.next.indexOf('现场情况') < 0 && auto.next.indexOf('遗留问题') < 0 &&
       auto.next.indexOf('巡检工具还没装好') < 0 && auto.next.indexOf('待客户开远程') < 0,
       '「下周工作计划」不带现场情况 / 卡点 / 遗留问题（那些是回顾内容）：' + JSON.stringify(auto.next));
+
+    /* 工作总结默认只读：自动写好的三段先进预览，点「编辑」才露编辑框 */
+    const previewMode = await ev(`(() => {
+      const f = document.getElementById('formWorkReport');
+      return ['progress', 'unfinished', 'nextPlan'].map(n => {
+        const ta = f.querySelector('textarea[name="' + n + '"]');
+        const wrap = ta && ta.closest('.md-edit');
+        const pv = wrap && wrap.querySelector('.md-preview');
+        return { n: n, wrap: !!wrap, preview: !!(wrap && wrap.classList.contains('is-preview')),
+          taHidden: ta ? ta.hidden : null, pvHidden: pv ? pv.hidden : null };
+      });
+    })()`);
+    check(previewMode.every(x => x.wrap && x.preview && x.taHidden && x.pvHidden === false),
+      '三段自动生成的内容默认只读预览，不直接露编辑框：' + JSON.stringify(previewMode));
+    const editSwitch = await ev(`(async () => {
+      const ta = document.querySelector('#formWorkReport textarea[name="progress"]');
+      const wrap = ta.closest('.md-edit');
+      wrap.querySelector('[data-md-tab="edit"]').click();
+      await new Promise(r => setTimeout(r, 120));
+      return { preview: wrap.classList.contains('is-preview'), hidden: ta.hidden };
+    })()`);
+    check(!editSwitch.preview && !editSwitch.hidden,
+      '点「编辑」才切回可改的正文：' + JSON.stringify(editSwitch));
 
     /* 清空后点「重新生成」仍能补回同样的三段 */
     const regen = await ev(`(async () => {
@@ -206,10 +245,10 @@ function cleanup() {
       const v = n => (f.querySelector('textarea[name="' + n + '"]') || {}).value || '';
       return { progress: v('progress'), unfinished: v('unfinished'), next: v('nextPlan') };
     })()`);
-    check(/广发银行，完成接口联调（[^）]+）；/.test(regen.progress) &&
-      /广发银行，待完成整理验收材料（[^）]+）；/.test(regen.unfinished) &&
-      /南方电网，计划下周机房巡检（[^）]+）；/.test(regen.next),
-      '「重新生成」按客户 / 项目归并出模板句式：' + JSON.stringify(regen));
+    check(/核心网改造（PA），完成接口联调（[^）]+）；/.test(regen.progress) &&
+      /核心网改造（PA），待完成整理验收材料（[^）]+）；/.test(regen.unfinished) &&
+      /机房巡检（PB），计划下周机房巡检（[^）]+）；/.test(regen.next),
+      '「重新生成」按项目（名称 + 编号）归并出模板句式：' + JSON.stringify(regen));
 
     /* 选汇报人 + 保存 */
     const saved = await ev(`(async () => {

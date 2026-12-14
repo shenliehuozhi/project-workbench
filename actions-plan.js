@@ -301,6 +301,24 @@
     if (!inp) return;
     inp.value = nextWorkdayKey(inp.value || todayKey());
     refreshPlanDateHint();
+    autoPickPlanPeriod();
+    return;
+  });
+
+  /* 时段的「具体几点」平时收着，点一下才展开两个下拉；改完不影响排期 */
+  def(['plan-span-toggle'], async (__ctx) => {
+    const f = document.getElementById('formPlan');
+    if (!f) return;
+    const edit = f.querySelector('[data-plan-span-edit]');
+    if (!edit) return;
+    edit.hidden = !edit.hidden;
+    refreshPlanSpan();
+    return;
+  });
+
+  def(['plan-span-reset'], async (__ctx) => {
+    refreshPlanSpan({ defaults: true });
+    toast('已改回该时段的默认时间');
     return;
   });
 

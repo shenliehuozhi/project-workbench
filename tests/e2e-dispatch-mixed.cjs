@@ -76,6 +76,12 @@ function cleanup() {
     await ev(`window.__mixErr = []; window.addEventListener('error', e => window.__mixErr.push(String(e.message||e)));`);
 
     const made = await ev(`(() => {
+      /* 未派单红条只在月底窗口出现：把用例里的「今天」固定在当月 28 日 */
+      const RealDate = Date;
+      const endMs = RealDate.parse(todayKey().slice(0, 8) + '28T12:00:00');
+      window.Date = class extends RealDate {
+        constructor(...args) { if (!args.length) super(endMs); else super(...args); }
+      };
       const ppl = DATA.people.filter(p => p.type === 'internal').slice(0, 3);
       const me = ppl[0].id, other = ppl[1].id, third = ppl[2].id;
       localStorage.setItem('pwb_me_v1', me);

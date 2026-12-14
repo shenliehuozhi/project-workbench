@@ -19,6 +19,17 @@ const ABATCH_ACT = {
 };
 let abatchState = null;
 
+/* CPU 输入框：和资产登记表单同一套「已有设备 + 历史 + 手输」候选，批量场景也别只给一个光秃秃的文本框 */
+function cpuOptionTagsHtml(listId) {
+  const list = typeof assetCandidateList === 'function' ? assetCandidateList('cpu') : [];
+  return '<datalist id="' + esc(listId) + '">' +
+    list.map(c => '<option value="' + esc(c) + '"></option>').join('') + '</datalist>';
+}
+function listCellWrap(inputHtml) {
+  return '<div class="list-input">' + inputHtml +
+    '<button type="button" class="list-input-arrow" data-action="list-pick" title="展开候选（也可以直接输入）" tabindex="-1">▾</button></div>';
+}
+
 function abatchProject() { return abatchState ? projectById(abatchState.projectId) : null; }
 function abatchPlan() {
   const p = abatchProject();
@@ -57,6 +68,7 @@ function openAssetBatchModal() {
 function abatchModalHtml() {
   return modalHead('批量录入资产', '一个批次只归一个项目：可多选 License 自动生成设备行，也可以手动加行') +
     '<form id="formAssetBatch"><div class="modal-body">' +
+      cpuOptionTagsHtml('abatchCpuList') +
       '<div class="form-grid">' +
         '<div class="field"><label>关联项目 <span class="req">*</span></label>' +
           '<select id="abatchProject" data-no-draft>' + projectOptions(abatchState.projectId, true, '— 请选择项目 —') + '</select>' +
@@ -177,10 +189,13 @@ function abatchBannerHtml(r) {
   return '<div class="abatch-banner"><span class="abatch-banner-ico">' + icon('alert') + '</span>' +
     '<div><b>' + bad.length + ' 行证书客户与所选项目不符，默认不录入</b>' + parts + '</div></div>';
 }
-const abatchCellInput = (field, type, val, eid) =>
-  '<input class="abatch-in' + (type === 'date' ? ' abatch-date' : '') + (type === 'number' ? ' abatch-num' : '') + '"' +
-  ' type="' + type + '"' + (type === 'number' ? ' min="1" step="1"' : '') +
-  ' data-abatch-field="' + field + '" data-eid="' + esc(eid || '') + '" data-no-draft value="' + esc(val || '') + '">';
+const abatchCellInput = (field, type, val, eid) => {
+  const inp = '<input class="abatch-in' + (type === 'date' ? ' abatch-date' : '') + (type === 'number' ? ' abatch-num' : '') + '"' +
+    ' type="' + type + '"' + (type === 'number' ? ' min="1" step="1"' : '') +
+    (field === 'cpu' ? ' list="abatchCpuList"' : '') +
+    ' data-abatch-field="' + field + '" data-eid="' + esc(eid || '') + '" data-no-draft value="' + esc(val || '') + '">';
+  return field === 'cpu' ? listCellWrap(inp) : inp;
+};
 function abatchStageSelect(sel, eid) {
   return '<select class="abatch-in" data-abatch-field="stage" data-eid="' + esc(eid || '') + '" data-no-draft>' +
     '<option value=""' + (!sel ? ' selected' : '') + '>—</option>' +
@@ -191,7 +206,7 @@ function abatchStageSelect(sel, eid) {
 /* 批量填写：把同一个值刷到所有可录入的行（逐行仍可再改） */
 const ABATCH_FILL_FIELDS = [
   ['stage', '实施阶段'], ['category', '产品类别'], ['brand', '品牌 / 厂商'], ['model', '设备型号'],
-  ['quantity', '数量'], ['location', '安装位置'], ['ip', 'IP / 网络标识'],
+  ['cpu', 'CPU / 处理器'], ['quantity', '数量'], ['location', '安装位置'], ['ip', 'IP / 网络标识'],
   ['firmware', '固件 / 系统版本'], ['swVersion', '软件版本'], ['sigVersion', '特征库 / 规则库版本'],
   ['warrantyStart', '维保开始'], ['warrantyEnd', '维保到期']
 ];
@@ -209,8 +224,11 @@ function abatchFillValueHtml(field) {
   }
   const type = field === 'warrantyStart' || field === 'warrantyEnd' ? 'date'
     : field === 'quantity' ? 'number' : 'text';
-  return '<input id="abatchFillValue" class="abatch-fill-in" type="' + type + '"' +
+  const input = '<input id="abatchFillValue" class="abatch-fill-in" type="' + type + '"' +
+    (field === 'cpu' ? ' list="abatchCpuList"' : '') +
     (type === 'number' ? ' min="1" step="1"' : '') + ' placeholder="' + esc(meta[1]) + '">';
+  return field === 'cpu' ? '<div class="list-input">' + input +
+    '<button type="button" class="list-input-arrow" data-action="list-pick" title="展开候选（也可以直接输入）" tabindex="-1">▾</button></div>' : input;
 }
 function abatchApplyFill() {
   if (!abatchState) return;
@@ -245,7 +263,7 @@ function abatchTableHtml(r) {
     return emptyBox('还没有待录入的设备', '选择 License 文件自动生成，或点「添加空行」手工填');
   }
   const head = '<tr><th>来源</th><th>SN <span class="req">*</span></th><th>实施阶段</th>' +
-    '<th>类别</th><th>品牌</th><th>型号</th><th>数量</th><th>IP</th>' +
+    '<th>类别</th><th>品牌</th><th>型号</th><th>CPU</th><th>数量</th><th>IP</th>' +
     '<th>固件 / 系统</th><th>软件版本</th><th>特征库 / 规则库</th>' +
     '<th>位置</th><th>维保开始</th><th>维保到期</th><th>HASH</th><th>备注</th><th>状态</th><th>操作</th></tr>';
   const rows = r.rows.map(row => {
@@ -265,7 +283,7 @@ function abatchTableHtml(r) {
         ' data-no-draft value="' + esc(row.sn) + '" placeholder="必填"></td>' +
       '<td>' + abatchStageSelect(row.stage, editEid) + '</td>' +
       cell('category', 'text', row.category) + cell('brand', 'text', row.brand) +
-      cell('model', 'text', row.model) + cell('quantity', 'number', row.quantity) +
+      cell('model', 'text', row.model) + cell('cpu', 'text', row.cpu) + cell('quantity', 'number', row.quantity) +
       cell('ip', 'text', row.ip) +
       cell('firmware', 'text', row.firmware) + cell('swVersion', 'text', row.swVersion) +
       cell('sigVersion', 'text', row.sigVersion) +
@@ -350,7 +368,7 @@ async function abatchHandleFiles(fileList) {
 function abatchAddRow() {
   if (!abatchState) return;
   abatchState.entries.push({
-    eid: uid(), batchKind: 'manual', sn: '', hash: '', stage: '', category: '', brand: '', model: '',
+    eid: uid(), batchKind: 'manual', sn: '', hash: '', stage: '', category: '', brand: '', model: '', cpu: '',
     quantity: '', firmware: '', swVersion: '', sigVersion: '',
     location: '', ip: '', warrantyStart: '', warrantyEnd: '', note: ''
   });
@@ -429,7 +447,7 @@ function abatchNewAsset(row, pid) {
   const stage = ASSET_STAGE[row.stage] ? row.stage : 'toArrive';
   return {
     id: uid(), projectId: pid, category: row.category || '其他', brand: row.brand || '',
-    model: row.model || '', sn: row.sn, assetNo: '', hash: row.hash || '',
+    model: row.model || '', cpu: row.cpu || '', sn: row.sn, assetNo: '', hash: row.hash || '',
     quantity: Math.max(1, parseInt(row.quantity, 10) || 1),
     stage: stage, stageAt: todayKey(), arrivedAt: '', mountedAt: '', liveAt: '', acceptedAt: '',
     acceptNo: '', warrantyMonths: 0, stopReason: stage === 'stopped' ? 'idle' : '',
@@ -1498,7 +1516,14 @@ function copyAccountCred(id) {
   const cd = credDisplayOf(c);
   if (cd.has && cd.enc && credLocked()) {
     toast('凭据已加密，先解锁才能复制密码');
-    openCredUnlockModal({ onDone: () => copyAccountCred(id) });
+    /* 这条复制可能落在搜索弹窗 / 设备抽屉里：解锁要叠在上面，别把下面的内容顶掉 */
+    openCredUnlockModal({ above: (typeof modalStacked === 'function' && modalStacked()), onDone: () => {
+      copyAccountCred(id);
+      /* 解锁后各处的「已加密」标签要变成明文，别停在旧样子 */
+      if (typeof refreshSearchResults === 'function') refreshSearchResults();
+      if (typeof refreshProjectAssetResults === 'function') refreshProjectAssetResults();
+      if (typeof refreshAssetAccPanel === 'function') refreshAssetAccPanel(c.assetId);
+    } });
     return;
   }
   if (cd.loading) { toast('凭据正在解密，稍后再点一次', 'warn'); return; }
@@ -1557,9 +1582,11 @@ function weekPlanDayCells(k, lane) {
       const why = title && title !== leaveLabel(p) ? ' · ' + title : '';
       return [flat('请假'), flat(leaveLabel(p) + why), flat(staffLabel(p)), '请假'];
     }
-    /* 内部事务没有客户、没有项目经理，现场列写「内部事务」，粘到内部表里一眼看得出来 */
+    /* 内部事务没有客户、没有项目经理；内容列写清楚是哪种内部事务，
+       但现场列一律按「现场」写 —— 内部表的这一列只认现场 / 请假，多出一个
+       枚举值对方还得手工改，用户明确要求别再写「内部事务」。 */
     if (isInternal(p)) {
-      return ['', flat('内部事务 · ' + mdText(p.title)), '', '内部事务'];
+      return ['', flat('内部事务 · ' + mdText(p.title)), '', '现场'];
     }
     const proj = projectById(p.projectId);
     return [
@@ -1579,8 +1606,10 @@ function weekPlanCopyText() {
     const cells = [];
     weekKeys().slice(0, 5).forEach(k => {         // 周一到周五
       const items = weekPlanDayCells(k, lane);
+      /* 现场列只有三种取值：现场 / 请假 / 空。内部事务也算现场，
+         不再单独出一个「内部事务」——对方表里没这个选项。 */
       const site = items.some(x => x[3] === '现场') ? '现场'
-        : (items.some(x => x[3] === '内部事务') ? '内部事务' : (items.length ? '请假' : ''));
+        : (items.length ? '请假' : '');
       cells.push(items.map(x => x[0]).join('/'), items.map(x => x[1]).join('/'),
         items.map(x => x[2]).join('/'), site);
     });
@@ -1746,6 +1775,7 @@ function assetBulkFields() {
     { key: 'category', label: '产品类别', type: 'text' },
     { key: 'brand', label: '品牌 / 厂商', type: 'text' },
     { key: 'model', label: '设备型号', type: 'text' },
+    { key: 'cpu', label: 'CPU / 处理器', type: 'text' },
     { key: 'location', label: '安装位置', type: 'text' },
     { key: 'ip', label: 'IP / 网络标识', type: 'text' },
     { key: 'firmware', label: '固件版本', type: 'text' },
@@ -1862,8 +1892,13 @@ function abulkValueHtml(f) {
       return '<select id="abulkValue"' + nd + '>' + personOptions('', true, '— 清空责任人 —') + '</select>';
     case 'date':
       return '<input id="abulkValue" class="abatch-fill-in" type="date"' + nd + '>';
-    default:
-      return '<input id="abulkValue" class="abatch-fill-in" type="text"' + nd + ' placeholder="要写到每一行的值；留空 = 清空">';
+    default: {
+      const input = '<input id="abulkValue" class="abatch-fill-in" type="text"' +
+        (f.key === 'cpu' ? ' list="abulkCpuList"' : '') + nd +
+        ' placeholder="要写到每一行的值；留空 = 清空">';
+      return f.key === 'cpu' ? '<div class="list-input">' + input +
+        '<button type="button" class="list-input-arrow" data-action="list-pick" title="展开候选（也可以直接输入）" tabindex="-1">▾</button></div>' : input;
+    }
   }
 }
 function abulkModalHtml() {
@@ -1872,6 +1907,7 @@ function abulkModalHtml() {
   return modalHead('批量编辑 · 已选 ' + abulkState.ids.length + ' ' + noun,
       '选中的记录直接铺成一张表：哪一格要改就点进去改，没动过的格子一条都不写') +
     '<form id="formAssetBulk"><div class="modal-body">' +
+      cpuOptionTagsHtml('abulkCpuList') +
       '<div class="abatch-fill abulk-fill">' +
         '<span class="abatch-fill-title">整列套用</span>' +
         '<select id="abulkField" data-no-draft>' +
@@ -1916,10 +1952,17 @@ function abulkCellHtml(o, f) {
   if (f.type === 'date') {
     return '<td><input type="date"' + attrs + ' value="' + esc(v) + '"></td>';
   }
-  return '<td><input type="text"' + attrs + ' value="' + esc(v) + '"' +
+  const plain = '<input type="text"' + attrs +
+    (f.key === 'cpu' ? ' list="abulkCpuList"' : '') + ' value="' + esc(v) + '"' +
     (f.key === 'note' ? ' title="' + esc(v) + '"'
       : f.key === 'assetNo' ? ' title="资产编号：点进去直接改，回车跳到下一台"'
-      : '') + '></td>';
+      : '') + '>';
+  if (f.key === 'cpu') {
+    return '<td><div class="list-input">' + plain +
+      '<button type="button" class="list-input-arrow" data-action="list-pick" title="展开候选（也可以直接输入）" tabindex="-1">▾</button>' +
+      '</div></td>';
+  }
+  return '<td>' + plain + '</td>';
 }
 function abulkTableHeadHtml() {
   const base = abulkBaseCols();

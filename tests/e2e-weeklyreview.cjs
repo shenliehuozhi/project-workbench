@@ -147,6 +147,31 @@ function cleanup() {
     check(waitDelta.after === waitDelta.before + 1,
       '「等待超期」把等确认超过 3 天的问题算进来：' + JSON.stringify(waitDelta));
 
+    /* ---------------- 2.5 顺延过但已完成的不再算「卡住了」 ---------------- */
+    const doneCarry = await ev(`(() => {
+      const read = () => Number(document.querySelectorAll('.wr-item')[3].querySelector('b').textContent);
+      const titles = () => Array.from(document.querySelectorAll('.wr-card .fu-row')).map(r => r.textContent);
+      const before = read();
+      const p = DATA.plans.find(x => x.id === 'wr_c2');
+      p.status = 'done';
+      render();
+      const after = read();
+      const hit = titles().some(t => /回顾用顺延二/.test(t));
+      const html = dayPlanRowHtml(p);
+      p.status = 'todo';
+      render();
+      return { before, after, hit, back: read(),
+        tagGray: /class="tag tag-gray" title="这条前后顺延过 2 次，已经完成">顺延 2 次/.test(html),
+        tagRed: /class="tag tag-red"[^>]*>顺延 2 次/.test(html) };
+    })()`);
+    check(doneCarry.after === doneCarry.before - 1 && !doneCarry.hit,
+      '顺延过两次、已经做完的安排不再挂进「连续顺延，卡住了」：' + JSON.stringify(doneCarry));
+    check(doneCarry.back === doneCarry.before,
+      '改回未开始后又回到「卡住了」，口径跟工作是否完成走：' + doneCarry.back + ' / ' + doneCarry.before);
+    check(doneCarry.tagGray && !doneCarry.tagRed,
+      '已完成的行里「顺延 N 次」退成灰标签，不再用红标催处理：' + JSON.stringify(doneCarry));
+
+
     /* ---------------- 3. 点计数项能到对应清单 ---------------- */
     const jump = await ev(`(async () => {
       state.view = 'dashboard'; state.issueTab = 'todo'; state.itemProject = 'p1'; render();
@@ -210,14 +235,14 @@ function cleanup() {
       DATA.logs = []; DATA.plans = []; DATA.projects.forEach(p => { p.status = 'done'; });
       state.view = 'dashboard'; render();
       const out = { card: !!document.querySelector('.wr-card'), clear: !!document.querySelector('.wr-clear'),
-        text: (document.querySelector('.wr-clear') || {}).textContent || '' };
+        html: weeklyReviewHtml(), text: (document.querySelector('.wr-clear') || {}).textContent || '' };
       DATA.logs = backup.logs; DATA.plans = backup.plans;
       backup.projs.forEach(x => { x.p.status = x.st; });
       render();
       return out;
     })()`);
-    check(!cleared.card && cleared.clear && /清完/.test(cleared.text),
-      '五项都清空时只留一句「已清完」，不再摆一张空卡：' + cleared.text.slice(0, 40));
+    check(!cleared.card && !cleared.clear && !cleared.html,
+      '五项都清空时整块不出现（连「已清完」那行也不要）：' + JSON.stringify(cleared));
 
     /* ---------------- 5. 完成 7 天自动归档 ---------------- */
     const auto = await ev(`(() => {

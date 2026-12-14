@@ -1113,28 +1113,62 @@ const MD = (function () {
 
   /* ---------- 编辑器 ---------- */
 
-  /* 把一个已挂载的编辑器切到「编辑」或「预览」。
+  /* 实时预览：保留原生 textarea，只把渲染结果画到旁边的预览区。
+   * 140ms 防抖，中文输入法组字期间不重绘；超过 50KB 的长文不跟着每个字重排，
+   * 改由工具栏的「刷新预览」按钮手动触发，避免越写越卡。 */
+  const LIVE_DELAY = 140;
+  const LIVE_LIMIT = 50 * 1024;
+
+  function paintPreview(ta, preview) {
+    if (!ta || !preview) return;
+    preview.innerHTML = ta.value.trim() ? render(ta.value) : '<p class="muted">还没有内容</p>';
+    hydrate(preview);                // 预览里的截图引用补上 blob / 服务端地址
+    decorateTables(preview);         // 表格右上角给一个「编辑表格」
+    const wrap = preview.closest('.md-edit');
+    if (wrap) {
+      const btn = wrap.querySelector('[data-md-refresh]');
+      if (btn) btn.hidden = !(wrap.classList.contains('is-split') && String(ta.value || '').length > LIVE_LIMIT);
+    }
+  }
+  function schedulePreview(ta, preview) {
+    if (!ta || !preview) return;
+    const wrap = preview.closest('.md-edit');
+    if (!wrap || !wrap.classList.contains('is-split')) return;
+    if (String(ta.value || '').length > LIVE_LIMIT) {          // 长文交给手动刷新
+      const btn = wrap.querySelector('[data-md-refresh]');
+      if (btn) btn.hidden = false;
+      return;
+    }
+    clearTimeout(ta._mdLiveTimer);
+    ta._mdLiveTimer = setTimeout(() => {
+      ta._mdLiveTimer = null;
+      paintPreview(ta, preview);
+    }, LIVE_DELAY);
+  }
+
+  /* 把一个已挂载的编辑器切到「编辑」「双栏」或「预览」。
    * 供外部（app.js）在打开弹窗后把「已有内容」的字段默认设为只读预览：
-   * 先看渲染结果，要改再点「编辑」。内部 tab 点击也复用这一套，状态一致。 */
-  function setMode(ta, toPreview) {
+   * 先看渲染结果，要改再点「编辑」。内部 tab 点击也复用这一套，状态一致。
+   * 兼容旧调用：setMode(ta, true)=预览，setMode(ta, false)=编辑。 */
+  function setMode(ta, to) {
     if (!ta || ta.dataset.mdMounted !== '1') return;
     const wrap = ta.closest('.md-edit');
     if (!wrap) return;
     const bar = wrap.querySelector('.md-bar');
     const preview = wrap.querySelector('.md-preview');
     if (!bar || !preview) return;
+    const mode = to === 'split' || to === 'edit' || to === 'preview'
+      ? to
+      : (typeof to === 'string' ? 'edit' : (to ? 'preview' : 'edit'));
     bar.querySelectorAll('[data-md-tab]').forEach(b =>
-      b.classList.toggle('is-on', (b.dataset.mdTab === 'preview') === !!toPreview));
-    ta.hidden = !!toPreview;
-    preview.hidden = !toPreview;
-    if (toPreview) {
-      preview.innerHTML = ta.value.trim() ? render(ta.value) : '<p class="muted">还没有内容</p>';
-      wrap.classList.add('is-preview');
-      hydrate(preview);              // 预览里的截图引用补上 blob / 服务端地址
-      decorateTables(preview);       // 表格右上角给一个「编辑表格」
-    } else {
-      wrap.classList.remove('is-preview');
-    }
+      b.classList.toggle('is-on', b.dataset.mdTab === mode));
+    ta.hidden = mode === 'preview';
+    preview.hidden = mode === 'edit';
+    wrap.classList.toggle('is-preview', mode === 'preview');
+    wrap.classList.toggle('is-split', mode === 'split');
+    clearTimeout(ta._mdLiveTimer);
+    ta._mdLiveTimer = null;
+    if (mode !== 'edit') paintPreview(ta, preview);
   }
 
   const ICONS = {
@@ -1150,6 +1184,7 @@ const MD = (function () {
     shrink: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h5V4M20 9h-5V4M4 15h5v5M20 15h-5v5"/></svg>',
     table: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M3 9.5h18M9.5 9.5V19.5M15 9.5V19.5"/></svg>',
     convert: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h9M4 11h9M4 16h6"/><path d="m14 15 3 3 4-6"/></svg>',
+    refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/></svg>',
     close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>'
   };
   const TOOLS = [
@@ -1254,7 +1289,10 @@ const MD = (function () {
       '<button type="button" class="md-tool" data-md-cmd="image" title="插入图片（也可以直接粘贴 / 拖进来）" tabindex="-1">' + ICONS.image + '</button>' +
       '</span>' +
       '<span class="md-tabs"><button type="button" class="md-tab is-on" data-md-tab="edit">编辑</button>' +
+      '<button type="button" class="md-tab" data-md-tab="split">双栏</button>' +
       '<button type="button" class="md-tab" data-md-tab="preview">预览</button></span>' +
+      '<button type="button" class="md-tool md-refresh" data-md-refresh hidden tabindex="-1" ' +
+        'title="正文较长，点这里刷新预览">' + ICONS.refresh + '</button>' +
       '<button type="button" class="md-tool md-zoom" data-md-zoom="1" tabindex="-1" title="放大编辑（Ctrl+Shift+Enter）">' + ICONS.zoom + '</button>';
     wrap.insertBefore(bar, ta);        // 工具栏必须在编辑区上方
 
@@ -1291,7 +1329,8 @@ const MD = (function () {
     const hint = document.createElement('div');
     hint.className = 'md-hint';
     const hintHtml = '支持 Markdown：<b>#</b> 标题 · <b>加粗</b> · <b>-</b> 列表 · <b>代码</b> · ' +
-      '<b>表格</b>（从 Excel 复制直接 <b>Ctrl+V</b>；选中列表 / CSV / JSON 点工具栏 <b>转表格</b>） · 链接；截图可直接粘贴或拖进来';
+      '<b>表格</b>（从 Excel 复制直接 <b>Ctrl+V</b>；选中列表 / CSV / JSON 点工具栏 <b>转表格</b>） · 链接；截图可直接粘贴或拖进来 · ' +
+      '<b>双栏</b>边写边看（长文点工具栏刷新）';
     hint.innerHTML = hintHtml;
     wrap.appendChild(hint);
 
@@ -1306,9 +1345,15 @@ const MD = (function () {
     bar.addEventListener('click', async e => {
       const tab = e.target.closest('[data-md-tab]');
       if (tab) {
-        const toPreview = tab.dataset.mdTab === 'preview';
-        setMode(ta, toPreview);
-        if (!toPreview) ta.focus();
+        const mode = tab.dataset.mdTab;
+        setMode(ta, mode);
+        if (mode !== 'preview') ta.focus();
+        return;
+      }
+      if (e.target.closest('[data-md-refresh]')) {
+        e.preventDefault();
+        paintPreview(ta, preview);
+        info('预览已刷新');
         return;
       }
       const btn = e.target.closest('[data-md-cmd]');
@@ -1440,6 +1485,22 @@ const MD = (function () {
       e.preventDefault();
       wrap.classList.remove('is-drag');
       await addImages(ta, files, info);
+    });
+
+    /* 双栏实时预览：输入法组字期间不动预览，组字结束 / 普通输入统一走 140ms 防抖。
+       工具栏插入、图片上传、表格编辑都通过 input 事件回来，所以这里一个入口就够。 */
+    ta.addEventListener('compositionstart', () => {
+      ta._mdComposing = true;
+      clearTimeout(ta._mdLiveTimer);
+      ta._mdLiveTimer = null;
+    });
+    ta.addEventListener('compositionend', () => {
+      ta._mdComposing = false;
+      schedulePreview(ta, preview);
+    });
+    ta.addEventListener('input', e => {
+      if (ta._mdComposing || (e && e.isComposing)) return;
+      schedulePreview(ta, preview);
     });
 
     ta.addEventListener('keydown', e => {

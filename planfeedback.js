@@ -654,6 +654,11 @@ function createCarryPlan(p, to, reason, at) {
   const np = {
     id: uid(), projectId: p.projectId, date: to, title: p.title, status: 'todo',
     period: p.period, staff: p.staff, staffIds: (p.staffIds || []).slice(),
+    /* 业务类型跟活走：内部事务顺延后不能变成「未分类项目」混进复核 / 结算；
+       加班与请假的标记、档位、申请结论同样要带过去，否则台账对不上。 */
+    kind: p.kind || '',
+    leaveType: p.leaveType || '', leaveRv: p.leaveRv || '',
+    ot: !!p.ot, otKind: p.otKind || '', otNo: p.otNo || '', otNote: p.otNote || '', otRv: p.otRv || '',
     caseNote: p.caseNote || '', leftover: '', note: carrySourceNote(p, why, at), carryReason: '',
     feedback: { note: '', cause: '', causeNote: '', supportIds: [], at: null, by: '' },
     carryTo: '', carryFrom: p.id,
@@ -734,6 +739,11 @@ function createContinuePlan(p, to, period, at) {
     id: uid(), projectId: p.projectId, date: to, title: p.title, status: 'todo',
     period: PLAN_PERIOD[period] ? period : periodOf(p),
     staff: p.staff || '', staffIds: (p.staffIds || []).slice(),
+    /* 续做是同一件活的另一段：类型 / 加班 / 请假口径必须继承，
+       否则内部事务续做后掉进复核结算、加班续做后丢档位与申请单号。 */
+    kind: p.kind || '',
+    leaveType: p.leaveType || '', leaveRv: p.leaveRv || '',
+    ot: !!p.ot, otKind: p.otKind || '', otNo: p.otNo || '', otNote: p.otNote || '', otRv: p.otRv || '',
     caseNote: '> ' + when + ' 现场情况：\n' + quoted + '\n\n剩余：' + rest,
     leftover: '',
     /* 「一句话交代」只放人写的那句话：从哪段续来、剩余什么，CASE 的时间头和历次进展里已经写清，
