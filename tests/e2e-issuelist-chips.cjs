@@ -206,12 +206,15 @@ function cleanup() {
       const cs = pill ? getComputedStyle(pill) : null;
       return {
         pill: pill ? { tag: pill.tagName, text: pill.textContent.trim(), radius: cs.borderRadius,
+          action: pill.dataset.action, pid: pill.dataset.project, cursor: cs.cursor,
           dot: getComputedStyle(pill.querySelector('.dot')).backgroundColor, pc: pill.style.getPropertyValue('--pc').trim() } : null,
         none: none ? { tag: none.tagName, text: none.textContent.trim() } : null
       };
     })()`);
-    check(board.pill && board.pill.tag === 'SPAN' && board.pill.radius === '999px' && /演示项目甲/.test(board.pill.text),
-      '看板卡上的项目也是胶囊：' + JSON.stringify(board.pill));
+    check(board.pill && board.pill.tag === 'BUTTON' && board.pill.radius === '999px' && /演示项目甲/.test(board.pill.text),
+      '看板卡上的项目也是胶囊（按钮）：' + JSON.stringify(board.pill));
+    check(board.pill && board.pill.action === 'proj-peek' && board.pill.cursor === 'pointer',
+      '看板胶囊点了也能看档案：' + JSON.stringify([board.pill && board.pill.action, board.pill && board.pill.cursor]));
     check(board.pill && board.pill.pc === '#2D7FF9' && board.pill.dot === 'rgb(45, 127, 249)',
       '色点跟着项目自己的颜色走：' + (board.pill && (board.pill.pc + ' / ' + board.pill.dot)));
     check(board.none && board.none.tag === 'SPAN' && /未关联项目/.test(board.none.text),

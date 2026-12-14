@@ -75,6 +75,9 @@ async function waitFor(fn, label, ms = 30000) {
           /* 超长项目名：用来确认胶囊自己省略，不会把标题挤换行 */
           { id: 'p-demo3', name: '2026 演示项目丙（跨省多点位安全设备替换与策略迁移）', code: 'DEMO-003', status: 'active' }
         ],
+        /* 已排期块：一条待办挂到今天上午的安排上，用来确认项目名可点、行不被撑高 */
+        plans: [{ id: 'pl1', projectId: 'p-demo1', date: todayKey(), title: '现场策略下发与回滚验证',
+          status: 'todo', period: 'morning', staff: '', staffIds: [] }],
         logs: [
           { id: 'l1', kind: 'todo', title: '按模板批量下发防护策略并核对生效情况', projectId: 'p-demo1',
             date: '2026-12-18', dueDate: '2026-12-18', status: 'open', createdAt: now - 86400000 * 6, updates: [] },
@@ -85,7 +88,9 @@ async function waitFor(fn, label, ms = 30000) {
           { id: 'l4', kind: 'todo', title: '跟进部署进度并同步现场负责人', projectId: 'p-demo1',
             date: '', dueDate: '', status: 'open', createdAt: now - 3600000, updates: [] },
           { id: 'l5', kind: 'todo', title: '整理策略迁移清单与回退方案', projectId: 'p-demo3',
-            date: '2026-12-22', dueDate: '2026-12-22', status: 'open', createdAt: now - 7200000, updates: [] }
+            date: '2026-12-22', dueDate: '2026-12-22', status: 'open', createdAt: now - 7200000, updates: [] },
+          { id: 'l6', kind: 'todo', title: '等现场确认后提交验收单', projectId: 'p-demo1',
+            date: '', dueDate: '', status: 'open', planIds: ['pl1'], createdAt: now - 1800000, updates: [] }
         ]
       }));
       state.view = 'issues'; state.issueTab = 'todo'; state.todoFilter = 'open';
@@ -127,6 +132,39 @@ async function waitFor(fn, label, ms = 30000) {
     r = await send('Page.captureScreenshot', { format: 'png', clip: clip });
     fs.writeFileSync(path.join(SHOTS, 'todo-list-table-' + THEME + '.png'), Buffer.from(r.result.data, 'base64'));
     console.log('已存图：todo-list-table-' + THEME + '.png');
+
+    /* 已排期块：项目名现在是可点文字，确认没被撑成胶囊、行不换高 */
+    const sbox = await ev(`(() => {
+      const el = document.querySelector('.sched-box');
+      return el ? { n: document.querySelectorAll('.sched-row').length,
+        btn: Array.from(document.querySelectorAll('.sched-proj')).map(b => b.tagName + ':' + b.textContent.trim()),
+        w: Math.round(el.getBoundingClientRect().width), h: Math.round(el.getBoundingClientRect().height) } : null;
+    })()`);
+    if (sbox) {
+      const r2 = await send('Page.captureScreenshot', { format: 'png', clip: {
+        x: Math.max(0, box.x - 6), y: Math.max(0, (await ev('document.querySelector(\'.sched-box\').getBoundingClientRect().top + window.scrollY')) - 6),
+        width: Math.min(sbox.w + 12, 1572), height: sbox.h + 12, scale: 1 } });
+      fs.writeFileSync(path.join(SHOTS, 'todo-sched-' + THEME + '.png'), Buffer.from(r2.result.data, 'base64'));
+      console.log('已存图：todo-sched-' + THEME + '.png（行 ' + sbox.n + '，项目名 ' + JSON.stringify(sbox.btn) + '）');
+    }
+
+    /* 看板：待办卡片的项目胶囊（应带项目色） */
+    await ev(`(async () => { state.todoView = 'board'; render(); await new Promise(r => setTimeout(r, 300)); })()`);
+    const bbox = await ev(`(() => {
+      const el = document.querySelector('.todo-board');
+      const r = el.getBoundingClientRect();
+      const pill = el.querySelector('.ik-proj');
+      return { x: r.x, y: r.y + window.scrollY, width: r.width, height: r.height,
+        tag: pill ? pill.tagName : '', pc: pill ? pill.style.getPropertyValue('--pc').trim() : '',
+        text: pill ? pill.textContent.trim() : '' };
+    })()`);
+    const r3 = await send('Page.captureScreenshot', { format: 'png', clip: {
+      x: Math.max(0, bbox.x - 6), y: Math.max(0, bbox.y - scrollY - 6),
+      width: Math.min(bbox.width + 12, 1572), height: Math.min(bbox.height + 12, 900), scale: 1 } });
+    fs.writeFileSync(path.join(SHOTS, 'todo-board-' + THEME + '.png'), Buffer.from(r3.result.data, 'base64'));
+    console.log('已存图：todo-board-' + THEME + '.png（胶囊 ' + bbox.tag + ' ' + bbox.text + ' ' + bbox.pc + '）');
+    await ev(`(() => { state.todoView = 'list'; render(); })()`);
+    await sleep(250);
 
     /* 胶囊悬停：确认「可点」看得出来（底色加深 + 图标提亮），不是死标签 */
     const pill = await ev(`(() => {

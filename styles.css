@@ -1597,6 +1597,18 @@ html[data-tone="dark"] #wecomProjectSyncTime { color-scheme: dark; }
   flex: 0 0 160px; max-width: 160px; font-size: 11.5px; color: var(--text-2);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+/* 「已排期」这一行很挤，项目名不包成大胶囊：用 folder 小图标 + 悬停变主色告诉人「点得开」 */
+button.sched-proj {
+  display: inline-flex; align-items: center; gap: 4px;
+  border: 0; background: transparent; padding: 0; font-family: inherit;
+  text-align: left; cursor: pointer;
+}
+button.sched-proj svg { flex: 0 0 11px; width: 11px; height: 11px; opacity: .65; }
+.sched-proj-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.sched-proj:hover { color: var(--primary); }
+button.sched-proj:hover svg { opacity: 1; }
+button.sched-proj:hover .sched-proj-name { text-decoration: underline; text-underline-offset: 3px; }
+button.sched-proj:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 4px; }
 .sched-row .btn { flex: 0 0 auto; }
 @media (max-width: 720px) {
   .sched-row { flex-wrap: wrap; }
@@ -4341,6 +4353,19 @@ html[data-tone="dark"] .lic-feat-todo {
   background: color-mix(in srgb, var(--pc, var(--primary)) 14%, transparent);
   color: color-mix(in srgb, var(--pc, var(--primary)) 45%, var(--text));
   font-size: 11.5px; font-weight: 500; line-height: 1.6; white-space: nowrap;
+}
+/* 已挂项目的胶囊本身就是「看一眼档案」的入口（待办 / 问题两处看板共用）：
+   button 的 UA 字体、光标要手动接回；悬停加深底色，和列表里的 .td-proj 一个手感。 */
+button.ik-proj {
+  font-family: inherit; text-align: left; cursor: pointer;
+}
+button.ik-proj:hover {
+  background: color-mix(in srgb, var(--pc, var(--primary)) 24%, transparent);
+  border-color: color-mix(in srgb, var(--pc, var(--primary)) 34%, transparent);
+}
+button.ik-proj:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--pc, var(--primary)) 70%, transparent);
+  outline-offset: 1px;
 }
 .ik-proj .dot { width: 6px; height: 6px; background: var(--pc, var(--primary)); }
 .ik-proj-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

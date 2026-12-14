@@ -261,6 +261,69 @@ function cleanup() {
     check(foot.subSize > 0 && foot.subSize < foot.bSize && !foot.stillOld,
       '解释句降一档字号、不再和条数同权重：' + JSON.stringify([foot.subSize, foot.bSize]));
 
+    /* ---------------- 7b. 「已排期」块：项目名也能点开档案（不做成大胶囊，保持紧凑） ---------------- */
+    const schedProj = await ev(`(() => {
+      const el = document.querySelector('.sched-row .sched-proj');
+      if (!el) return { missing: true };
+      const cs = getComputedStyle(el);
+      return { tag: el.tagName, text: el.textContent.trim(), action: el.dataset.action,
+        pid: el.dataset.project, cursor: cs.cursor, size: cs.fontSize, border: cs.borderTopWidth };
+    })()`);
+    check(!schedProj.missing && schedProj.tag === 'BUTTON' && schedProj.action === 'proj-peek' && schedProj.pid === 'p1',
+      '「已排期」行里的项目名可点开档案：' + JSON.stringify(schedProj));
+    check(parseFloat(schedProj.size) <= 12 && schedProj.border === '0px' && schedProj.cursor === 'pointer',
+      '它仍是紧凑文字、不带边框（没被撑成大胶囊）：' + JSON.stringify([schedProj.size, schedProj.border]));
+
+    /* ---------------- 8. 看板视图：项目也走同一套胶囊，点了能看档案 ---------------- */
+    const board = await ev(`(async () => {
+      state.todoView = 'board'; render();
+      await new Promise(r => setTimeout(r, 300));
+      const card = Array.from(document.querySelectorAll('.todo-board .ik-card'))
+        .find(c => ((c.querySelector('.ik-title') || {}).textContent || '').includes('有项目的待办'));
+      const pill = card && card.querySelector('.ik-proj');
+      const name = pill && pill.querySelector('.ik-proj-name');
+      const noneCard = Array.from(document.querySelectorAll('.todo-board .ik-card'))
+        .find(c => ((c.querySelector('.ik-title') || {}).textContent || '').includes('没项目的待办'));
+      const none = noneCard && noneCard.querySelector('.ik-proj.is-none');
+      const cs = pill ? getComputedStyle(pill) : null;
+      return {
+        pill: pill ? { tag: pill.tagName, action: pill.dataset.action, pid: pill.dataset.project,
+          pc: pill.style.getPropertyValue('--pc').trim(), radius: cs.borderRadius,
+          text: pill.textContent.trim(), nameEl: !!name,
+          dot: getComputedStyle(pill.querySelector('.dot')).backgroundColor, cursor: cs.cursor } : null,
+        none: none ? { tag: none.tagName, text: none.textContent.trim() } : null
+      };
+    })()`);
+    check(board.pill && board.pill.tag === 'BUTTON' && board.pill.action === 'proj-peek' && board.pill.pid === 'p1',
+      '待办看板卡的项目胶囊可点开档案：' + JSON.stringify(board.pill));
+    check(board.pill && board.pill.nameEl && board.pill.radius === '999px' && board.pill.cursor === 'pointer',
+      '看板胶囊和列表同一套样式（省略包在内层、圆角、可点光标）：' + JSON.stringify([board.pill && board.pill.nameEl, board.pill && board.pill.radius]));
+    /* seed 没给 color，由 normalize 分配；断言「色点跟着 --pc 走」而不是某个具体色值 */
+    const pcHex = ((board.pill && board.pill.pc) || '').replace('#', '');
+    const pcRgb = pcHex.length === 6
+      ? 'rgb(' + [0, 2, 4].map(i => parseInt(pcHex.slice(i, i + 2), 16)).join(', ') + ')' : '';
+    check(board.pill && /^#[0-9a-f]{6}$/i.test(board.pill.pc) && board.pill.dot === pcRgb,
+      '看板胶囊用项目自己的颜色，不再一律主色：' + JSON.stringify([board.pill && board.pill.pc, board.pill && board.pill.dot, pcRgb]));
+    check(board.none && board.none.tag === 'SPAN' && /未关联项目/.test(board.none.text),
+      '看板上的「未关联项目」仍只是说明（卡片整体可拖拽）：' + JSON.stringify(board.none));
+
+    const peekB = await ev(`(async () => {
+      const card = Array.from(document.querySelectorAll('.todo-board .ik-card'))
+        .find(c => ((c.querySelector('.ik-title') || {}).textContent || '').includes('有项目的待办'));
+      card.querySelector('.ik-proj').click();
+      await new Promise(r => setTimeout(r, 350));
+      const m = document.getElementById('modal');
+      return { open: !document.getElementById('modalLayer').hidden && !!m.querySelector('.modal-body'),
+        title: (m.querySelector('.modal-title') || {}).textContent || '',
+        stillBoard: !!document.querySelector('.todo-board') };
+    })()`);
+    check(peekB.open && /项目档案/.test(peekB.title) && peekB.stillBoard,
+      '点看板胶囊弹出的也是只读档案，看板原地不动：' + JSON.stringify([peekB.title, peekB.stillBoard]));
+    await ev(`closeModal()`);
+    await settle(250);
+    await ev(`(() => { state.todoView = 'list'; render(); })()`);
+    await settle(250);
+
     console.log('待办清单版式：通过 ' + pass + ' 项，失败 ' + fail + ' 项');
     process.exitCode = fail ? 1 : 0;
   } catch (e) {

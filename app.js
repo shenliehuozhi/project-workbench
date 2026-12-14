@@ -11018,8 +11018,10 @@ function todoBoardCard(l) {
       '" data-status="' + k + '" title="移到「' + LOG_STATUS[k].label + '」"></button>').join('');
   return '<div class="ik-card' + (late ? ' ik-card-alert' : '') + '" data-issue-card="' + esc(l.id) + '">' +
     '<div class="ik-top">' +
-      (p ? '<span class="ik-proj"><i class="dot" style="background:' + esc(p.color) + '"></i>' + esc(p.name) + '</span>'
-        : '<span class="ik-proj muted">未关联项目</span>') +
+      (p ? '<button type="button" class="ik-proj" style="--pc:' + esc(p.color || 'var(--primary)') + '"' +
+            ' data-action="proj-peek" data-project="' + esc(p.id) + '" title="点开看项目档案：' + esc(p.name) + '">' +
+            '<i class="dot"></i><span class="ik-proj-name">' + esc(p.name) + '</span></button>'
+        : '<span class="ik-proj is-none" title="还没挂项目，编辑这条待办时可以补">未关联项目</span>') +
       priorityTagHtml(l) +
       (sm ? '<span class="tag tag-gray">以后再说</span>' : '') +
       (logOpen(l) && isScheduled(l) ? '<span class="tag tag-blue" title="已交给工作安排，完成情况在「安排」里交代">已排期</span>' : '') + '</div>' +
@@ -11188,7 +11190,10 @@ function todoBody() {
         (n > 1 ? '<i class="sched-more">等 ' + n + ' 条</i>' : '') + '</span>' +
       '<button class="issue-link sched-title" data-action="open-issue" data-id="' + esc(l.id) + '"' +
         ' title="打开这条待办（排期信息在里面）">' + esc(l.title) + '</button>' +
-      '<span class="sched-proj" title="' + esc(p ? p.name : '未关联项目') + '">' + esc(p ? p.name : '未关联项目') + '</span>' +
+      (p ? '<button type="button" class="sched-proj" data-action="proj-peek" data-project="' + esc(p.id) + '"' +
+            ' title="点开看项目档案：' + esc(p.name) + '">' + icon('folder') +
+            '<span class="sched-proj-name">' + esc(p.name) + '</span></button>'
+        : '<span class="sched-proj is-none" title="这条待办还没挂项目">未关联项目</span>') +
       (sp ? '<button class="btn btn-sm" data-action="open-sched-plan" data-id="' + esc(sp.id) + '">' +
         icon('calendar') + '查看安排</button>' : '') +
       '</div>';
@@ -13575,8 +13580,9 @@ function issueCardHtml(l) {
   return '<div class="ik-card' + (issueStaleOf(l) && !tk ? ' ik-card-alert' : '') + (tk ? ' ik-card-ticket' : '') +
       '" draggable="true" data-issue-card="' + esc(l.id) + '">' +
     '<div class="ik-top">' +
-      (p ? '<span class="ik-proj" style="--pc:' + esc(p.color || 'var(--primary)') + '" title="关联项目：' + esc(p.name) + '">' +
-            '<i class="dot"></i><span class="ik-proj-name">' + esc(p.name) + '</span></span>'
+      (p ? '<button type="button" class="ik-proj" style="--pc:' + esc(p.color || 'var(--primary)') + '"' +
+            ' data-action="proj-peek" data-project="' + esc(p.id) + '" title="点开看项目档案：' + esc(p.name) + '">' +
+            '<i class="dot"></i><span class="ik-proj-name">' + esc(p.name) + '</span></button>'
         : '<span class="ik-proj is-none" title="这条问题还没挂到项目上，需要时在详情里补">未关联项目</span>') + topTag + '</div>' +
     '<button class="ik-title" data-action="open-issue" data-id="' + esc(l.id) + '">' +
       (tk ? icon('clipboard') : '') + esc(l.title) + '</button>' +
