@@ -8,6 +8,7 @@ const { spawn } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
 const THEME = process.argv[2] || 'daylight';
+const WIDTH = Number(process.argv[3]) || 1584;   /* 第二个参数给宽度，用来核对窄屏 */
 const PORT = 8915, CDP = 9415;
 const CHROME = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-shot-issuecols-'));
@@ -40,7 +41,7 @@ async function waitFor(fn, label, ms = 30000) {
       try { const r = await fetch('http://127.0.0.1:' + PORT + '/'); return r.status < 500; } catch (e) { return false; }
     }, '服务启动');
     chrome = spawn(CHROME, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run',
-      '--no-default-browser-check', '--window-size=1584,1000', '--remote-debugging-port=' + CDP,
+      '--no-default-browser-check', '--window-size=' + WIDTH + ',1000', '--remote-debugging-port=' + CDP,
       '--user-data-dir=' + path.join(TMP, 'chrome'), 'about:blank'], { stdio: 'ignore' });
     await waitFor(async () => {
       try { const r = await fetch('http://127.0.0.1:' + CDP + '/json/version'); return r.ok; } catch (e) { return false; }
@@ -63,6 +64,7 @@ async function waitFor(fn, label, ms = 30000) {
       try { return await ev(`document.readyState === 'complete' && !!(document.body && document.body.dataset.boot && document.body.dataset.db)`); }
       catch (e) { return false; }
     }, '页面 boot 完成', 60000);
+    if (WIDTH !== 1584) await send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: 1000, deviceScaleFactor: 1, mobile: false });
     if (THEME !== 'daylight') await ev(`(() => { if (typeof applyTheme === 'function') applyTheme(${JSON.stringify(THEME)}, true); })()`);
 
     /* 演示数据：带项目 / 超长项目名 / 未关联项目 / 外部支持单 / 久未跟进 */
@@ -124,7 +126,7 @@ async function waitFor(fn, label, ms = 30000) {
         const scrollY = await ev('window.scrollY');
         const clip = {
           x: Math.max(0, box.x - 10), y: Math.max(0, box.y - scrollY - 10),
-          width: Math.min(box.width + 20, 1572), height: Math.min(box.height + 20, 640),
+          width: Math.min(box.width + 20, WIDTH - 12), height: Math.min(box.height + 20, 640),
           scale: scale || 1
         };
         r = await send('Page.captureScreenshot', { format: 'png', clip: clip });

@@ -204,6 +204,21 @@ function cleanup() {
     check(hint && hint.hasDetails && /看板规则/.test(hint.summary), '细节收进「看板规则」折叠：' + (hint && hint.summary));
     check(hint && hint.grew && /不算解决/.test(hint.rules), '展开后规则仍然完整（待确认不算解决）：' + (hint && hint.grew));
 
+    /* ---------- 窄屏：固定列宽会让标题列只剩 190，必须回退 auto ---------- */
+    await send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 900, deviceScaleFactor: 1, mobile: false });
+    await ev(`(async () => { state.opsTab = 'list'; render(); await new Promise(r => setTimeout(r, 250)); })()`);
+    const narrow = await ev(`(() => {
+      const t = document.querySelector('.ops-table');
+      const th = Array.from(t.querySelectorAll('thead th')).map(x => Math.round(x.getBoundingClientRect().width));
+      const pill = t.querySelector('.td-proj');
+      return { layout: getComputedStyle(t).tableLayout, title: th[1], th: th,
+        pill: pill ? Math.round(pill.getBoundingClientRect().width) : 0 };
+    })()`);
+    check(narrow.layout === 'auto', '窄屏（1024）表格回退 auto 布局：' + narrow.layout);
+    check(narrow.title >= 240, '标题列不会被固定列宽压窄：' + narrow.title + 'px');
+    check(narrow.pill <= 160, '长项目名胶囊在窄屏也自己限宽省略：' + narrow.pill + 'px');
+    await send('Emulation.clearDeviceMetricsOverride');
+
     console.log('\n问题跟进列表 / 看板版式：通过 ' + pass + ' 项，失败 ' + fail + ' 项');
   } catch (e) {
     fail++;

@@ -2242,6 +2242,22 @@ html[data-tone="dark"] .combo-opt-none .grow small { color: color-mix(in srgb, v
 .ops-table th:nth-child(6) { width: 134px; }
 .ops-table .td-proj { max-width: 100%; }
 .ops-table .cell-sub, .ops-table .follow-when { line-height: 1.5; }
+/* 窄屏容器只剩 780 左右，固定列宽会把「问题 / 最近进展」压到 190；回退 auto，
+   胶囊自己限宽省略（auto 布局里限 td 没用，得限胶囊）。 */
+@media (max-width: 1180px) {
+  .ops-table { table-layout: auto; }
+  /* 窄屏宁可把辅助列压到刚好放下（内联 width 只能用 !important 覆盖），
+     把宽度留给「问题 / 最近进展」——不能反过来让标题去换行 */
+  /* 登记日期在窄屏收起（详情和各段都能看到），把宽度让给正文 */
+  .ops-table th:nth-child(1), .ops-table td:nth-child(1) { display: none; }
+  .ops-table th, .ops-table td { padding-left: 8px; padding-right: 8px; }
+  .ops-table td:nth-child(3) { width: 108px !important; }
+  .ops-table td:nth-child(4) { width: 62px !important; }
+  .ops-table td:nth-child(5) { width: 110px !important; }
+  .ops-table td:nth-child(6) { width: 120px !important; }
+  .ops-table .td-proj { max-width: 108px; }
+  .ops-table .follow-when { white-space: normal; }
+}
 .follow-badge { font-size: 11px; color: var(--text-2); white-space: nowrap; }
 .follow-badge.text-red { color: var(--red); font-weight: 600; }
 .log-item-foot { display: flex; align-items: center; gap: 8px; margin-top: 7px; }
