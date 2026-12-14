@@ -183,7 +183,34 @@ function createBackupJob(options) {
     return fs.existsSync(file) ? { file, name } : null;
   }
 
-  return { start, stop, tick, run, status, file, root, stateFile };
+  /* 只读恢复演练：把包解开、逐字节验 SHA-256、验引用完整性、数一遍表和行数，
+     全程不写当前数据库。用来回答「这份备份现在真能恢复吗」，
+     而不是等到真的丢数据时才发现包是坏的。 */
+  async function verifyFile(name) {
+    const got = file(name);
+    if (!got) throw Object.assign(new Error('备份不存在或文件名不合法'), { status: 404 });
+    const bytes = new Uint8Array(fs.readFileSync(got.file));
+    const bundle = await FullBackup.unpack(bytes);
+    const SQL = await sqlEngine();
+    const db = new SQL.Database(bundle.database);
+    let tables = 0, rows = 0, names = [];
+    try {
+      const data = extract(db).data;
+      FullBackup.assertReferences(data, bundle.files);
+      names = Object.keys(data).filter(k => Array.isArray(data[k])).sort();
+      for (const key of names) { tables++; rows += data[key].length; }
+    } finally { db.close(); }
+    const st = fs.statSync(got.file);
+    return {
+      ok: true, name: got.name, size: st.size, at: Math.round(st.mtimeMs),
+      files: bundle.files.length, tables, rows, tablesList: names,
+      databaseSize: bundle.database.length,
+      databaseSha256: sha256(bundle.database),
+      exportedAt: (bundle.manifest && bundle.manifest.exportedAt) || ''
+    };
+  }
+
+  return { start, stop, tick, run, status, file, verifyFile, root, stateFile };
 }
 
 module.exports = { createBackupJob, NAME };

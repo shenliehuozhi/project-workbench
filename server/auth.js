@@ -160,15 +160,91 @@ function createAuth(dir, log) {
     return true;
   }
 
-  function login(u, pw) {
+  /* 登录失败限制：连续失败累计到阈值就临时锁定，按「IP」和「用户名」各记一份。
+     内网工具没有验证码 / 双因子，这是最直接的兜底：挡脚本爆破和字典，同时
+     不影响正常输错一两次。状态落盘，重启不清零；成功登录即清零。
+     · 5 次 → 锁 5 分钟；10 次 → 15 分钟；15 次及以上 → 60 分钟。
+     · 15 分钟没再失败就重新计数，避免「隔几天输错一次」被累计。 */
+  const MAX_FAILS = 5;
+  const FAIL_WINDOW_MS = 15 * 60 * 1000;
+  const LOCK_STEPS = [
+    { at: 5, ms: 5 * 60 * 1000 },
+    { at: 10, ms: 15 * 60 * 1000 },
+    { at: 15, ms: 60 * 60 * 1000 }
+  ];
+  const attempts = new Map();
+  const attemptFile = path.join(dir, 'login-attempts.json');
+  function loadAttempts() {
+    try {
+      const j = JSON.parse(fs.readFileSync(attemptFile, 'utf8'));
+      const now = Date.now();
+      if (j && Array.isArray(j.entries)) {
+        for (const e of j.entries) {
+          if (!e || typeof e.key !== 'string' || !Number.isFinite(e.firstAt) || !Number.isSafeInteger(e.fails)) continue;
+          if (now - e.firstAt > FAIL_WINDOW_MS && !(e.until > now)) continue;
+          attempts.set(e.key, { fails: e.fails, firstAt: e.firstAt, until: Number.isFinite(e.until) ? e.until : 0 });
+        }
+      }
+    } catch (e) { /* 首次启动 */ }
+  }
+  function saveAttempts() {
+    try {
+      /* 有上限：异常流量灌不爆磁盘，超了丢最旧的 */
+      if (attempts.size > 500) {
+        const keep = Array.from(attempts, ([k, v]) => [k, v])
+          .sort((a, b) => (a[1].firstAt || 0) - (b[1].firstAt || 0)).slice(-500);
+        attempts.clear();
+        for (const [k, v] of keep) attempts.set(k, v);
+      }
+      const entries = Array.from(attempts, ([key, v]) => ({ key: key, fails: v.fails, firstAt: v.firstAt, until: v.until || 0 }));
+      const tmp = attemptFile + '.tmp';
+      fs.writeFileSync(tmp, JSON.stringify({ entries: entries }, null, 2), 'utf8');
+      fs.renameSync(tmp, attemptFile);
+    } catch (e) { if (log) log('登录限制状态落盘失败：' + e.message); }
+  }
+  function lockedFor(key) {
+    const st = attempts.get(key);
+    if (!st || !st.until) return 0;
+    const left = st.until - Date.now();
+    return left > 0 ? left : 0;
+  }
+  function noteFail(key) {
+    const now = Date.now();
+    let st = attempts.get(key);
+    if (!st || now - st.firstAt > FAIL_WINDOW_MS) st = { fails: 0, firstAt: now, until: 0 };
+    st.fails += 1;
+    const step = LOCK_STEPS.slice().reverse().find(s => st.fails >= s.at);
+    if (step) st.until = Math.max(st.until || 0, now + step.ms);
+    attempts.set(key, st);
+  }
+  const userKeyOf = u => 'user:' + String(u || '').trim().toLowerCase();
+  const ipKeyOf = ip => 'ip:' + String(ip || '');
+  function blockedFor(u, ip) {
+    return Math.max(lockedFor(userKeyOf(u)), lockedFor(ipKeyOf(ip)));
+  }
+
+  function login(u, pw, ip) {
+    /* 还在锁定期：连密码都不校验，直接告诉对方等多久 */
+    const wait = blockedFor(u, ip);
+    if (wait > 0) return { blocked: true, retryAfter: wait };
     const user = find(u);
     /* 用户不存在也走一次 hash，让耗时看起来一致，避免用户名枚举 */
     const salt = user ? user.salt : 'bootstrap-salt-0000';
     const calc = hashPw(pw, salt);
-    if (!user) return null;
-    const a = Buffer.from(calc, 'hex');
-    const b = Buffer.from(user.hash, 'hex');
-    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+    let pass = false;
+    if (user) {
+      const a = Buffer.from(calc, 'hex');
+      const b = Buffer.from(user.hash, 'hex');
+      pass = a.length === b.length && crypto.timingSafeEqual(a, b);
+    }
+    if (!pass) {
+      noteFail(userKeyOf(u));
+      noteFail(ipKeyOf(ip));
+      saveAttempts();
+      return null;
+    }
+    /* 成功就把这个账号和这个来源的失败计数一起清零 */
+    if (attempts.delete(userKeyOf(u)) | attempts.delete(ipKeyOf(ip))) saveAttempts();
     const token = crypto.randomBytes(24).toString('base64url');
     sessions.set(token, { u: user.u, role: user.role, exp: Date.now() + SESSION_TTL });
     saveSessions();
@@ -221,12 +297,14 @@ function createAuth(dir, log) {
 
   load();          // 先记住 users.json 的 mtime，否则第一次鉴权会把刚载入的会话误判为「外部改动」清掉
   loadSessions();
+  loadAttempts();
   return {
     ensureAdmin: ensureAdmin,
     login: login, logout: logout, session: session,
     list: list, addUser: addUser, removeUser: removeUser,
     changePassword: changePassword, adminResetPassword: adminResetPassword,
     find: find, count: () => { loadIfChanged(); return db.users.length; },
+    blockedFor: blockedFor,
     reload: load
   };
 }

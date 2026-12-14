@@ -99,6 +99,13 @@
     loadServerBackup(); return;
   });
 
+  /* 恢复演练：带 data-name 就演练那一份，不带就演练最新一份；只读，不覆盖当前数据 */
+  def(['server-backup-verify'], async (__ctx) => {
+    const { el } = __ctx;
+    await serverBackupVerify(el && el.dataset ? el.dataset.name : '');
+    return;
+  });
+
   def(['goto-data'], async (__ctx) => {
     state.view = 'data'; render(); return;
   });

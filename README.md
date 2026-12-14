@@ -27,6 +27,13 @@ node server/server.js
 
 启动后浏览器打开 `http://127.0.0.1:8787`。端口由 `PORT` 环境变量覆盖，数据目录由 `WB_DATA_DIR` 覆盖。端口被占用时直接失败，不会自动换端口——这是刻意行为，避免浏览器还开着旧地址。
 
+## 账号与登录
+
+- 首次启动自动生成 `admin` 账号，随机密码写在 `data/初始密码.txt`，登录后请改掉并删除该文件。
+- 连续输错 5 次会临时锁定：5 分钟；10 次 15 分钟；15 次及以上 1 小时。成功登录即清零。锁定按「用户名 + 来源 IP」各记一份，状态在 `data/login-attempts.json`。
+- 忘记密码：停服务 → 把 `data/users.json` 改名备份 → 启动，会重新生成 `admin` 与初始密码（原账号会清空，业务数据不受影响）。
+- 被锁定：等锁定到期，或停服务后删除 `data/login-attempts.json` 再启动。
+
 ## 架构
 
 - **前端**：原生 HTML / CSS / JavaScript，无打包、无框架，按脚本顺序加载。
@@ -52,14 +59,58 @@ node server/server.js
 | `data/` | 运行时数据，不进版本库 |
 | `prototype/`、`prototypes/` | 界面原型与备选方案 |
 
+## 备份与恢复
+
+### 有哪些备份
+
+| 位置 | 内容 | 用途 |
+| --- | --- | --- |
+| `data/full-backups/workbench-full-YYYYMMDD.zip` | 数据库 + 全部被引用的附件 / License 原件 / 截图 + SHA-256 清单 | 完整恢复、换机；每天到点自动生成，页面关着也跑 |
+| `data/backups/workbench-*.sqlite` | 只含数据库，不含外置原件 | 服务端写入前的滚动快照（保留 20 份），最后一道兜底 |
+
+完整备份包本身不加密，请放在受保护的磁盘；下载需要管理员登录。
+
+### 先演练，再放心
+
+「设置 → 备份与恢复 → 服务端完整备份」里点「恢复演练（只读）」：解开选中的包，逐字节核对 SHA-256 与引用完整性，并报出表数 / 记录数 / 随包原件数，**全程不改动当前数据**。建议每次重要操作前点一次，确认这份备份真的能恢复。
+
+### 常规恢复
+
+1. 确认有一份能通过演练的完整备份。
+2. 点「从完整备份恢复」，选择 `.pwb.zip`。
+3. 确认后先写新文件、再替换数据库，失败时保留原数据。
+
+### 灾难兜底（服务起不来 / 数据库损坏）
+
+前提：`data/` 目录还在，且 `data/backups/` 里有一份可用的 `.sqlite` 快照。
+
+1. 停掉服务。
+2. 把整个 `data/` 目录复制一份留底。
+3. 用最新快照覆盖数据库：把 `data/backups/` 里文件名排序最后一份 `workbench-*.sqlite` 复制为 `data/workbench.sqlite`。
+4. 删除 `data/meta.json`、`data/db-intent.json`、`data/db-candidate.sqlite`，以及整个 `data/db-receipts/` 目录。
+5. 重新启动服务。
+
+第 4 步不能省：这些文件记录着版本收据与提交意图，只覆盖 sqlite 而不清掉，启动时会因 SHA-256 不一致被拒绝。清掉后服务会按快照重建版本信息。
+
+这条路径只恢复数据库，**不含附件、License 原件和截图**；它们仍在 `data/files/` 与 `data/uploads/` 里，通常不受影响。要连原件一起恢复，请改用完整备份。该流程有自动化测试覆盖（`tests/server-verify-backup-test.cjs` 的「灾难兜底」用例）。
+
+### 恢复之后
+
+- 登录会话在 `data/sessions.json`；整目录恢复会一起带回，只覆盖数据库则照常有效。
+- 加密凭据仍是密文，需要原来的口令解锁。
+
 ## 测试
 
 ```bash
-node tests/run-tests.cjs        # 纯单元测试
-node tests/e2e-*.cjs            # 端到端回归（需要本机 Chrome）
+node tests/run-tests.cjs              # 纯单元测试
+node tests/check-consistency-test.cjs # 一致性校验脚本自身
+node tests/e2e-*.cjs                  # 端到端回归（需要本机 Chrome）
+node tools/check-consistency.cjs      # 检查 ?v 漏 bump、schema 与 normalize 是否对齐
 ```
 
 端到端测试用 CDP 启动无头 Chrome，在临时数据目录里跑，不会污染真实数据。部分涉及票据的测试需要本机已有对应的 PDF 文件，这类脚本只保留在本地，不进版本库。
+
+`check-consistency.cjs` 是一致性检查，不做构建：首次运行会在 `.workbuddy/` 建基线，之后能抓出「改了文件没 bump `?v`」「TABLES 与 normalize 对不上」「新增实体没 +1 schema 版本」「分组脚本没引入」这几类手工约定漂移。改了页面后建议顺手跑一次。
 
 ## 开发约定
 
@@ -69,6 +120,7 @@ node tests/e2e-*.cjs            # 端到端回归（需要本机 Chrome）
 - 动作处理函数签名统一为 `async (__ctx) =>`。
 - 分组脚本单文件不要超过 650 行，并在 `index.html` 里按序引入。
 - 改完页面先硬刷新（Ctrl+F5）再判断结果。
+- 手工约定交给 `node tools/check-consistency.cjs` 检查，别只靠记。
 
 ## 隐私
 

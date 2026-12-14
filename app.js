@@ -17294,6 +17294,7 @@ function serverBackupCardHtml() {
     '<div id="serverBackupBox"><p class="sr-sub">正在读取备份调度…</p></div></div>';
 }
 function serverBackupInnerHtml(st) {
+  serverBackupLatestName = st.files.length ? st.files[0].name : '';
   const day = st.lastDay ? st.lastDay.replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3') : '';
   const last = st.lastResult === 'ok' && st.lastOkAt ? '上次成功：' + fmtTime(st.lastOkAt) + (day ? '（' + day + '）' : '')
     : st.lastResult === 'empty' ? '上次运行：当天还没有数据，已跳过' + (day ? '（' + day + '）' : '')
@@ -17311,10 +17312,12 @@ function serverBackupInnerHtml(st) {
         '<span>启用每日定时备份</span><span class="sched-toggle-sub">停用后仍可手动备份</span></label>' +
       '<div class="data-actions"><button class="btn btn-primary" type="submit">' + icon('save') + '保存调度设置</button>' +
       '<button class="btn" type="button" data-action="server-backup-run">' + icon('download') + '立即备份一次</button>' +
+      '<button class="btn" type="button" data-action="server-backup-verify">恢复演练（只读）</button>' +
       '<button class="btn btn-ghost" type="button" data-action="server-backup-refresh">刷新状态</button></div>' +
     '</div></form>' +
     (st.files.length ? '<div class="ref-list" style="max-height:220px;margin-top:10px">' + st.files.map(f =>
       '<div class="ref-row"><span>' + esc(f.name) + '</span><span class="ref-sub">' + fmtBytes(f.size) + ' · ' + fmtTime(f.at) +
+      ' <button class="btn btn-sm" type="button" data-action="server-backup-verify" data-name="' + esc(f.name) + '">演练</button>' +
       ' <a class="btn btn-sm" href="/api/backup/file/' + encodeURIComponent(f.name) + '" download>下载</a></span></div>').join('') + '</div>'
       : '<p class="sr-sub" style="margin-top:10px">还没有服务端备份包。</p>') +
     '<p class="sr-sub">存放目录：<code>' + esc(st.dir) + '</code>。备份包未加密，请控制好服务器磁盘的访问权限；下载需要管理员登录。</p>';
@@ -17347,6 +17350,37 @@ function serverBackupRun() {
     if (!r.ok || !j.ok) throw new Error(j.error || 'HTTP ' + r.status);
     await loadServerBackup();
     toast(j.skipped ? '服务端还没有数据，本次未生成备份' : '服务端完整备份已生成：' + j.name + (j.warning ? '；' + j.warning : ''), '', 7000);
+    return true;
+  });
+}
+/* 恢复演练：只读校验既有备份包能否完整解开、校验和与引用是否都对得上。
+   刻意不碰当前数据库——平时就能回答「这份备份真能恢复吗」，而不是等出事才发现包坏了。 */
+function serverBackupVerify(name) {
+  const target = String(name || serverBackupLatestName || '');
+  if (!target) { toast('还没有可演练的备份包', 'warn'); return Promise.resolve(false); }
+  return backupOperation('正在校验备份可恢复性（只读）', async () => {
+    const r = await fetch('/api/db/verify-backup', {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: target })
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok) throw new Error(j.error || 'HTTP ' + r.status);
+    const tables = Array.isArray(j.tablesList) ? j.tablesList : [];
+    const shown = tables.slice(0, 8).join('、') + (tables.length > 8 ? ' 等 ' + tables.length + ' 张' : '');
+    const line = (k, v) => '<div class="ref-row"><span>' + esc(k) + '</span><span class="ref-sub">' + esc(String(v)) + '</span></div>';
+    openModal(modalHead('恢复演练通过', '只读校验，没有改动当前数据') +
+      '<div class="ref-list">' +
+        line('备份包', j.name) +
+        line('生成时间', j.at ? fmtTime(j.at) : '—') +
+        line('包大小', fmtBytes(j.size)) +
+        line('数据库', fmtBytes(j.databaseSize) + ' · SHA-256 ' + String(j.databaseSha256 || '').slice(0, 12) + '…') +
+        line('业务数据', j.tables + ' 张表 · ' + j.rows + ' 条记录') +
+        line('表清单', shown || '（空库）') +
+        line('随包原件', j.files + ' 份（附件 / License / 截图）') +
+      '</div>' +
+      '<p class="sr-sub" style="margin-top:10px">这份包能完整解开，并通过逐字节 SHA-256 与引用完整性校验。' +
+      '真要恢复请用「从完整备份恢复」，它会二次确认并替换当前数据。</p>');
     return true;
   });
 }
@@ -22559,6 +22593,8 @@ function downloadReport() {
 
 /* ============ 初始化 ============ */
 let serverBackupLastOkAt = 0;
+/* 最近一次读到的最新备份包名：顶部「恢复演练」默认演练这一份 */
+let serverBackupLatestName = '';
 function backupReminderHtml() {
   if (DB.status.mode === 'server') {
     /* 服务端模式看服务器最近一次成功备份；状态未读取前不妄报「没备份过」 */

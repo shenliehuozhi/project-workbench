@@ -249,7 +249,7 @@ async function projectDocPath(pid) {
 const ADMIN_PATH = [
   /^\/api\/wecom(\/|$)/,
   /^\/api\/expiry-remind(\/|$)/,
-  /^\/api\/db\/(backups|restore)$/,
+  /^\/api\/db\/(backups|restore|verify-backup)$/,
   /^\/api\/backup(\/|$)/,
   /^\/api\/users(\/|$)/,
   /^\/api\/files\/purge$/,
@@ -572,7 +572,11 @@ f.addEventListener('submit', async function (ev) {
       body: JSON.stringify({ u: document.getElementById('u').value, p: document.getElementById('p').value })
     });
     const j = await r.json();
-    if (!r.ok) { e.textContent = j.error || '登录失败'; b.disabled = false; b.textContent = '登录'; return; }
+    if (!r.ok) {
+      const wait = j.retryAfter ? '（约 ' + Math.max(1, Math.ceil(j.retryAfter / 60)) + ' 分钟后再试）' : '';
+      e.textContent = (j.error || '登录失败') + wait;
+      b.disabled = false; b.textContent = '登录'; return;
+    }
     location.href = next;
   } catch (err) {
     e.textContent = '连不上服务：' + err.message; b.disabled = false; b.textContent = '登录';
@@ -605,7 +609,14 @@ async function handleApi(req, res, pathname, query) {
 
   if (pathname === '/api/login' && method === 'POST') {
     const body = await readJson(req);
-    const s = auth.login(body.u, body.p);
+    const s = auth.login(body.u, body.p, clientIp(req));
+    if (s && s.blocked) {
+      const secs = Math.max(1, Math.ceil(s.retryAfter / 1000));
+      log('登录被限流：' + String(body.u || '') + ' @ ' + clientIp(req) + '，还需 ' + secs + ' 秒');
+      sendJson(res, 429, { error: '试错次数太多，请稍后再试', retryAfter: secs },
+        { 'Retry-After': String(secs) });
+      return true;
+    }
     if (!s) {
       log('登录失败：' + String(body.u || '') + ' @ ' + clientIp(req));
       sendJson(res, 401, { error: '用户名或密码不对' });
@@ -975,6 +986,19 @@ async function handleApi(req, res, pathname, query) {
       log('恢复备份：' + body.name + ' → 版本 ' + info.version);
       sendJson(res, 200, info);
     } catch (e) { sendJson(res, e.status || 400, { error: e.message, version: e.version }); }
+    return true;
+  }
+
+  /* ---- 恢复演练（只读，不覆盖当前库）----
+   * 校验完整备份包：解包、逐字节 SHA-256、引用完整性、表 / 行数。
+   * 只回结论，不动任何文件；用来在平时确认「这份备份真能恢复」。 */
+  if (pathname === '/api/db/verify-backup' && method === 'POST') {
+    const body = await readJson(req);
+    try {
+      const report = await backupJob.verifyFile(body.name);
+      log('恢复演练通过：' + report.name + '（' + report.tables + ' 表 / ' + report.rows + ' 条 / ' + report.files + ' 份原件）');
+      sendJson(res, 200, report);
+    } catch (e) { sendJson(res, e.status || 422, { error: e.message }); }
     return true;
   }
 
