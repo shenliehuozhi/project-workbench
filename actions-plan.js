@@ -149,6 +149,17 @@
     openScheduleModal(id); return;
   });
 
+  /* 排期弹窗的日期快捷：今天 / 明天 / 本周五；填进日期框后触发 input，让「周几 · 上周/本周」提示跟着刷新 */
+  def(['sched-date'], async (__ctx) => {
+    const { el } = __ctx;
+    const form = document.getElementById('formScheduleLog');
+    const inp = form && form.querySelector('input[name="date"]');
+    if (!inp) return;
+    inp.value = el.dataset.date || todayKey();
+    inp.dispatchEvent(new Event('input', { bubbles: true }));
+    return;
+  });
+
   /* 工作安排右侧待办栏 */
   def(['todo-side-toggle'], async (__ctx) => {
     setTodoSide(!todoSideOpen()); return;

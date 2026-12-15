@@ -3028,6 +3028,44 @@ function convertLogKind(id, kind) {
   commit('已转为「' + to + '」');
 }
 /* 备忘 / 待办 / 问题 → 工作安排：把事项落到某天某个时段，并双向关联 */
+/* 日期落在「哪一周」：排期时最容易点错的就是前后一周的同一天（12月11日和12月18日都是周五）。
+   返回周几 + 本周 / 上周 / 下周，让日期框下面能直接看出有没有点错。 */
+function weekRelOfDate(k) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(k || ''))) return null;
+  const d = fromKey(k), today = fromKey(todayKey());
+  const wk = Math.round((mondayOf(d).getTime() - mondayOf(today).getTime()) / (7 * 86400000));
+  const days = Math.round((d.getTime() - today.getTime()) / 86400000);
+  const w = WEEK_NAMES[(d.getDay() + 6) % 7];
+  const wkWord = wk === 0 ? '本周' : wk === -1 ? '上周' : wk === 1 ? '下周' : wk < 0 ? (-wk) + ' 周前' : wk + ' 周后';
+  const dayWord = days === 0 ? '今天' : days === 1 ? '明天' : days === -1 ? '昨天' : '';
+  const sameYear = d.getFullYear() === today.getFullYear();
+  return {
+    week: wk, wkWord: wkWord, weekday: w, past: days < 0,
+    text: (sameYear ? fmtCN(k) : fmtFullCN(k)) + ' ' + w + ' · ' +
+      (wk === 0 && dayWord ? dayWord + '（本周）' : wkWord) + (wk === 0 ? '' : (days < 0 ? '（已经过去）' : ''))
+  };
+}
+/* 排期弹窗的日期快捷：今天 / 明天 / 最近的那个周五（周末时就是下周五），
+   不用在日历上数格子去认哪一列才是「本周五」 */
+function schedQuickDates() {
+  const today = todayKey();
+  const d0 = fromKey(today);
+  const idx = (d0.getDay() + 6) % 7;
+  const fri = toKey(addDays(d0, (4 - idx + 7) % 7));
+  return [
+    { key: today, label: '今天' },
+    { key: nextDayKey(today), label: '明天' },
+    { key: fri, label: (idx <= 4 ? '本周五' : '下周五') }
+  ];
+}
+/* 把工作安排的查看范围（周 / 月 / 年）对齐到某一天：排完期切过去就能直接看到，不会停在上周 */
+function focusPlanDate(k) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(k || ''))) return;
+  const d = fromKey(k);
+  state.weekStart = mondayOf(d);
+  state.monthStart = monthStartOf(d);
+  state.planYear = d.getFullYear();
+}
 function scheduleLogToPlan(logId, opt) {
   const l = DATA.logs.find(x => x.id === logId);
   if (!l) return null;
@@ -19011,6 +19049,11 @@ function openScheduleModal(logId) {
   const l = DATA.logs.find(x => x.id === logId);
   if (!l) { toast('这条记录已不存在'); return; }
   const proj = l.projectId || '';
+  /* 默认日期：待办填了截止日就用截止日，其余用今天。不再拿「登记日期」当默认 ——
+     登记日可能是好几天前，日历一打开就停在上周，最容易把「本周五」点成「上周五」。 */
+  const defDate = (l.kind === 'todo' ? dueDateOf(l) : '') || todayKey();
+  const defRel = weekRelOfDate(defDate);
+  const quickDates = schedQuickDates();
   const html = modalHead('排到工作安排', '把这条事项落到某一天的某个时段，生成安排并双向关联') +
     '<form id="formScheduleLog"><input type="hidden" name="logId" value="' + esc(l.id) + '">' +
     '<div class="modal-body">' +
@@ -19018,7 +19061,13 @@ function openScheduleModal(logId) {
         '<div class="schedule-src-title">' + esc(l.title) + '</div>' +
         (l.detail ? '<div class="memo-detail">' + leftoverRegDetailHtml(l, { clip: 160 }) + '</div>' : '') + '</div>' +
       '<div class="form-grid">' +
-        '<div class="field"><label>日期</label><input type="date" name="date" value="' + esc(l.date || todayKey()) + '"></div>' +
+        '<div class="field"><label>日期</label>' +
+          '<input type="date" name="date" value="' + esc(defDate) + '">' +
+          '<div class="sched-date-row">' + quickDates.map(q =>
+            '<button type="button" class="sched-date-btn" data-action="sched-date" data-date="' + esc(q.key) + '"' +
+            (q.key === defDate ? ' aria-pressed="true"' : '') + '>' + q.label + '</button>').join('') + '</div>' +
+          '<div class="date-hint' + (defRel && defRel.week !== 0 ? ' is-away' : '') + '" data-sched-date-hint>' +
+            esc(defRel ? defRel.text : '') + '</div></div>' +
         '<div class="field"><label>时段</label><select name="period">' + periodOptions('allday') + '</select></div>' +
         '<div class="field full"><label>关联项目</label><select name="projectId">' + projectOptions(proj, true) + '</select></div>' +
         '<div class="field full"><label>工作内容</label><input name="title" value="' + esc(l.title) + '"></div>' +
@@ -19031,6 +19080,21 @@ function openScheduleModal(logId) {
       '<button type="submit" class="btn btn-primary">' + icon('calendar') + '生成工作安排</button>') + '</form>';
   /* 从问题弹窗进来时叠一层，取消或保存后都回到原问题，不用重新找 */
   (document.getElementById('modalLayer').hidden ? openModal : openModalAbove)(html);
+  /* 日期一变就同步「周几 · 本周/上周」提示和快捷按钮的选中态；不是本周的标橙，点错一周一眼能看见 */
+  const form = document.getElementById('formScheduleLog');
+  const dateEl = form && form.querySelector('input[name="date"]');
+  const hintEl = form && form.querySelector('[data-sched-date-hint]');
+  if (dateEl && hintEl) {
+    const sync = () => {
+      const h = weekRelOfDate(dateEl.value);
+      hintEl.textContent = h ? h.text : '还没选日期';
+      hintEl.classList.toggle('is-away', !!h && h.week !== 0);
+      form.querySelectorAll('.sched-date-btn').forEach(btn =>
+        btn.setAttribute('aria-pressed', btn.dataset.date === dateEl.value ? 'true' : 'false'));
+    };
+    dateEl.addEventListener('input', sync);
+    dateEl.addEventListener('change', sync);
+  }
 }
 
 /* ============ 弹窗：单条安排复核 ============ */
@@ -19908,8 +19972,12 @@ async function handleSubmit(e) {
     });
     if (!plan) { toast('这条记录已不存在'); return; }
     const backToIssue = modalFrames.length > 0;
+    /* 新安排落在哪一周，工作安排的周视图就对齐过去：排到下周 / 补排上周后切过去就能看到 */
+    focusPlanDate(plan.date);
     closeModal();
-    commit('已生成「' + fmtCN(plan.date) + ' ' + PLAN_PERIOD[plan.period].label + '」的工作安排，' +
+    const rel = weekRelOfDate(plan.date);
+    commit('已生成「' + fmtCN(plan.date) + ' ' + (rel ? rel.weekday : '') + ' ' + PLAN_PERIOD[plan.period].label +
+      '」的工作安排' + (rel && rel.week !== 0 ? '（' + rel.wkWord + '，工作安排已切到那一周）' : '') + '，' +
       (isIssue(DATA.logs.find(x => x.id === logId)) ? '关联到这条问题' : '待办已结案移出'));
     /* 从问题弹窗排期：回到原问题，新安排已挂在「关联工作安排」里 */
     if (backToIssue) openIssueModal(logId);
