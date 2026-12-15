@@ -2093,12 +2093,62 @@ function save() {
     if (!ok) {
       updateStorageHint();
       /* 冲突有专门的事件提示；其余失败在这里统一兜底，避免调用点漏判返回值时静默丢保存 */
-      if (!(DB.status.lastError && DB.status.lastError.conflict))
+      /* 会话过期有专门的确认框（见下方 db:unauth），别再叠一条普通 toast */
+      if (!(DB.status.lastError && (DB.status.lastError.conflict || DB.status.lastError.auth)))
         toast('数据库未保存：' + (DB.status.error || '请检查存储状态'), 'warn', 7000);
     }
     return ok;
   });
 }
+
+/* ============ 会话过期时的未保存草稿 ============
+ * 服务端所有写接口都要登录，但页面只在打开那一刻查一次登录态（boot → pullAccount）。
+ * 会话中途失效（命令行改密 / 别处增删账号导致 sessions 被清 / 重启丢了会话）后，
+ * 界面仍停在「已登录」：新建照常能点、能填，因为那是纯前端的；只有保存撞上 401。
+ * 撞上那一刻把内存里的 DATA 暂存到本地，重新登录回来再问要不要恢复，
+ * 免得「提示去登录 → 跳转重载 → 刚填的内容全丢」。 */
+const AUTH_DRAFT_KEY = 'pwb_auth_draft_v1';
+let authPromptOpen = false;
+
+function saveAuthDraft(reason) {
+  try {
+    localStorage.setItem(AUTH_DRAFT_KEY, JSON.stringify({
+      at: Date.now(), reason: reason || 'expired', data: DATA
+    }));
+    return true;
+  } catch (e) { return false; }   // 配额满 / 隐私模式：宁可明确告诉用户没存上，也不假装成功
+}
+function readAuthDraft() {
+  try {
+    const raw = localStorage.getItem(AUTH_DRAFT_KEY);
+    if (!raw) return null;
+    const j = JSON.parse(raw);
+    if (!j || !j.data || typeof j.at !== 'number') return null;
+    return j;
+  } catch (e) { return null; }
+}
+function clearAuthDraft() {
+  try { localStorage.removeItem(AUTH_DRAFT_KEY); } catch (e) {}
+}
+
+/* DB 层收到 401 发 db:unauth：先落草稿，再明确说清「去登录会离开页面、回来能恢复」。
+   连续多次保存失败只弹一次；非服务端模式（file:// 直开）根本没有登录，不参与。 */
+document.addEventListener('db:unauth', async () => {
+  if (authPromptOpen || typeof DB === 'undefined' || DB.status.mode !== 'server') return;
+  authPromptOpen = true;
+  try {
+    const kept = saveAuthDraft('expired');
+    const msg = '登录状态已过期，刚才的改动没能保存。\n' +
+      (kept
+        ? '已经把当前页面上的内容暂存到这台电脑。点「去登录」会离开页面，重新登录回来会问你要不要恢复这些改动。'
+        : '本机空间不足，没能暂存当前改动——请先关掉这个提示，手动导出一份备份，再去登录。') +
+      '\n\n现在去登录吗？';
+    const go = await askConfirm(msg, {
+      title: '登录已过期', okText: '去登录', cancelText: '留在本页', danger: false
+    });
+    if (go === true) location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search);
+  } finally { authPromptOpen = false; }
+});
 
 /* ============ 表格视图：可选列显隐 ============
  * 项目档案类信息（客户名称 / 项目编号 / 项目名称 / 项目经理 / 实施人员）在宽表里很占横向空间，
@@ -17829,7 +17879,7 @@ function openPlanModal(id, presetDate, presetProject, presetPeriod, presetKind, 
         : '搜索并选中项目档案；时段只区分上午 / 下午 / 晚上，不需要填写具体时间点（全天 = 上午 + 下午）')) +
     /* 两栏：左列只放「这条是什么 + 工作内容」，真正要写的东西占最大面积；
        日期 / 时段 / 状态 / 人员 / 工时都是属性，收进右栏竖排，一屏看全不用来回滚。 */
-    '<form id="formPlan" data-rid="' + esc(p ? p.id : '') + '"><div class="modal-body pf-cols-body"><div class="pf-cols"><div class="pf-main">' +
+    '<form id="formPlan" data-rid="' + esc(p ? p.id : '') + '" data-focus-week="' + esc(toKey(mondayOf(fromKey(d.date || todayKey())))) + '"><div class="modal-body pf-cols-body"><div class="pf-cols"><div class="pf-main">' +
       '<div class="sub-head">① 这条是什么 <span class="req">*</span></div>' +
       '<div class="kind-picks">' +
         '<label class="kind-pick' + (isLeave(d) ? '' : ' is-on') + '" data-plan-kind-pick>' +
@@ -17884,11 +17934,15 @@ function openPlanModal(id, presetDate, presetProject, presetPeriod, presetKind, 
       '<aside class="pf-side">' +
       '<div class="sub-head">③ 日期、时段与人员</div><div class="form-grid">' +
       /* disabled 的 input 收不到鼠标事件，提示挂到外层 .field 上才看得到 */
-      '<div class="field"' + (hoursLocked ? ' title="' + esc(REVIEW_LOCK_TIP) + '"' : '') + '><label>日期 <span class="req">*</span></label>' +
+      '<div class="field plan-date-field"' + (hoursLocked ? ' title="' + esc(REVIEW_LOCK_TIP) + '"' : '') + '><label>日期 <span class="req">*</span></label>' +
         '<div class="date-row"><input type="date" name="date" required value="' + esc(d.date) + '"' +
           (hoursLocked ? ' disabled' : '') + '>' +
-          (hoursLocked ? '' : '<button type="button" class="btn btn-sm" data-action="plan-date-workday" title="跳到这一天之后的下一个工作日（自动跳过周末、法定假期与调休）">下一工作日</button>') +
+          (hoursLocked ? '' :
+            '<button type="button" class="btn btn-sm plan-cal-toggle" data-action="plan-cal-toggle" title="打开日历（当前周高亮，可翻月）">' + icon('calendar') + '</button>' +
+            '<button type="button" class="btn btn-sm" data-action="plan-date-workday" title="跳到这一天之后的下一个工作日（自动跳过周末、法定假期与调休）">下一工作日</button>') +
         '</div>' +
+        (hoursLocked ? '' : '<div class="plan-cal-slot" hidden>' + planCalendarHtml(d.date) + '</div>') +
+        (hoursLocked ? '' : planWeekStripHtml(d.date)) +
         '<div class="field-hint date-hint" id="planDateHint"></div></div>' +
       '<div class="field"><label>状态</label><select name="status">' + optionList(PLAN_STATUS, d.status) + '</select></div>' +
       '<div class="field full"><label>时段 <span class="req">*</span></label><div class="period-picks">' + periodPicks + '</div>' +
@@ -17963,6 +18017,153 @@ function refreshPlanGuideTip(scope, projectId) {
     '<div class="pgt-body" hidden>' + list.map(guideRowHtml).join('') + '</div>';
 }
 
+/* 新增安排的两个日历（下面那行周刻度 + 弹出的月历）共用同一个「焦点周」：
+   翻周条 / 翻月 / 点某天都改这一个值，两处一起重画，避免「月历高亮这周、周条还停在另一周」。
+   焦点周存在表单 data-focus-week（周一 key）上，随弹窗重建而复位。 */
+function planFocusWeek() {
+  const f = document.getElementById('formPlan');
+  const v = f && f.dataset.focusWeek;
+  return v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : toKey(mondayOf(fromKey(todayKey())));
+}
+function setPlanFocusWeek(k, touched) {
+  const f = document.getElementById('formPlan');
+  if (!f || !k) return;
+  f.dataset.focusWeek = toKey(mondayOf(fromKey(k)));
+  /* 用户显式翻过周 / 在月历选过日：之后打开月历就尊重这个焦点周，别被日期框拽回去 */
+  if (touched) f.dataset.focusTouched = '1';
+}
+/* 当天已有几条安排（取消 / 顺延不再占日子就不标）；两个日历共用来画小圆点 */
+function planScheduledCounts() {
+  const m = new Map();
+  DATA.plans.forEach(p => {
+    if (!p || !p.date || isRetired(p)) return;
+    m.set(p.date, (m.get(p.date) || 0) + 1);
+  });
+  return m;
+}
+function weekShiftLabel(mon) {
+  const off = Math.round((fromKey(mon).getTime() - mondayOf(fromKey(todayKey())).getTime()) / (7 * 86400000));
+  return off === 0 ? '本周' : off === -1 ? '上周' : off === 1 ? '下周' : off < 0 ? (-off) + ' 周前' : off + ' 周后';
+}
+/* 焦点周变了：周条和月历一起重画（月历开着就保持开着），并同步周次标题 */
+function rerenderPlanDateViews(sel, anchorKey, monthKey) {
+  const f = document.getElementById('formPlan');
+  if (!f) return;
+  setPlanFocusWeek(anchorKey, true);
+  rerenderPlanWeekStrip(anchorKey, sel);
+  const slot = f.querySelector('.plan-cal-slot');
+  if (!slot) return;
+  const hidden = slot.hidden;
+  const mon = fromKey(anchorKey || sel || todayKey());
+  slot.innerHTML = planCalendarHtml(sel,
+    monthKey || toKey(new Date(mon.getFullYear(), mon.getMonth(), 1)), anchorKey);
+  slot.hidden = hidden;
+}
+
+/* 新增安排日期框下面的一行「本周日历」：把焦点周周一到周日摊开，今天高亮、已选那天描边。
+   原生日历弹窗只能看一个月，很难数清哪天是本周五；这条常驻的刻度让「本周」一直可见，
+   点某天就直接填进日期框；‹ › 可上一周 / 下一周，旁边「本周」一键回到当前周。 */
+function planWeekStripHtml(sel, anchorKey) {
+  const today = todayKey();
+  const thisMon = mondayOf(fromKey(today));
+  const mon = anchorKey ? mondayOf(fromKey(anchorKey)) : mondayOf(fromKey(planFocusWeek()));
+  const off = Math.round((mon.getTime() - thisMon.getTime()) / (7 * 86400000));
+  const label = weekShiftLabel(toKey(mon));
+  const counts = planScheduledCounts();
+  const days = [];
+  for (let i = 0; i < 7; i++) {
+    const k = toKey(addDays(mon, i));
+    const n = counts.get(k) || 0;
+    const cls = 'pw-day' +
+      (k === today ? ' is-today' : '') +
+      (k === sel ? ' is-sel' : '') +
+      (n ? ' has-plan' : '') +
+      (i >= 5 ? ' is-weekend' : '');
+    days.push('<button type="button" class="' + cls + '" data-action="plan-week-day" data-date="' + esc(k) + '"' +
+      ' title="' + esc(fmtFullCN(k) + ' ' + WEEK_NAMES[i] + (k === today ? '（今天）' : '') +
+        (n ? ' · 当天已有 ' + n + ' 项安排' : '')) + '">' +
+      '<span class="pw-dow">' + esc(WEEK_NAMES[i].slice(1)) + '</span>' +
+      '<span class="pw-num">' + fromKey(k).getDate() + '</span>' +
+      (n ? '<span class="pw-plan-dot" aria-hidden="true"></span>' : '') + '</button>');
+  }
+  const nav = '<button type="button" class="pw-shift" data-action="plan-week-shift" data-delta="-1" title="上一周">‹</button>' +
+    '<button type="button" class="pw-today' + (off === 0 ? ' is-on' : '') + '" data-action="plan-week-today" title="回到本周">本周</button>' +
+    '<button type="button" class="pw-shift" data-action="plan-week-shift" data-delta="1" title="下一周">›</button>';
+  return '<div class="plan-weekstrip" data-plan-weekstrip data-anchor="' + esc(toKey(mon)) + '">' +
+    '<div class="pw-head"><span class="pw-label">' + label + '</span>' +
+      '<span class="pw-nav">' + nav + '</span><span class="pw-range">' +
+      fmtCN(toKey(mon)) + ' – ' + fmtCN(toKey(addDays(mon, 6))) + '</span></div>' +
+    '<div class="pw-days">' + days.join('') + '</div></div>';
+}
+/* 重画整条本周日历（翻周时整条替换，选中态由 sel 决定） */
+function rerenderPlanWeekStrip(anchorKey, sel) {
+  const old = document.querySelector('#formPlan [data-plan-weekstrip]');
+  if (!old) return;
+  const tmp = document.createElement('div');
+  tmp.innerHTML = planWeekStripHtml(sel, anchorKey);
+  const next = tmp.firstElementChild;
+  old.replaceWith(next);
+}
+/* 刷新那行周刻度的选中态：日期一改（输入 / 快捷 / 周刻度点击）就跟着描边；
+   月历若开着也同步描边，两处选中态始终一致。 */
+function refreshPlanWeekStrip(sel) {
+  const box = document.querySelector('#formPlan [data-plan-weekstrip]');
+  if (box) box.querySelectorAll('.pw-day').forEach(b => b.classList.toggle('is-sel', b.dataset.date === sel));
+  const pop = document.querySelector('#formPlan [data-plan-calpop]');
+  if (pop) pop.querySelectorAll('.pc-cell').forEach(c => c.classList.toggle('is-sel', c.dataset.date === sel));
+}
+/* 自建月历弹窗（原生 <input type=date> 的弹窗是浏览器控件，改不了样式也高亮不了整周）。
+   周一开头排 6 行；焦点那一整周一条高亮带，今天实心、已选描边、周末淡化、假期/调休着色。
+   顶部 ‹ 本月 › 翻月 + 「今天」回到本周；点某天即填入日期框。
+   焦点周与下面的周条共用（third arg = 周一 key），翻哪边另一边都跟着走。 */
+function planCalendarHtml(sel, monthKey, focusKey) {
+  const today = todayKey();
+  const base = fromKey(monthKey || sel || today);
+  const y = base.getFullYear(), m = base.getMonth();
+  const first = new Date(y, m, 1);
+  const gridStart = mondayOf(first);
+  const focusMon = focusKey ? mondayOf(fromKey(focusKey)) : mondayOf(fromKey(planFocusWeek()));
+  const counts = planScheduledCounts();
+  const dow = WEEK_NAMES.map(w => '<span' + (/六|日/.test(w) ? ' class="pc-weekend"' : '') + '>' + esc(w.slice(1)) + '</span>').join('');
+  const cells = [];
+  for (let i = 0; i < 42; i++) {
+    const d = addDays(gridStart, i);
+    const k = toKey(d);
+    const inMonth = d.getMonth() === m;
+    const isToday = k === today;
+    const n = counts.get(k) || 0;
+    let cls = 'pc-cell' +
+      (inMonth ? '' : ' is-out') +
+      (isToday ? ' is-today' : '') +
+      (k === sel ? ' is-sel' : '') +
+      (n ? ' has-plan' : '') +
+      (d.getDay() === 0 || d.getDay() === 6 ? ' is-weekend' : '') +
+      (mondayOf(d).getTime() === focusMon.getTime() ? ' is-thisweek' : '');
+    const h = HOL(k);
+    if (h && h.kind === 'holiday') cls += ' is-holiday';
+    else if (h && h.kind === 'makeup') cls += ' is-makeup';
+    cells.push('<button type="button" class="' + cls + '" data-action="plan-cal-day" data-date="' + esc(k) + '"' +
+      ' title="' + esc(fmtFullCN(k) + ' ' + WEEK_NAMES[(d.getDay() + 6) % 7] + (isToday ? '（今天）' : '') +
+        (n ? ' · 当天已有 ' + n + ' 项安排' : '')) + '">' +
+      '<span class="pc-num">' + d.getDate() + '</span>' +
+      (n ? '<span class="pc-plan-dot" aria-hidden="true"></span>' : '') +
+      (h && h.tip ? '<span class="pc-hol">' + esc(h.kind === 'makeup' ? '班' : '休') + '</span>' : '') +
+      '</button>');
+  }
+  return '<div class="plan-calpop" data-plan-calpop data-month="' + esc(toKey(first)) + '"' +
+      ' data-focus="' + esc(toKey(focusMon)) + '">' +
+    '<div class="pc-head">' +
+      '<button type="button" class="pc-nav" data-action="plan-cal-month" data-delta="-1" title="上个月">' + icon('left') + '</button>' +
+      '<span class="pc-title">' + y + '年' + (m + 1) + '月</span>' +
+      '<button type="button" class="pc-nav" data-action="plan-cal-month" data-delta="1" title="下个月">' + icon('right') + '</button>' +
+      '<button type="button" class="pc-today" data-action="plan-cal-today">今天</button>' +
+    '</div>' +
+    '<div class="pc-grid"><div class="pc-dow">' + dow + '</div><div class="pc-days">' + cells.join('') + '</div></div>' +
+    '<div class="pc-foot"><span class="pc-key pc-k-week"></span>' + weekShiftLabel(toKey(focusMon)) +
+      '<span class="pc-key pc-k-today"></span>今天<span class="pc-key pc-k-sel"></span>已选' +
+      '<span class="pc-key pc-k-plan"></span>有安排</div>' +
+    '</div>';
+}
 /* 日期旁边那句提示：假期 / 调休 / 周末 / 工作日各说清楚，
  * 颜色跟着当天性质走，扫一眼就知道有没有排到假期上 */
 function planDateHintHtml(k) {
@@ -17981,8 +18182,21 @@ function refreshPlanDateHint() {
   const inp = document.querySelector('#formPlan input[name="date"]');
   if (!el || !inp) return;
   const r = planDateHintHtml(inp.value);
-  el.className = 'field-hint date-hint ' + (r.cls || '');
-  el.textContent = r.text;
+  const rel = weekRelOfDate(inp.value);
+  /* 跨周提醒：落在上一周或更早，十有八九是把「本周五」点成了上一周那天 —— 明确说「可能选错时间」。
+     未来周只做中性说明（提前排期很正常），不吓唬人；周次和星期同时给出，不再只靠人去数日历。 */
+  const wrongWeek = !!rel && rel.week < 0;
+  el.className = 'field-hint date-hint ' + (r.cls || '') + (wrongWeek ? ' is-wrongweek' : '');
+  const mon = mondayOf(fromKey(todayKey()));
+  const thisWeek = fmtCN(toKey(mon)) + '–' + fmtCN(toKey(addDays(mon, 6)));
+  let weekText = '';
+  if (rel) {
+    weekText = rel.wkWord;
+    if (wrongWeek) weekText += '，可能选错时间（本周 ' + thisWeek + '）';
+    else if (rel.week > 0) weekText += '，确认是提前排期';
+  }
+  el.textContent = (r.text || '') + (weekText ? ((r.text ? ' · ' : '') + weekText) : '');
+  refreshPlanWeekStrip(inp.value);
 }
 /* 三种「这条是什么」的联动：项目工作 / 内部事务 / 请假。
    项目选择器只在项目工作下出现；请假还要额外填请假类型，
@@ -22785,6 +22999,31 @@ async function boot() {
   bindEvents();
   render();
   updateStorageHint();
+  /* 上次会话过期时暂存的未保存改动：问过再决定用哪份，绝不静默覆盖服务端数据。
+     选「恢复」才用草稿顶掉刚读回的 DATA，随后下面这次 save 会把恢复结果落库；
+     选「丢弃」就清掉草稿，保持服务端读到的数据为准。 */
+  if (DB.status.mode === 'server') {
+    const draft = readAuthDraft();
+    if (draft) {
+      let when = '';
+      try { when = new Date(draft.at).toLocaleString(); } catch (e) { /* 时间戳坏了就空着 */ }
+      const restore = await askConfirm(
+        '上次登录过期时，有一份改动没能保存（' + when + '）。\n' +
+        '这台电脑上还留着它。恢复会用那份改动替换刚从服务器读到的数据；如果你已经在别处保存过，请选「丢弃草稿」。',
+        { title: '恢复未保存的改动', okText: '恢复这份改动', cancelText: '丢弃草稿', danger: false }
+      );
+      if (restore === true) {
+        try {
+          DATA = finalizeData(normalize(draft.data));
+          DB.status.boot = 'draft-restored';
+          toast('已恢复上次未保存的改动');
+        } catch (e) {
+          toast('草稿内容已损坏，无法恢复，已丢弃', 'warn');
+        }
+      }
+      clearAuthDraft();
+    }
+  }
   await DB.save(DATA);
   // 只有真正落到 IndexedDB 里，才把旧版 localStorage 数据摘掉；内存模式必须留着它
   if (legacyPending && DB.status.mode !== 'memory' && !DB.status.error) {

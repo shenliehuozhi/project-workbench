@@ -286,6 +286,14 @@ const DB = (function () {
       error.uncertain = true;
       throw lockWrites(error);
     }
+    if (response.status === 401) {
+      /* 会话过期 / 被踢下线：这是登录态问题，不是数据冲突，绝不锁写队列——
+         用户重新登录回来还要接着保存。发事件让界面暂存未落盘的改动并引导登录。 */
+      const error = new Error('登录已过期，请重新登录后再保存');
+      error.auth = true;
+      emit('db:unauth', { status: 401 });
+      throw error;
+    }
     if (response.status === 409) {
       const error = new Error('数据已被别人改过，请刷新页面后再修改（服务端版本 ' + response.version + '）');
       error.conflict = true;

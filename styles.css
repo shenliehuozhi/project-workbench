@@ -3625,6 +3625,127 @@ button.peek-row:focus-visible {
 }
 .date-hint { font-size: 11.5px; color: var(--text-2); line-height: 1.5; }
 .date-hint.is-away { color: var(--orange-ink); font-weight: 600; }
+/* 新增安排：日期框下的「本周日历」。原生 date 弹窗看不到整周刻度，
+   常驻一条周一到周日、今天高亮的细条，点哪天就填哪天，防止把上周同星期当成这周。 */
+.plan-weekstrip {
+  margin-top: 6px; padding: 6px 7px 7px; border: 1px solid var(--border);
+  border-radius: 9px; background: var(--surface-2);
+}
+.pw-head {
+  display: flex; align-items: center; gap: 6px; margin-bottom: 5px;
+  font-size: 11px; color: var(--text-2); flex-wrap: wrap;
+}
+.pw-label { font-weight: 700; color: var(--primary-dark); }
+.pw-range { color: var(--muted); margin-left: auto; }
+.pw-nav { display: inline-flex; align-items: center; gap: 2px; }
+.pw-shift, .pw-today {
+  font-family: inherit; font-size: 11px; line-height: 1; cursor: pointer;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text-2);
+  border-radius: 6px; min-width: 20px; height: 20px; padding: 0 5px;
+}
+.pw-shift { font-size: 15px; line-height: 1; }
+.pw-shift:hover, .pw-today:hover { border-color: var(--primary); color: var(--primary-dark); }
+.pw-today.is-on { background: var(--primary-soft); color: var(--primary-dark); border-color: var(--primary); }
+.pw-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+.pw-day {
+  display: flex; flex-direction: column; align-items: center; gap: 1px;
+  padding: 3px 0 4px; font-family: inherit; line-height: 1.2; cursor: pointer;
+  border: 1px solid transparent; border-radius: 7px; background: transparent;
+  color: var(--text-2); transition: background .12s, border-color .12s, color .12s;
+}
+.pw-day:hover { background: var(--primary-soft); color: var(--primary-dark); }
+.pw-dow { font-size: 10px; color: var(--muted); }
+.pw-num { font-size: 13px; font-weight: 600; }
+.pw-day.is-weekend .pw-num { color: var(--muted); }
+.pw-day.is-today {
+  background: color-mix(in srgb, var(--primary) 12%, var(--surface));
+  border-color: color-mix(in srgb, var(--primary) 38%, transparent);
+}
+.pw-day.is-today .pw-dow, .pw-day.is-today .pw-num { color: var(--primary-dark); }
+.pw-day.is-sel {
+  border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary);
+  color: var(--primary-dark); background: var(--primary-soft);
+}
+.pw-day.is-sel .pw-dow { color: var(--primary-dark); }
+/* 当天已有安排：格子下沿一个绿色小点，和「今天实心 / 已选描边」是三个互不遮挡的维度 */
+.pw-day { position: relative; }
+.pw-plan-dot {
+  position: absolute; bottom: 1px; left: 50%; transform: translateX(-50%);
+  width: 4px; height: 4px; border-radius: 50%; background: var(--green);
+}
+/* 自绘月历弹窗：原生 date 弹窗是浏览器控件，样式改不了、整周也高亮不了。
+   周一开头 6 行；本周整周一条主色带，今天实心、已选描边、周末淡化、假期/调休着色。 */
+/* 藏掉原生日历小图标，避免和自绘入口出现两个日历按钮；输入仍可用键盘改日期 */
+.plan-date-field input[type="date"]::-webkit-calendar-picker-indicator { display: none; }
+.plan-cal-toggle { flex: 0 0 auto; }
+.plan-cal-slot { margin-top: 6px; }
+.plan-calpop {
+  border: 1px solid var(--border-strong); border-radius: 11px; background: var(--surface);
+  box-shadow: 0 8px 24px rgba(20, 35, 70, .14); padding: 9px 10px 8px;
+}
+.pc-head { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+.pc-title { font-size: 13px; font-weight: 700; color: var(--text); min-width: 76px; text-align: center; }
+.pc-nav, .pc-today {
+  font-family: inherit; cursor: pointer; border: 1px solid var(--border); background: var(--surface);
+  color: var(--text-2); border-radius: 7px; height: 26px;
+}
+.pc-nav { width: 26px; display: inline-flex; align-items: center; justify-content: center; padding: 0; }
+.pc-nav svg { width: 13px; height: 13px; }
+.pc-today { margin-left: auto; font-size: 11.5px; padding: 0 10px; }
+.pc-nav:hover, .pc-today:hover { border-color: var(--primary); color: var(--primary-dark); background: var(--primary-soft); }
+.pc-grid { font-size: 11.5px; }
+.pc-dow, .pc-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.pc-dow span { text-align: center; padding: 4px 0; color: var(--text-2); font-weight: 600; }
+.pc-dow span.pc-weekend { color: var(--muted); }
+.pc-cell {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  aspect-ratio: 1 / 1; min-height: 30px; font-family: inherit; cursor: pointer;
+  border: 1px solid transparent; background: transparent; color: var(--text);
+  transition: background .12s, color .12s;
+}
+.pc-cell:hover { background: var(--primary-soft); color: var(--primary-dark); }
+.pc-cell.is-out { color: var(--muted); opacity: .55; }
+.pc-cell.is-weekend .pc-num { color: var(--muted); }
+/* 本周整周一条淡主色带；圆角只给这一行两端，靠 data 属性无法精准定位首尾，统一小圆角即可 */
+.pc-cell.is-thisweek { background: color-mix(in srgb, var(--primary) 11%, var(--surface)); }
+.pc-cell.is-thisweek .pc-num { color: var(--primary-dark); font-weight: 700; }
+.pc-num { font-size: 12.5px; line-height: 1; }
+.pc-cell.is-today .pc-num {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 21px; height: 21px; border-radius: 50%; background: var(--primary); color: #fff; font-weight: 700;
+}
+.pc-cell.is-sel { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); border-radius: 7px; }
+.pc-cell.is-holiday .pc-num { color: var(--red-ink); }
+.pc-cell.is-makeup .pc-num { color: var(--orange-ink); }
+.pc-hol { position: absolute; bottom: 1px; right: 3px; font-size: 8px; line-height: 1; color: var(--muted); }
+.pc-cell.is-holiday .pc-hol { color: var(--red); }
+.pc-cell.is-makeup .pc-hol { color: var(--orange-ink); }
+.pc-cell .pc-plan-dot {
+  position: absolute; bottom: 2px; left: 4px; width: 5px; height: 5px;
+  border-radius: 50%; background: var(--green);
+}
+.pc-foot {
+  display: flex; align-items: center; gap: 5px; margin-top: 8px; padding-top: 7px;
+  border-top: 1px solid var(--border); font-size: 10px; color: var(--muted);
+}
+.pc-key { width: 11px; height: 11px; border-radius: 3px; display: inline-block; margin-left: 6px; }
+.pc-key:first-child { margin-left: 0; }
+.pc-k-week { background: color-mix(in srgb, var(--primary) 20%, var(--surface)); }
+.pc-k-today { background: var(--primary); border-radius: 50%; }
+.pc-k-sel { border: 1px solid var(--primary); background: transparent; }
+.pc-k-plan { width: 6px; height: 6px; border-radius: 50%; background: var(--green); vertical-align: 1px; }
+/* 选到上周或更早：整句标橙加粗，「可能选错时间」一眼可见。
+   底色用 surface 兑出实色（不用半透明 orange-soft，免得深色主题下叠出不可预期的对比度）；
+   墨色在浅色主题压到足够深，保证小字也过 WCAG AA 4.5。 */
+.date-hint.is-wrongweek {
+  color: color-mix(in srgb, var(--orange) 52%, #000); font-weight: 700;
+  background: color-mix(in srgb, var(--orange) 8%, var(--surface));
+  border-radius: 6px; padding: 3px 6px;
+}
+html[data-tone="dark"] .date-hint.is-wrongweek {
+  color: var(--orange-ink);
+  background: color-mix(in srgb, var(--orange) 14%, var(--surface));
+}
 .schedule-src-kind { margin-bottom: 4px; }
 .schedule-src-title { font-size: 13.5px; font-weight: 600; }
 .schedule-src .memo-detail { margin-top: 4px; }

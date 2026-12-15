@@ -318,6 +318,94 @@
     return;
   });
 
+  /* 新增安排：日期框下那行「本周日历」点某天就把日期填成那天。
+     和原生 date 输入一样走 input 事件，周几 / 本周·上周提示与时段时间跟着一起刷新；
+     已复核锁定时日期框 disabled，这条入口也一并拦掉，避免绕过锁定改了工时口径。 */
+  def(['plan-week-day'], async (__ctx) => {
+    const { el } = __ctx;
+    const inp = document.querySelector('#formPlan input[name="date"]');
+    if (!inp || inp.disabled || !el.dataset.date) return;
+    inp.value = el.dataset.date;
+    /* 表单的日期联动挂在 change（见 app.js 的委托），这里也发 change，提示与时段时间才会跟着刷新 */
+    inp.dispatchEvent(new Event('change', { bubbles: true }));
+    return;
+  });
+
+  /* 周条翻周 / 回本周：焦点周一变，月历（若开着）也翻到那一周并一起高亮；日期框仍不动。
+     日期框只在用户明确选日时改，翻周只是移动「在看哪一周」的刻度。 */
+  def(['plan-week-shift'], async (__ctx) => {
+    const { el } = __ctx;
+    const box = document.querySelector('#formPlan [data-plan-weekstrip]');
+    if (!box || !box.dataset.anchor) return;
+    const inp = document.querySelector('#formPlan input[name="date"]');
+    const next = toKey(addDays(fromKey(box.dataset.anchor), (Number(el.dataset.delta) || 0) * 7));
+    rerenderPlanDateViews(inp ? inp.value : '', next);
+    return;
+  });
+  def(['plan-week-today'], async (__ctx) => {
+    const inp = document.querySelector('#formPlan input[name="date"]');
+    rerenderPlanDateViews(inp ? inp.value : '', todayKey());
+    return;
+  });
+
+  /* 自定义月历：点日历按钮开合；点某天 / 「今天」填入日期框，并把下面的周条一起带到那天所在周；
+     翻月也把周条带到那个月的第一周，两边始终说的是同一周（数据仍走原生 input）。 */
+  const calSlot = () => document.querySelector('#formPlan .plan-cal-slot');
+  const fillPlanDate = (k) => {
+    const inp = document.querySelector('#formPlan input[name="date"]');
+    if (!inp || inp.disabled || !/^\d{4}-\d{2}-\d{2}$/.test(String(k || ''))) return;
+    inp.value = k;
+    inp.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  def(['plan-cal-toggle'], async (__ctx) => {
+    const slot = calSlot();
+    if (!slot) return;
+    if (slot.hidden) {
+      /* 打开时按当前日期重画：日期框改过就把焦点周带到那天所在周，两边永远说的是同一周 */
+      const inp = document.querySelector('#formPlan input[name="date"]');
+      const sel = inp ? inp.value : '';
+      const f = document.getElementById('formPlan');
+      const touched = f && f.dataset.focusTouched === '1';
+      const anchor = (!touched && sel && toKey(mondayOf(fromKey(sel))) !== planFocusWeek()) ? sel : planFocusWeek();
+      setPlanFocusWeek(anchor, false);
+      rerenderPlanWeekStrip(anchor, sel);
+      slot.innerHTML = planCalendarHtml(sel, anchor, anchor);
+    }
+    slot.hidden = !slot.hidden;
+    return;
+  });
+  def(['plan-cal-month'], async (__ctx) => {
+    const { el } = __ctx;
+    const slot = calSlot();
+    if (!slot || slot.hidden) return;
+    const pop = slot.querySelector('[data-plan-calpop]');
+    if (!pop || !pop.dataset.month) return;
+    const d = fromKey(pop.dataset.month);
+    const next = new Date(d.getFullYear(), d.getMonth() + (Number(el.dataset.delta) || 0), 1);
+    const inp = document.querySelector('#formPlan input[name="date"]');
+    /* 翻月时把周条带到该月第一周，焦点周随月历一起走 */
+    rerenderPlanDateViews(inp ? inp.value : '', toKey(next), toKey(next));
+    return;
+  });
+  def(['plan-cal-today'], async (__ctx) => {
+    const slot = calSlot();
+    if (!slot) return;
+    const k = todayKey();
+    fillPlanDate(k);
+    rerenderPlanDateViews(k, k);
+    slot.hidden = true;
+    return;
+  });
+  def(['plan-cal-day'], async (__ctx) => {
+    const { el } = __ctx;
+    const slot = calSlot();
+    const k = el.dataset.date;
+    fillPlanDate(k);
+    rerenderPlanDateViews(k, k);
+    if (slot) slot.hidden = true;
+    return;
+  });
+
   /* 时段的「具体几点」平时收着，点一下才展开两个下拉；改完不影响排期 */
   def(['plan-span-toggle'], async (__ctx) => {
     const f = document.getElementById('formPlan');

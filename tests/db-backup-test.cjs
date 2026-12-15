@@ -383,6 +383,27 @@ test('409 freezes the original expected version and blocks save/clear/restore un
   assert.equal(events.filter(event => event.type === 'db:conflict').length, 1);
 });
 
+test('401 flags auth, emits db:unauth and does NOT lock writes (re-login can save again)', async () => {
+  const { db, server, events } = await active();
+  const before = stateOf(db);
+  const getsBefore = server.gets().length;   // load() 自己会用一次 GET
+  server.onPut = () => response(401, { error: '请先登录' });
+  assert.equal(await db.save(edited('unsaved edit')), false);
+  assert.equal(db.status.lastError.auth, true);
+  assert.equal(db.status.lastError.uncertain, undefined);
+  assert.equal(db.status.writeLocked, false);
+  assert.equal(db.serverVersion(), 7);
+  unchanged(db, before);
+  assert.equal(events.filter(event => event.type === 'db:unauth').length, 1);
+  assert.equal(events.filter(event => event.type === 'db:saved').length, 0);
+  assert.equal(server.gets().length, getsBefore);   // 401 不走「核对是否误提交」的 GET
+  /* 会话恢复后（onPut 清空）同一页面能继续保存，不会被 401 卡死 */
+  server.onPut = null;
+  assert.equal(await db.save(edited('after re-login')), true);
+  assert.equal(db.serverVersion(), 8);
+  assert.equal(server.puts().length, 2);
+});
+
 test('reload re-reads durable bytes, advances version and clears conflict/uncertain locks', async () => {
   const { db, server } = await active();
   server.onPut = () => response(409, { version: 8 }, { 'X-DB-Version': '8' });
